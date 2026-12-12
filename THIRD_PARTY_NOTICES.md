@@ -159,7 +159,7 @@ certification, and qualified legal review has not been obtained.
   values; those are credited to both rather than attributed by guess.
 - `difficultyShifted()` has no ts-fsrs/fsrs-rs counterpart; it is a
   one-line formula matching Anki's documented revlog factor encoding. The
-  Anki section below records the behavioral-reference position; any
+  Anki section above records the behavioral-reference position; any
   source-level reuse from Anki would need a separate AGPL review first.
 - The generic license texts in `licenses/` are paired with the copyright
   lines in the tables above rather than reproducing each package's own

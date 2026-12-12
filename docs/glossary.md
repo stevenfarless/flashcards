@@ -1,0 +1,36 @@
+# Glossary
+
+Project vocabulary, one definition per term. Built incrementally as
+work touches terms; scheduler terms first (#87).
+
+- **Fuzz**: deterministic pseudo-random spread added to an interval so
+  cards answered together do not stay due together. Review fuzz widens
+  a day interval within Anki's bounds; learning fuzz adds up to 25% of
+  a (re)learning step, capped at five minutes. Seeded by stable card
+  UID and reps, never by local numeric ID.
+- **Rollover**: the hour at which the study day changes (default
+  04:00). A (re)learning interval that reaches the next rollover is
+  day-based: due at a day start, revlog interval in positive days.
+  Shorter intervals are intraday: due at a timestamp, revlog interval
+  in negative seconds.
+- **Early review**: a review answered before its scheduled interval
+  has elapsed. Recorded with the Filtered revlog kind and excluded
+  from FSRS memory reconstruction, as in Anki.
+- **Filtered review**: a revlog row of kind Filtered: an early review,
+  or an answer in a non-rescheduling (preview) filtered deck. Never
+  reschedules by itself in the preview case; never feeds FSRS memory
+  reconstruction.
+- **Step index / remaining steps**: this app stores which
+  (re)learning step a card is on (`card.step`, 0-based). Anki stores
+  how many steps remain (`remaining_steps`, exported as `cards.left`).
+  Import and export convert between them using the configured step
+  list.
+- **Short-term scheduling**: FSRS scheduling a sub-half-day interval
+  as (re)learning due in hours instead of graduating to a 1-day
+  review. Applies only with empty step lists, matching Anki's
+  default; see `docs/scheduler-parity.md`.
+- **Scheduler version (`schedVersion`)**: the pinned scheduler
+  implementation label on a review event (`fsrs-6/candidate-2`,
+  `sm2/candidate-2`). Replay refuses versions it does not support and
+  freezes that card until the app updates. Bump on any change that
+  alters scheduler outcomes for the same inputs.

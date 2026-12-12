@@ -1,0 +1,122 @@
+# Scheduler parity with Anki
+
+Status as of the #87 audit (2026-12-12), against Anki commit
+`febb91b990ff4f818ca7f7837ace47e51de2f724` as a behavioral reference.
+The scheduler in `src/core/scheduler.ts` is an independent TypeScript
+implementation; no Anki source is copied or translated line by line.
+
+## Confirmed gaps from #87: disposition
+
+All ten gaps are implemented. PR #88 landed the first nine rows; the
+rollover row also covers the fuzz interaction fixed afterwards (see
+"Learning fuzz and rollover" below).
+
+| Gap | Where | Test coverage |
+| --- | --- | --- |
+| Learning steps truncated to integer seconds; integer first-step Hard | `stepSecs`, `stepOutcome` | fractional-minute truncation; Hard averages / 1.5x cap |
+| Deterministic learning fuzz, up to 25%, capped at 5 minutes | `learningInterval` | fuzz bounds, cap, repeatability |
+| Seconds interval crossing rollover becomes day-based | `learningInterval` | rollover conversion; interday steps; fuzz crossing rollover |
+| Day-based learning revlog interval is positive days | `learningInterval` | `revlogIvl: 1` assertions above |
+| Constrained review fuzz bounds, two-value minimum range | `constrainedFuzzBounds`, `constrainedIvl` | fuzz ranges; constrained bounds |
+| FSRS previous-interval floor for passing grades | `minimumReviewFuzzInterval` | floor vectors; Hard/Good/Easy ordering |
+| SM-2 early-review formulas | Review branch, `elapsed < ivl` | early vectors (Hard 6, Good 13, Easy 14 at ivl 10, elapsed 5) |
+| SM-2 lapse minimum/maximum and fuzz | Review Again branch via `fit` | lapse fuzz and maximum |
+| Raw FSRS Again interval and memory state | Review Again branch | Again interval exceeds prior interval when the model says so |
+| Early reviews recorded as Filtered revlog kind | `reviewRevlogType`; filtered-deck override in `Collection.answer` | all four ratings Filtered when early |
+
+Acceptance criteria: fixed vectors cover normal, early, overdue,
+boundary (tiny intervals, maximum interval, half-day short-term
+threshold), rollover, and fractional-minute cases in
+`tests/scheduler.test.ts`. Preview and answer draw fuzz from the same
+inputs (stable card UID and reps; the answer path pins both into the
+review event). The same event replays identically with different local
+numeric IDs (`tests/scheduler.test.ts`, `tests/replay.test.ts`,
+`tests/review-events-sync.test.ts`). FSRS memory reconstruction excludes
+Filtered and Manual revlog rows (`memoryFromRevlog`).
+
+## Learning fuzz and rollover
+
+Learning fuzz is added before the rollover conversion is judged. A step
+that fits before the next rollover but crosses it once fuzz is added
+becomes a day-based interval due at the next day start, with a positive
+revlog interval in days. Judging the raw step instead left an intraday
+timestamp past the barrier with negative revlog seconds, which exports
+as a different queue than Anki's day-learn queue.
+
+This changed scheduler outcomes in that narrow window, so the pinned
+scheduler version moved from `candidate-1` to `candidate-2`
+(`SCHED_VERSIONS`). `candidate-1` events stay replayable
+(`SUPPORTED_SCHED_VERSIONS`); they recompute under the current code and
+converge on updated devices. Older builds receiving `candidate-2`
+events freeze that card's replay until updated, which is the existing
+version-gate behavior. Events written before version pinning are
+labelled `candidate-1` on migration, since that implementation computed
+them.
+
+## Remaining differences, and why they are intentional
+
+### Exact RNG sequence
+
+Fuzz bounds and distribution match Anki's, but the exact draw does not.
+Anki seeds its RNG from the card's numeric ID; numeric IDs differ per
+device in this app, so the seed is the card's stable UID (FNV-1a) plus
+the repetition count, drawn with a small deterministic generator
+(`seededRandom`). The same card can therefore get a different fuzzed
+interval here than in Anki, within the same bounds. Matching Anki's
+exact sequence would break cross-device replay determinism, which sync
+depends on. See `docs/adr/0001-deterministic-fuzz-seed.md`.
+
+### `remaining_steps` and queue representation
+
+Anki stores `remaining_steps` on the card; this app stores the step
+index (`card.step`). The two are inverses given the configured step
+list, and import/export convert between them
+(`src/importers/apkg.ts`, `src/exporters/apkg.ts`): import reads
+`left % 1000` as remaining and clamps the derived index to the step
+list; export writes `total - step` clamped to `[1, total]`, and 0 for
+new/review cards. Day-based learning exports as the day-learn queue,
+intraday learning as the learn queue, with suspended/buried queues
+taking precedence, matching the importer's reading.
+
+Known edges of this representation:
+
+- If the step list changes length between export and import, the index
+  is clamped, so a step can repeat or be skipped. Anki has the same
+  class of behavior when steps are edited mid-learning.
+- FSRS short-term learning with no configured steps exports
+  `left = 0`. State and due survive a round trip; there is no step
+  position to preserve because there are no steps.
+
+### Filtered decks
+
+- Rescheduling filtered decks: an early review (elapsed below the
+  scheduled interval, or a review card gathered before its due day) is
+  recorded as Filtered, so it stays out of FSRS memory reconstruction.
+  A Review outcome returns the card home with its new due; a
+  (re)learning outcome keeps the card in the filtered deck until it
+  graduates or the deck is emptied, and emptying returns it home with
+  the learning due it earned.
+- Preview (non-rescheduling) decks: answers write a Filtered revlog
+  row and never reschedule. Again holds the card back for a fixed
+  60 seconds; other ratings return it home. Anki makes the preview
+  Again/Hard/Good delays configurable per filtered deck; this app does
+  not expose those settings, and exports them as 0. That is a settings
+  gap, not a scheduling-formula gap.
+
+### FSRS short-term with steps
+
+Anki has an experimental, default-off option
+(`fsrs_short_term_with_steps`) that extends FSRS short-term scheduling
+to cards with configured (re)learning steps. This app does not expose
+it: short-term scheduling applies only when the step list is empty,
+which matches Anki's default. Imported deck configs therefore behave
+as they do in Anki with the option off. Adding the option is a feature
+decision (settings UI plus scheduler branch), not a parity correction.
+
+### Preview versus answer timing
+
+Preview and answer use identical fuzz inputs, but `now` and elapsed
+days are recomputed when the answer is recorded. Crossing rollover
+between seeing the button labels and answering can therefore change
+the outcome (for example intraday versus day-based). The recorded
+event pins the answer-time inputs, so replay is exact regardless.

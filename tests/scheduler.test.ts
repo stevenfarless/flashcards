@@ -9,10 +9,13 @@ import {
   fsrsAllowShortTerm,
   fuzzRange,
   isLeech,
+  LEGACY_SCHED_VERSIONS,
   memoryFromRevlog,
   nextStates,
   type SchedContext,
+  SCHED_VERSIONS,
   stepOutcome,
+  SUPPORTED_SCHED_VERSIONS,
   seededRandom,
 } from '../src/core/scheduler';
 import { dayOf, dayStart } from '../src/core/time';
@@ -100,6 +103,16 @@ describe('cross-device deterministic inputs', () => {
   });
 });
 
+describe('scheduler versions', () => {
+  it('replays both the current and legacy scheduler versions', () => {
+    for (const version of [...Object.values(SCHED_VERSIONS), ...Object.values(LEGACY_SCHED_VERSIONS)]) {
+      expect(SUPPORTED_SCHED_VERSIONS.has(version)).toBe(true);
+    }
+    expect(SCHED_VERSIONS.fsrs).not.toBe(LEGACY_SCHED_VERSIONS.fsrs);
+    expect(SCHED_VERSIONS.sm2).not.toBe(LEGACY_SCHED_VERSIONS.sm2);
+  });
+});
+
 describe('day numbers', () => {
   it('respects the rollover hour', () => {
     const before = new Date(2026, 9, 29, 3, 59).getTime();
@@ -182,6 +195,30 @@ describe('SM-2', () => {
     expect(s[1].card.due).toBe(dayStart(TODAY + 1, ROLL));
     expect(s[1].revlogIvl).toBe(1);
     expect(s[1].secs).toBe(86_400);
+  });
+
+  it('learning fuzz that pushes an interval across rollover makes it day-based', () => {
+    // Ten minutes before rollover, a 9-minute step fits intraday on its own
+    // but crosses the barrier once learning fuzz is added. The conversion
+    // must judge the fuzzed interval, not the raw step.
+    const now = dayStart(TODAY + 1, ROLL) - 600_000;
+    const base = { now, conf: conf({ learnSteps: [9] }) };
+    expect(seededRandom('rollover-fuzz', 0)).toBeGreaterThan(0.45);
+    const crossed = nextStates(newCard(), ctx({ ...base, fuzz: true, fuzzSeed: 'rollover-fuzz' }))[1];
+    expect(crossed.card.due).toBe(dayStart(TODAY + 1, ROLL));
+    expect(crossed.revlogIvl).toBe(1);
+    expect(crossed.secs).toBe(86_400);
+
+    // A small fuzz draw, and fuzz off, both stay intraday with negative
+    // revlog seconds.
+    expect(seededRandom('fuzz-rollover', 0)).toBeLessThan(0.1);
+    const stayed = nextStates(newCard(), ctx({ ...base, fuzz: true, fuzzSeed: 'fuzz-rollover' }))[1];
+    expect(stayed.card.due).toBeGreaterThan(now + 540_000);
+    expect(stayed.card.due).toBeLessThan(dayStart(TODAY + 1, ROLL));
+    expect(stayed.revlogIvl).toBeLessThan(-540);
+    const unfuzzed = nextStates(newCard(), ctx(base))[1];
+    expect(unfuzzed.card.due).toBe(now + 540_000);
+    expect(unfuzzed.revlogIvl).toBe(-540);
   });
 
   it('interday learning steps are due at the start of a day', () => {

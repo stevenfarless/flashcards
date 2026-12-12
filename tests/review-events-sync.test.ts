@@ -4,7 +4,7 @@ import { orderByLamport } from '../src/core/event-order';
 import { MemoryPersistence } from '../src/core/db';
 import { difficultyShifted } from '../src/core/fsrs';
 import { dayOf } from '../src/core/time';
-import { elapsedDays, nextStates, SCHED_VERSIONS } from '../src/core/scheduler';
+import { elapsedDays, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS } from '../src/core/scheduler';
 import { NT_BASIC, NT_REVERSED } from '../src/core/notetypes';
 import { CardState, type Card, type DeckConfig, type ReviewEvent, type Revlog } from '../src/core/types';
 
@@ -376,7 +376,9 @@ describe('pinned scheduler inputs (SYNC_TEST_PLAN §5)', () => {
     for (const eventId of ['legacy-v1', 'legacy-v2']) {
       const stored = col.events.get(eventId)!;
       expect(stored.v).toBe(3);
-      expect(stored.sched!.schedVersion).toBe(SCHED_VERSIONS.fsrs);
+      // Unpinned events were computed by the legacy implementation, so
+      // migration labels them with its version, not the current one.
+      expect(stored.sched!.schedVersion).toBe(LEGACY_SCHED_VERSIONS.fsrs);
       expect(stored.sched!.elapsedDays).toBe(
         elapsedDays(base, { today: dayOf(NOW + 1_000, 4), rolloverHour: 4 }),
       );

@@ -38,14 +38,30 @@ export interface SchedContext {
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/candidate-1' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-2', sm2: 'sm2/candidate-2' } as const;
+
+/**
+ * The previous scheduler implementation. candidate-2 differs only in that
+ * learning fuzz is added before the rollover conversion is judged, so a
+ * fuzzed (re)learning interval that crosses rollover becomes day-based
+ * instead of an intraday timestamp past the barrier (#87). Events written
+ * before version pinning existed are labelled with these versions when
+ * migrated, since they were computed by that implementation.
+ */
+export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/candidate-1' } as const;
 
 /**
  * Scheduler versions this build can replay. Bump only on an incompatible
  * scheduler change; an event carrying an unknown version freezes replay
- * for its card until the app is updated (see replay.ts).
+ * for its card until the app is updated (see replay.ts). candidate-1 stays
+ * supported: its events replay under the current code, which differs only
+ * in the narrow fuzz-crosses-rollover window above, so updated devices
+ * converge on the same outcome.
  */
-export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set(Object.values(SCHED_VERSIONS));
+export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
+  ...Object.values(SCHED_VERSIONS),
+  ...Object.values(LEGACY_SCHED_VERSIONS),
+]);
 
 export interface Outcome {
   card: Card;
@@ -345,13 +361,17 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
   ): Outcome => {
     c.state = state;
     c.step = step;
-    if (rawSecs >= secsUntilRollover) {
-      const days = Math.floor((rawSecs - secsUntilRollover) / DAY_SECS) + 1;
+    // Fuzz first, then judge rollover on the interval the card actually
+    // gets: a step that fits before the barrier but crosses it once fuzz
+    // is added is a day-based interval, not an intraday timestamp past
+    // rollover with negative revlog seconds.
+    const extra = ctx.fuzz ? Math.floor(Math.min(rawSecs * 0.25, 300)) : 0;
+    const secs = rawSecs + (extra > 0 ? Math.floor(rand * extra) : 0);
+    if (secs >= secsUntilRollover) {
+      const days = Math.floor((secs - secsUntilRollover) / DAY_SECS) + 1;
       c.due = dayStart(today + days, ctx.rolloverHour);
       return { card: c, revlogType: type, revlogIvl: days, lastIvl, secs: days * DAY_SECS, leech: false };
     }
-    const extra = ctx.fuzz ? Math.floor(Math.min(rawSecs * 0.25, 300)) : 0;
-    const secs = rawSecs + (extra > 0 ? Math.floor(rand * extra) : 0);
     c.due = now + secs * 1000;
     return { card: c, revlogType: type, revlogIvl: -secs, lastIvl, secs, leech: false };
   };

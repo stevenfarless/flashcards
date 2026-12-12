@@ -24,7 +24,7 @@ import {
 } from '../sync/firestoreState';
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
-import { DEFAULT_CONFIG, nextStates, SCHED_VERSIONS, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
+import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
 import { builtinNotetypes } from './notetypes';
 import { cardOrdinals } from './template';
 import { compileSearch, type SearchEnv } from './search';
@@ -596,7 +596,9 @@ export class Collection {
           ...current,
           sched: {
             ...sched,
-            schedVersion: sched.schedVersion ?? SCHED_VERSIONS[sched.scheduler],
+            // Unpinned events predate version pinning, so they were
+            // computed by the legacy implementation, not the current one.
+            schedVersion: sched.schedVersion ?? LEGACY_SCHED_VERSIONS[sched.scheduler],
             elapsedDays:
               sched.elapsedDays ??
               elapsedDays(current.baseState, { today: sched.today, rolloverHour: sched.rolloverHour }),

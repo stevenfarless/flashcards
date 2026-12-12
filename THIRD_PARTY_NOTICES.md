@@ -67,25 +67,25 @@ changes; **translated** = same algorithm carried across languages/APIs;
 | `nextForgetStability` | Adapted (hybrid) | fsrs-rs `model.rs` `stability_after_failure`; ts-fsrs `next_forget_stability` |
 | `nextShortTermStability` | Adapted (hybrid) | ts-fsrs `next_short_term_stability`; fsrs-rs `model.rs` `stability_short_term` |
 | `nextMemoryState` | Adapted | ts-fsrs `algorithm.ts` `FSRSAlgorithm.next_state`; fsrs-rs `model.rs` `step` |
-| `difficultyShifted` | Independent of ts-fsrs/fsrs-rs | No counterpart in either; one-line formula matching Anki's documented revlog factor encoding (see Anki section below) |
+| `difficultyShifted` | Independent of ts-fsrs/fsrs-rs | No counterpart in either; one-line formula matching Anki's documented revlog factor encoding (see the Anki section) |
 | `memoryFromSm2` | Translated / adapted | fsrs-rs `src/inference.rs` `FSRS::memory_state_from_sm2`, verified against its `test_memory_from_sm2` fixtures. No ts-fsrs equivalent |
 
 ## Bundled runtime libraries
 
-The following packages are direct runtime dependencies or contribute code to the generated production service worker.
+The following packages contribute code to the production bundle or the generated service worker, verified against a production build's source maps.
 
 | Package | Version | License | Copyright / attribution |
 |---|---:|---|---|
-| [@firebase/app](https://github.com/firebase/firebase-js-sdk) | 0.16.8 | Apache-2.0 | Copyright 2026 Google LLC |
-| [@firebase/auth](https://github.com/firebase/firebase-js-sdk) | 1.13.12 | Apache-2.0 | Copyright 2026 Google LLC |
-| [@firebase/component](https://github.com/firebase/firebase-js-sdk) | 0.7.6 | Apache-2.0 | Copyright 2026 Google LLC |
-| [@firebase/firestore](https://github.com/firebase/firebase-js-sdk) | 4.21.0 | Apache-2.0 | Copyright 2026 Google LLC |
-| [@firebase/logger](https://github.com/firebase/firebase-js-sdk) | 0.5.2 | Apache-2.0 | Copyright 2026 Google LLC |
-| [@firebase/util](https://github.com/firebase/firebase-js-sdk) | 1.15.4 | Apache-2.0 | Copyright 2026 Google LLC |
-| [@firebase/webchannel-wrapper](https://github.com/firebase/firebase-js-sdk) | 1.0.7 | Apache-2.0 | Copyright 2026 Google LLC |
+| [@firebase/app](https://github.com/firebase/firebase-js-sdk) | 0.16.8 | Apache-2.0 | Copyright Google LLC |
+| [@firebase/auth](https://github.com/firebase/firebase-js-sdk) | 1.13.12 | Apache-2.0 | Copyright Google LLC |
+| [@firebase/component](https://github.com/firebase/firebase-js-sdk) | 0.7.6 | Apache-2.0 | Copyright Google LLC |
+| [@firebase/firestore](https://github.com/firebase/firebase-js-sdk) | 4.21.0 | Apache-2.0 | Copyright Google LLC |
+| [@firebase/logger](https://github.com/firebase/firebase-js-sdk) | 0.5.2 | Apache-2.0 | Copyright Google LLC |
+| [@firebase/util](https://github.com/firebase/firebase-js-sdk) | 1.15.4 | Apache-2.0 | Copyright Google LLC |
+| [@firebase/webchannel-wrapper](https://github.com/firebase/firebase-js-sdk) | 1.0.7 | Apache-2.0 | Copyright Google LLC |
 | [DOMPurify](https://github.com/cure53/DOMPurify) | 3.5.1 | MPL-2.0 OR Apache-2.0; this project selects the Apache-2.0 option | Cure53 and contributors |
 | [fflate](https://github.com/101arrowz/fflate) | 0.8.3 | MIT | Copyright (c) 2026 Arjun Barrett |
-| [Firebase JS SDK](https://github.com/firebase/firebase-js-sdk) (`firebase/app`, `firebase/auth`, `firebase/firestore` entry points) | 13.5.0 | Apache-2.0 | Copyright 2026 Google LLC |
+| [Firebase JS SDK](https://github.com/firebase/firebase-js-sdk) (`firebase/app`, `firebase/auth`, `firebase/firestore` entry points) | 13.5.0 | Apache-2.0 | Copyright Google LLC |
 | [fzstd](https://github.com/101arrowz/fzstd) | 0.1.1 | MIT | Copyright (c) 2020 Arjun Barrett |
 | [idb](https://github.com/jakearchibald/idb) | 8.0.4, plus the nested 7.1.1 copy shipped via `@firebase/app` | ISC | Copyright (c) 2016 Jake Archibald |
 | [Preact](https://github.com/preactjs/preact) | 11.1.0 | MIT | Copyright (c) 2015-present Jason Miller |
@@ -109,12 +109,13 @@ The `@types/trusted-types` 2.0.7 package is present in the production dependency
 - ISC: [`licenses/ISC.txt`](licenses/ISC.txt)
 - Apache-2.0: [`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt)
 - 0BSD: [`licenses/0BSD.txt`](licenses/0BSD.txt) (tslib)
+- BSD-3-Clause: [`licenses/BSD-3-Clause.txt`](licenses/BSD-3-Clause.txt) (adapted fsrs-rs code, above)
 
 DOMPurify is dual-licensed under MPL-2.0 or Apache-2.0. This project relies on the Apache-2.0 option and includes that license text above. The Workbox runtime generated into the service worker is covered by the MIT notice listed in the table. This file, `LICENSE`, `LICENSE-MIT`, and the `licenses/` texts are emitted into the deployed app and precached by the service worker, so they are readable offline from Settings without external links.
 
 ## Development and build dependencies
 
-The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json` and inventoried in [`docs/dependency-inventory.md`](docs/dependency-inventory.md): 735 locked entries: 22 packages ship in the bundle (above; the five Workbox packages come from the build tree), 118 production-tree entries are excluded by tree-shaking, and 600 entries are build-only (131 of those optional per-platform binaries). All entries have license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
+The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json` and inventoried in [`docs/dependency-inventory.md`](docs/dependency-inventory.md): 735 locked entries (135 production-tree, 600 build-only, 131 of the build-only entries optional per-platform binaries). Of these, 22 packages ship in the bundle (above; five are Workbox packages from the build tree) and 118 production-tree entries are excluded by tree-shaking. All entries have license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
 
 Development-only tooling includes additional license families that are not included in the production application bundle:
 

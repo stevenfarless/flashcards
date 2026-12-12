@@ -30,6 +30,23 @@ for (const required of ['Copyright © 2026 Steven Farless', 'GNU GPL v3.0 licens
     process.exit(1);
   }
 }
+// License notices ship with the app and are precached for offline reading
+// (issue #80); the Settings legal links point at these copies.
+for (const required of [
+  'dist/THIRD_PARTY_NOTICES.md',
+  'dist/LICENSE',
+  'dist/LICENSE-MIT',
+  'dist/licenses/MIT.txt',
+  'dist/licenses/ISC.txt',
+  'dist/licenses/Apache-2.0.txt',
+  'dist/licenses/BSD-3-Clause.txt',
+  'dist/licenses/0BSD.txt',
+]) {
+  if (!existsSync(required)) {
+    console.error(`Refusing to ship without ${required}.`);
+    process.exit(1);
+  }
+}
 const manifestPath = 'dist/manifest.webmanifest';
 if (!existsSync(manifestPath)) {
   console.error('Refusing to ship without a generated PWA manifest.');

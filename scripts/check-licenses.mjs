@@ -33,20 +33,39 @@ if (unreviewedProduction.length) {
 // These packages are named in THIRD_PARTY_NOTICES.md or contribute code to the
 // generated service worker / FSRS implementation. Version changes require a
 // deliberate notice review rather than silently inheriting old attribution.
+// Every package in the shipped bundle (docs/dependency-inventory.md),
+// plus ts-fsrs (FSRS reference) and workbox-build (generates the shipped
+// service worker). Keys are lockfile paths; the nested idb copy under
+// @firebase/app ships alongside the direct idb dependency.
 const expected = {
-  'dompurify': ['3.5.1', '(MPL-2.0 OR Apache-2.0)'],
-  'fflate': ['0.8.3', 'MIT'],
-  'fzstd': ['0.1.1', 'MIT'],
-  'idb': ['8.0.4', 'ISC'],
-  'preact': ['11.1.0', 'MIT'],
-  'sql.js': ['1.15.2', 'MIT'],
-  'ts-fsrs': ['5.4.2', 'MIT'],
-  'workbox-build': ['7.4.1', 'MIT'],
-  'workbox-window': ['7.4.1', 'MIT'],
+  'node_modules/@firebase/app': ['0.16.8', 'Apache-2.0'],
+  'node_modules/@firebase/app/node_modules/idb': ['7.1.1', 'ISC'],
+  'node_modules/@firebase/auth': ['1.13.12', 'Apache-2.0'],
+  'node_modules/@firebase/component': ['0.7.6', 'Apache-2.0'],
+  'node_modules/@firebase/firestore': ['4.21.0', 'Apache-2.0'],
+  'node_modules/@firebase/logger': ['0.5.2', 'Apache-2.0'],
+  'node_modules/@firebase/util': ['1.15.4', 'Apache-2.0'],
+  'node_modules/@firebase/webchannel-wrapper': ['1.0.7', 'Apache-2.0'],
+  'node_modules/dompurify': ['3.5.1', '(MPL-2.0 OR Apache-2.0)'],
+  'node_modules/fflate': ['0.8.3', 'MIT'],
+  'node_modules/firebase': ['13.5.0', 'Apache-2.0'],
+  'node_modules/fzstd': ['0.1.1', 'MIT'],
+  'node_modules/idb': ['8.0.4', 'ISC'],
+  'node_modules/preact': ['11.1.0', 'MIT'],
+  'node_modules/re2js': ['2.10.0', 'MIT'],
+  'node_modules/sql.js': ['1.15.2', 'MIT'],
+  'node_modules/ts-fsrs': ['5.4.2', 'MIT'],
+  'node_modules/tslib': ['2.8.1', '0BSD'],
+  'node_modules/workbox-build': ['7.4.1', 'MIT'],
+  'node_modules/workbox-core': ['7.4.1', 'MIT'],
+  'node_modules/workbox-precaching': ['7.4.1', 'MIT'],
+  'node_modules/workbox-routing': ['7.4.1', 'MIT'],
+  'node_modules/workbox-strategies': ['7.4.1', 'MIT'],
+  'node_modules/workbox-window': ['7.4.1', 'MIT'],
 };
 
 for (const [name, [version, license]] of Object.entries(expected)) {
-  const pkg = packages[`node_modules/${name}`];
+  const pkg = packages[name];
   if (!pkg || pkg.version !== version || pkg.license !== license) {
     throw new Error(
       `${name} notice is stale: expected ${version} (${license}), found ${pkg?.version ?? 'missing'} (${pkg?.license ?? 'missing'}).`,

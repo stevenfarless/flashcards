@@ -1,7 +1,24 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { readdirSync, readFileSync } from 'node:fs';
+import { defineConfig, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+// Ship the license notices with the deployed app (issue #80): emit the
+// repo's notice and license texts into dist/ so they are precached by the
+// service worker and readable offline, not only via external links.
+function licenseNotices(): Plugin {
+  return {
+    name: 'license-notices',
+    generateBundle() {
+      const files = ['THIRD_PARTY_NOTICES.md', 'LICENSE', 'LICENSE-MIT'];
+      for (const name of readdirSync('licenses')) files.push(`licenses/${name}`);
+      for (const fileName of files) {
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(fileName, 'utf8') });
+      }
+    },
+  };
+}
 
 // GitHub Pages hosts this project under /flashcards/. Keep local development
 // and non-GitHub-Actions builds rooted at /.
@@ -10,6 +27,7 @@ const isGitHubActions = Reflect.get(globalThis, 'process')?.env?.GITHUB_ACTIONS 
 export default defineConfig({
   base: isGitHubActions ? '/flashcards/' : '/',
   plugins: [
+    licenseNotices(),
     preact(),
     VitePWA({
       registerType: 'prompt',
@@ -33,7 +51,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,wasm}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,wasm,md,txt}', 'LICENSE', 'LICENSE-MIT'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },

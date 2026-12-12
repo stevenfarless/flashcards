@@ -787,13 +787,13 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
             />
             <SetRow
               title="GNU GPL v3.0 license"
-              href="https://github.com/stevenfarless/flashcards/blob/main/LICENSE"
+              href={`${import.meta.env.BASE_URL}LICENSE`}
               external
               chevron
             />
             <SetRow
               title="Third-party notices and licenses"
-              href="https://github.com/stevenfarless/flashcards/blob/main/THIRD_PARTY_NOTICES.md"
+              href={`${import.meta.env.BASE_URL}THIRD_PARTY_NOTICES.md`}
               external
               chevron
             />

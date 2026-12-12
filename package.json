@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "node scripts/make-icons.mjs && tsc --noEmit && vite build && node scripts/check-dist.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
+    "inventory:licenses": "node scripts/license-inventory.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:rules": "vitest run tests/firestore-rules.test.ts",

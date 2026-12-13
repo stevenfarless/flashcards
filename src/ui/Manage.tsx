@@ -122,7 +122,7 @@ export function NotetypeEditor({ id }: { id: number }) {
                       const withContent = notes.filter((n) => (n.fields[i] ?? '') !== '').length;
                       const ok = await confirm(
                         `Remove “${f}”?`,
-                        `Its content will be permanently deleted from ${withContent} of ${notes.length} note(s) of this type, and references to it will be removed from the card templates. This cannot be undone.`,
+                        `Its content will be permanently deleted from ${withContent} of ${notes.length} note(s) of this type, and references to it will be removed from the card templates, including whole conditional sections that reference it and any text inside them. This cannot be undone.`,
                         'Remove',
                         true,
                       );

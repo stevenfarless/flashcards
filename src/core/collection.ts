@@ -3188,7 +3188,8 @@ export class Collection {
    * every note of the type and references to it are stripped from the card
    * templates (see stripFieldReferences). Cards are kept, matching how
    * editing a note's fields never deletes its cards. Destructive and final
-   * (no undo), like card deletion; the note type and each touched note
+   * (no undo, and earlier undo history is cleared), like card deletion;
+   * the note type and each touched note
    * journal as ordinary record changes so the removal syncs. The last
    * remaining field cannot be removed: a note type needs at least one.
    */
@@ -3220,6 +3221,10 @@ export class Collection {
       },
       { undoable: false },
     );
+    // Field positions shift, so earlier undo entries hold before-images
+    // whose field arrays no longer align with the note type. Drop them,
+    // as remote apply and import do.
+    this.undoStack = [];
   }
 
   /**
@@ -3230,7 +3235,8 @@ export class Collection {
    * ordinal so they keep rendering their own template. Deletion goes
    * through deleteCardsAndOrphanNotes, so each card records a delete event
    * and the removal syncs; the note type and renumbered cards journal as
-   * record changes. Destructive and final (no undo). The last remaining
+   * record changes. Destructive and final (no undo, and earlier undo
+   * history is cleared). The last remaining
    * card type cannot be removed, and cloze note types have a single
    * template by construction, so they are refused too.
    */
@@ -3259,6 +3265,10 @@ export class Collection {
       },
       { undoable: false },
     );
+    // Cards are renumbered, so earlier undo entries hold before-images
+    // whose ordinals no longer align with the templates. Drop them, as
+    // remote apply and import do.
+    this.undoStack = [];
   }
 
   // ---------- tags ----------

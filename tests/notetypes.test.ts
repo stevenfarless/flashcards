@@ -77,6 +77,21 @@ describe('field and card-type removal (#45 step 2)', () => {
     expect(stripFieldReferences('{{FrontSide}} {{Extra2}}', 'Extra')).toBe('{{FrontSide}} {{Extra2}}');
   });
 
+  it('strips case-variant references, as the renderer resolves them to the field', () => {
+    expect(stripFieldReferences('{{Front}} {{extra}} {{hint:EXTRA}}', 'Extra')).toBe('{{Front}}  ');
+    expect(stripFieldReferences('a{{#extra}}x{{/extra}}b', 'Extra')).toBe('ab');
+    expect(stripFieldReferences('a{{^extra}}none{{/extra}}b', 'Extra')).toBe('anoneb');
+  });
+
+  it('keeps special names and cloze sections when removing a same-named field', () => {
+    // {{Tags}} etc. resolve to renderer specials, never to a field named Tags.
+    expect(stripFieldReferences('{{Tags}} {{#Tags}}t{{/Tags}} {{tags}}', 'Tags')).toBe('{{Tags}} {{#Tags}}t{{/Tags}} ');
+    expect(stripFieldReferences('{{FrontSide}} {{Deck}} {{Card}}', 'Deck')).toBe('{{FrontSide}} {{Deck}} {{Card}}');
+    // {{#c1}} is a cloze section, not a reference to a field named c1;
+    // a plain {{c1}} variable does resolve to that field.
+    expect(stripFieldReferences('{{#c1}}x{{/c1}} {{^c2}}y{{/c2}} {{c1}}', 'c1')).toBe('{{#c1}}x{{/c1}} {{^c2}}y{{/c2}} ');
+  });
+
   it('removing a field drops its content from every note, strips templates, and keeps cards', async () => {
     const { col, nt } = await setup();
     const a = col.addNote(nt.id, ['hola', 'hello', 'greeting'], [], DEFAULT_DECK_ID);
@@ -102,7 +117,55 @@ describe('field and card-type removal (#45 step 2)', () => {
     expect(rendered.answer).not.toContain('missing');
     expect(col.syncJournal.has(`notetypes:${nt.id}`)).toBe(true);
     expect(col.syncJournal.has(`notes:${a.id}`)).toBe(true);
-    expect(col.undoLabel).not.toBe('Remove field');
+    // Removal is not undoable and clears earlier undo history.
+    expect(col.undoLabel).toBeUndefined();
+  });
+
+  it('decrements sortField when an earlier field is removed', async () => {
+    const { col, nt } = await setup();
+    expect(nt.sortField).toBe(2);
+    col.removeNotetypeField(nt.id, 0);
+    const after = col.notetypes.get(nt.id)!;
+    expect(after.fields).toEqual(['Back', 'Extra']);
+    expect(after.sortField).toBe(1);
+  });
+
+  it('field removal clears stale undo entries so note fields stay aligned', async () => {
+    const { col, nt } = await setup();
+    const a = col.addNote(nt.id, ['hola', 'hello', 'greeting'], [], DEFAULT_DECK_ID);
+    col.updateNote({ ...col.notes.get(a.id)!, fields: ['hola!', 'hello!', 'greeting!'] });
+    expect(col.undoLabel).toBe('Edit note');
+
+    col.removeNotetypeField(nt.id, 2);
+
+    expect(col.undoLabel).toBeUndefined();
+    expect(col.undo()).toBeUndefined();
+    // The pre-edit three-field image must not come back against the
+    // two-field note type.
+    expect(col.notes.get(a.id)!.fields).toEqual(['hola!', 'hello!']);
+    expect(col.notes.get(a.id)!.fields).toHaveLength(col.notetypes.get(nt.id)!.fields.length);
+  });
+
+  it('card-type removal clears stale undo entries so renumbered cards stay aligned', async () => {
+    const { col, nt } = await setup();
+    const a = col.addNote(nt.id, ['hola', 'hello', 'greeting'], [], DEFAULT_DECK_ID);
+    const card3 = col.cardsOfNote(a.id).find((c) => c.ord === 2)!;
+    await col.answer(card3.id, 4, 1000);
+    expect(col.undoLabel).toBe('Answer');
+    const graded = col.cards.get(card3.id)!;
+    expect(graded.reps).toBe(1);
+
+    col.removeCardType(nt.id, 1);
+
+    expect(col.undoLabel).toBeUndefined();
+    expect(col.undo()).toBeUndefined();
+    // The pre-grade image (ord 2) must not come back: templates now end
+    // at ord 1, and the grade stays applied to the renumbered card.
+    const after = col.cards.get(card3.id)!;
+    expect(after.ord).toBe(1);
+    expect(after.reps).toBe(1);
+    expect(after.ivl).toBe(graded.ivl);
+    expect(col.notetypes.get(nt.id)!.templates).toHaveLength(2);
   });
 
   it('refuses to remove the last field or an unknown field', async () => {

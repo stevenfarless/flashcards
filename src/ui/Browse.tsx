@@ -6,6 +6,7 @@ import { SearchError } from '../core/search';
 import { renderCard, stripHtml } from '../core/template';
 import { exportNotesText } from '../importers/csv';
 import { CardSheet, isPlainBasicNote } from './sheets';
+import { ChangeNotetypeSheet } from './ChangeNotetype';
 
 // Redesign PR 4 — Browse (spec section 6, #115).
 //
@@ -75,6 +76,7 @@ export function Browse() {
   const [limit, setLimit] = useState(PAGE);
   const [notesMode, setNotesMode] = useState(localStorage.getItem('browse.notes') === '1');
   const [editing, setEditing] = useState<number | null>(null);
+  const [changingType, setChangingType] = useState<number[] | null>(null);
 
   // The search applies live as you type; the chip adds its term.
   const applied = useMemo(() => {
@@ -168,6 +170,17 @@ export function Browse() {
         },
       },
       { label: 'Toggle mark', run: () => noteIds().forEach((n) => col.toggleMark(n)) },
+      {
+        label: 'Change note type…',
+        run: () => {
+          const nids = noteIds();
+          const types = new Set(nids.map((n) => col.notes.get(n)?.notetypeId));
+          if (types.size !== 1) {
+            return toast('Select notes that all share one note type to change their type');
+          }
+          setChangingType(nids);
+        },
+      },
       {
         label: 'Set due date…',
         run: async () => {
@@ -369,6 +382,16 @@ export function Browse() {
         </div>
       )}
       {editing !== null && <CardSheet noteId={editing} onClose={() => setEditing(null)} />}
+      {changingType !== null && (
+        <ChangeNotetypeSheet
+          noteIds={changingType}
+          onClose={() => setChangingType(null)}
+          onDone={() => {
+            setChangingType(null);
+            setSelected(new Set());
+          }}
+        />
+      )}
     </div>
   );
 }

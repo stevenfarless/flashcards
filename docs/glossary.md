@@ -45,3 +45,11 @@ work touches terms; scheduler terms first (#87).
   the card's `ord` is the template's index. Removing a card type deletes
   the cards it generated and renumbers later ordinals down. Cloze note
   types have a single template; their cards differ by cloze number.
+- **Field mapping / card mapping**: when notes change note type, the
+  field mapping says which source field each new field takes (or
+  blank; unmapped source fields are dropped), and the card mapping
+  says which source card type's card each new card type keeps, with
+  its scheduling (or none, starting fresh). Unkept cards are deleted;
+  a kept card whose new front renders empty is deleted too. Cloze
+  note types have no card mapping: cards keep their cloze number.
+  Cloze and standard types do not convert into each other.

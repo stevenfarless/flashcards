@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Collection, DEFAULT_DECK_ID } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
-import { DEFAULT_CSS, blankNotetype } from '../src/core/notetypes';
+import { DEFAULT_CSS, blankNotetype, defaultCardMap, defaultFieldMap } from '../src/core/notetypes';
 import { SCHEMA_VERSION } from '../src/core/types';
 import { renameFieldReferences, renderCard, stripFieldReferences } from '../src/core/template';
 
@@ -265,5 +265,201 @@ describe('field removal and rename (#45, #168)', () => {
     col.removeCardType(nt.id, 1);
     expect(col.notetypes.get(nt.id)!.templates).toHaveLength(1);
     expect(() => col.removeCardType(nt.id, 0)).toThrow('at least one card type');
+  });
+});
+
+describe('changing a note type with field and card mapping (#45 step 3)', () => {
+  async function setup() {
+    const col = new Collection(new MemoryPersistence());
+    col.clock = () => T0;
+    await col.load();
+    await col.flush();
+    const make = (name: string, fields: string[], templates: { name: string; qfmt: string; afmt: string }[]) => {
+      const nt = col.createNotetype(name);
+      col.saveNotetype({ ...nt, fields, templates });
+      return col.notetypes.get(nt.id)!;
+    };
+    const source = make('Vocabulary', ['Front', 'Back', 'Extra'], [
+      { name: 'Card 1', qfmt: '{{Front}}', afmt: '{{FrontSide}}<hr>{{Back}}' },
+      { name: 'Card 2', qfmt: '{{Back}}', afmt: '{{FrontSide}}<hr>{{Front}}' },
+    ]);
+    const target = make('Reversed vocab', ['back', 'Front', 'Note'], [
+      { name: 'Recall', qfmt: '{{back}}', afmt: '{{FrontSide}}<hr>{{Front}}' },
+    ]);
+    return { col, source, target };
+  }
+
+  it('defaults field mapping by name (exact, then case-insensitive), then position', () => {
+    // Reordered fields map by name, not position.
+    expect(defaultFieldMap(['Front', 'Back'], ['Back', 'Front'])).toEqual([1, 0]);
+    // Case-insensitive name match; unmatched target falls back to its
+    // position only when that source is unclaimed, else blank.
+    expect(defaultFieldMap(['Front', 'Back', 'Extra'], ['back', 'Front', 'Note'])).toEqual([1, 0, 2]);
+    expect(defaultFieldMap(['Front', 'Back'], ['Back', 'Note'])).toEqual([1, null]);
+    expect(defaultFieldMap(['Front'], ['Front', 'Back'])).toEqual([0, null]);
+    // Exact name wins over a case-variant, as in template resolution.
+    expect(defaultFieldMap(['Extra', 'extra'], ['extra', 'Extra'])).toEqual([1, 0]);
+    expect(defaultCardMap(2, 3)).toEqual([0, 1, null]);
+    expect(defaultCardMap(3, 1)).toEqual([0]);
+  });
+
+  it('maps fields by name, blanks unmapped targets, and drops unmapped sources', async () => {
+    const { col, source, target } = await setup();
+    const note = col.addNote(source.id, ['hola', 'hello', 'greeting'], ['spanish'], DEFAULT_DECK_ID);
+
+    const summary = col.changeNotetype([note.id], target.id, defaultFieldMap(source.fields, target.fields), [0]);
+
+    expect(summary).toMatchObject({ notes: 1, keptCards: 1, deletedCards: 1, createdCards: 0 });
+    const after = col.notes.get(note.id)!;
+    expect(after.notetypeId).toBe(target.id);
+    // back <- Back, Front <- Front, Note <- Extra by position.
+    expect(after.fields).toEqual(['hello', 'hola', 'greeting']);
+    expect(after.tags).toEqual(['spanish']);
+
+    // An explicit blank mapping leaves the target empty and drops the source.
+    const second = col.addNote(source.id, ['adios', 'bye', 'farewell'], [], DEFAULT_DECK_ID);
+    col.changeNotetype([second.id], target.id, [1, null, null], [0]);
+    expect(col.notes.get(second.id)!.fields).toEqual(['bye', '', '']);
+  });
+
+  it('keeps scheduling for the mapped card template and deletes the rest with a delete event', async () => {
+    const { col, source, target } = await setup();
+    const note = col.addNote(source.id, ['hola', 'hello', 'greeting'], [], DEFAULT_DECK_ID);
+    const [card1, card2] = col.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    await col.answer(card2.id, 3, 1000);
+    const graded = col.cards.get(card2.id)!;
+    expect(graded.reps).toBe(1);
+    col.syncJournal.clear();
+
+    // The single target template keeps source Card 2, not Card 1.
+    const preview = col.previewChangeNotetype([note.id], target.id, [1, 0, 2], [1]);
+    expect(preview).toEqual({
+      notes: 1,
+      keptCards: 1,
+      deletedCards: 1,
+      deletedReviewedCards: 0,
+      createdCards: 0,
+      notesWithNoCards: 0,
+    });
+    const summary = col.changeNotetype([note.id], target.id, [1, 0, 2], [1]);
+    expect(summary).toEqual(preview);
+
+    const remaining = col.cardsOfNote(note.id);
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]).toMatchObject({ uid: card2.uid, ord: 0, reps: 1, ivl: graded.ivl });
+    expect(col.cards.has(card1.id)).toBe(false);
+    // Deletion is recorded for sync, history rows preserved, and the
+    // note/kept card journal as record changes.
+    const deleteEvents = [...col.events.values()].filter((e) => e.manual?.action === 'delete');
+    expect(deleteEvents.map((e) => e.cardUid)).toEqual([card1.uid]);
+    expect([...col.revlog.values()].some((r) => r.cardId === card1.id)).toBe(true);
+    expect(col.syncJournal.has(`notes:${note.id}`)).toBe(true);
+    expect(col.syncJournal.has(`cards:${card1.id}`)).toBe(true);
+    expect(col.syncJournal.has(`cards:${card2.id}`)).toBe(true);
+    // The kept card renders the target template with the mapped fields.
+    expect(renderCard(target, col.notes.get(note.id)!.fields, 0, { tags: [], deck: 'Default' }).question).toBe('hello');
+  });
+
+  it('deletes a mapped card whose new front is empty and generates missing cards in the same deck', async () => {
+    const { col, source, target } = await setup();
+    const deck = col.getOrCreateDeck('Spanish');
+    const note = col.addNote(source.id, ['hola', '', 'greeting'], [], deck.id);
+    // Only Card 1 exists (Back is empty, so Card 2 was never generated).
+    expect(col.cardsOfNote(note.id).map((c) => c.ord)).toEqual([0]);
+
+    // Target front is `back`, mapped from the empty Back: the kept card
+    // would render empty, so it is deleted and no card is created.
+    const preview = col.previewChangeNotetype([note.id], target.id, [1, 0, null], [0]);
+    expect(preview).toMatchObject({ keptCards: 0, deletedCards: 1, createdCards: 0, notesWithNoCards: 1 });
+    col.changeNotetype([note.id], target.id, [1, 0, null], [0]);
+    expect(col.cardsOfNote(note.id)).toEqual([]);
+    expect(col.notes.has(note.id)).toBe(true);
+
+    // A null card mapping starts fresh: old card deleted, new card
+    // generated in the note's own deck, not Default.
+    const second = col.addNote(source.id, ['adios', 'bye', ''], [], deck.id);
+    const summary = col.changeNotetype([second.id], target.id, [1, 0, null], [null]);
+    expect(summary).toMatchObject({ keptCards: 0, deletedCards: 2, createdCards: 1 });
+    const created = col.cardsOfNote(second.id);
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ ord: 0, deckId: deck.id, reps: 0 });
+  });
+
+  it('refuses mixed-type selections, the same type, and invalid mappings', async () => {
+    const { col, source, target } = await setup();
+    const a = col.addNote(source.id, ['hola', 'hello', ''], [], DEFAULT_DECK_ID);
+    const b = col.addNote(target.id, ['bye', 'adios', ''], [], DEFAULT_DECK_ID);
+    expect(() => col.changeNotetype([a.id, b.id], target.id, [1, 0, 2], [0])).toThrow('share one note type');
+    expect(() => col.changeNotetype([a.id], source.id, [0, 1, 2], [0, 1])).toThrow('already have that note type');
+    expect(() => col.changeNotetype([], target.id, [1, 0, 2], [0])).toThrow('No notes selected');
+    expect(() => col.changeNotetype([999999], target.id, [1, 0, 2], [0])).toThrow('Unknown note');
+    expect(() => col.changeNotetype([a.id], 999999, [1, 0, 2], [0])).toThrow('Unknown note type');
+    expect(() => col.changeNotetype([a.id], target.id, [1, 0], [0])).toThrow('Field mapping');
+    expect(() => col.changeNotetype([a.id], target.id, [1, 0, 9], [0])).toThrow('unknown field');
+    expect(() => col.changeNotetype([a.id], target.id, [1, 0, 2], [0, 1])).toThrow('Card mapping');
+    expect(() => col.changeNotetype([a.id], target.id, [1, 0, 2], [9])).toThrow('unknown card type');
+    // Nothing was applied by the refused changes.
+    expect(col.notes.get(a.id)).toMatchObject({ notetypeId: source.id, fields: ['hola', 'hello', ''] });
+    expect(col.cardsOfNote(a.id)).toHaveLength(2);
+  });
+
+  it('refuses two target templates keeping the same card', async () => {
+    const { col, source } = await setup();
+    const nt = col.createNotetype('Two templates');
+    col.saveNotetype({
+      ...nt,
+      fields: ['Front', 'Back'],
+      templates: [
+        { name: 'Card 1', qfmt: '{{Front}}', afmt: '{{Back}}' },
+        { name: 'Card 2', qfmt: '{{Back}}', afmt: '{{Front}}' },
+      ],
+    });
+    const note = col.addNote(source.id, ['hola', 'hello', ''], [], DEFAULT_DECK_ID);
+    expect(() => col.changeNotetype([note.id], nt.id, [0, 1], [0, 0])).toThrow('cannot keep the same card');
+  });
+
+  it('refuses cloze/standard conversion and keeps cloze cards by number within cloze types', async () => {
+    const { col, source } = await setup();
+    const clozeTypes = [...col.notetypes.values()].filter((t) => t.kind === 'cloze');
+    const [cloze, clozeExtra] = clozeTypes;
+    const standard = col.addNote(source.id, ['hola', 'hello', ''], [], DEFAULT_DECK_ID);
+    expect(() => col.changeNotetype([standard.id], cloze.id, [0, null])).toThrow('cannot be converted');
+
+    const note = col.addNote(cloze.id, ['{{c1::hola}} means {{c2::hello}}', 'extra'], [], DEFAULT_DECK_ID);
+    expect(col.cardsOfNote(note.id).map((c) => c.ord).sort()).toEqual([0, 1]);
+    const [first] = col.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    await col.answer(first.id, 3, 1000);
+    expect(() => col.changeNotetype([note.id], source.id, [0, 1, null], [0, null])).toThrow('cannot be converted');
+    expect(() => col.changeNotetype([note.id], clozeExtra.id, [0, 1, null], [0])).toThrow('no card mapping');
+
+    // Dropping c2 from the mapped text deletes its card; c1 keeps scheduling.
+    const summary = col.changeNotetype([note.id], clozeExtra.id, [null, 1, null]);
+    // Text is blank, so both cloze cards go and none are created.
+    expect(summary).toMatchObject({ keptCards: 0, deletedCards: 2, createdCards: 0, notesWithNoCards: 1 });
+    expect(col.notes.get(note.id)!.fields).toEqual(['', 'extra', '']);
+
+    const second = col.addNote(cloze.id, ['{{c1::adios}} {{c2::bye}}', ''], [], DEFAULT_DECK_ID);
+    const kept = col.cardsOfNote(second.id).sort((a, b) => a.ord - b.ord);
+    await col.answer(kept[1].id, 3, 1000);
+    const summary2 = col.changeNotetype([second.id], clozeExtra.id, [0, 1, null]);
+    expect(summary2).toMatchObject({ keptCards: 2, deletedCards: 0, createdCards: 0 });
+    const after = col.cardsOfNote(second.id).sort((a, b) => a.ord - b.ord);
+    expect(after.map((c) => c.uid)).toEqual(kept.map((c) => c.uid));
+    expect(after[1].reps).toBe(1);
+  });
+
+  it('is not undoable and clears stale undo entries', async () => {
+    const { col, source, target } = await setup();
+    const note = col.addNote(source.id, ['hola', 'hello', 'greeting'], [], DEFAULT_DECK_ID);
+    col.updateNote({ ...col.notes.get(note.id)!, fields: ['hola!', 'hello!', 'greeting!'] });
+    expect(col.undoLabel).toBe('Edit note');
+
+    col.changeNotetype([note.id], target.id, [1, 0, 2], [1]);
+
+    expect(col.undoLabel).toBeUndefined();
+    expect(col.undo()).toBeUndefined();
+    // The pre-edit source-type image must not come back.
+    expect(col.notes.get(note.id)).toMatchObject({ notetypeId: target.id, fields: ['hello!', 'hola!', 'greeting!'] });
+    expect(col.cardsOfNote(note.id)).toHaveLength(1);
   });
 });

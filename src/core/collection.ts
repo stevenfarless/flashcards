@@ -26,7 +26,7 @@ import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
 import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
 import { blankNotetype, builtinNotetypes } from './notetypes';
-import { cardOrdinals } from './template';
+import { cardOrdinals, stripFieldReferences } from './template';
 import { compileSearch, type SearchEnv } from './search';
 import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
 import { ReplayBaseConflictError, compensatedEventIds, replayReviewEvents, type ReplayResult } from './replay';
@@ -3004,7 +3004,7 @@ export class Collection {
     return max + 1;
   }
 
-  deleteCardsAndOrphanNotes(cardIds: number[]) {
+  deleteCardsAndOrphanNotes(cardIds: number[], opts: { preserveNotes?: boolean } = {}) {
     // Deletion is final (design §6.3.6): there is no un-delete op. Each card
     // records one manual 'delete' event, in card-UID order, so the delete
     // syncs to other devices and no later review resurrects the card. The
@@ -3039,7 +3039,11 @@ export class Collection {
           this.recordManualEvent(baseState, baseState, { action: 'delete' }, now, revlog);
           this.remove('cards', c.id);
         }
-        for (const nid of notes) if (!(this.cardsByNote.get(nid)?.length)) this.remove('notes', nid);
+        // Card-type removal deletes generated cards but keeps their notes,
+        // even when a note has no card left for any remaining template.
+        if (!opts.preserveNotes) {
+          for (const nid of notes) if (!(this.cardsByNote.get(nid)?.length)) this.remove('notes', nid);
+        }
       },
       { undoable: false },
     );
@@ -3177,6 +3181,84 @@ export class Collection {
 
   putNotetype(nt: Notetype) {
     this.put('notetypes', nt);
+  }
+
+  /**
+   * Removes a field from a note type: the field's content is dropped from
+   * every note of the type and references to it are stripped from the card
+   * templates (see stripFieldReferences). Cards are kept, matching how
+   * editing a note's fields never deletes its cards. Destructive and final
+   * (no undo), like card deletion; the note type and each touched note
+   * journal as ordinary record changes so the removal syncs. The last
+   * remaining field cannot be removed: a note type needs at least one.
+   */
+  removeNotetypeField(notetypeId: number, fieldIndex: number) {
+    const nt = this.notetypes.get(notetypeId);
+    if (!nt) throw new Error('Unknown note type');
+    if (fieldIndex < 0 || fieldIndex >= nt.fields.length) throw new Error('Unknown field');
+    if (nt.fields.length === 1) throw new Error('A note type needs at least one field');
+    const field = nt.fields[fieldIndex];
+    this.transact(
+      'Remove field',
+      () => {
+        const now = this.clock();
+        this.put('notetypes', {
+          ...nt,
+          fields: nt.fields.filter((_, i) => i !== fieldIndex),
+          templates: nt.templates.map((t) => ({
+            ...t,
+            qfmt: stripFieldReferences(t.qfmt, field),
+            afmt: stripFieldReferences(t.afmt, field),
+          })),
+          sortField: nt.sortField === fieldIndex ? 0 : nt.sortField > fieldIndex ? nt.sortField - 1 : nt.sortField,
+          mod: now,
+        });
+        for (const note of this.notes.values()) {
+          if (note.notetypeId !== notetypeId || fieldIndex >= note.fields.length) continue;
+          this.put('notes', { ...note, fields: note.fields.filter((_, i) => i !== fieldIndex), mod: now });
+        }
+      },
+      { undoable: false },
+    );
+  }
+
+  /**
+   * Removes a card type (template) from a standard note type: every card
+   * generated from that template is deleted (with its scheduling state;
+   * review history rows are preserved, as for any card deletion) while the
+   * notes are kept, and cards from later templates are renumbered down one
+   * ordinal so they keep rendering their own template. Deletion goes
+   * through deleteCardsAndOrphanNotes, so each card records a delete event
+   * and the removal syncs; the note type and renumbered cards journal as
+   * record changes. Destructive and final (no undo). The last remaining
+   * card type cannot be removed, and cloze note types have a single
+   * template by construction, so they are refused too.
+   */
+  removeCardType(notetypeId: number, templateIndex: number) {
+    const nt = this.notetypes.get(notetypeId);
+    if (!nt) throw new Error('Unknown note type');
+    if (nt.kind !== 'standard') throw new Error('Cloze note types have a single card type');
+    if (templateIndex < 0 || templateIndex >= nt.templates.length) throw new Error('Unknown card type');
+    if (nt.templates.length === 1) throw new Error('A note type needs at least one card type');
+    const noteIds = new Set([...this.notes.values()].filter((n) => n.notetypeId === notetypeId).map((n) => n.id));
+    const doomed = [...this.cards.values()].filter((c) => noteIds.has(c.noteId) && c.ord === templateIndex);
+    const renumber = [...this.cards.values()].filter((c) => noteIds.has(c.noteId) && c.ord > templateIndex);
+    this.transact(
+      'Remove card type',
+      () => {
+        this.put('notetypes', {
+          ...nt,
+          templates: nt.templates.filter((_, i) => i !== templateIndex),
+          mod: this.clock(),
+        });
+        this.deleteCardsAndOrphanNotes(
+          doomed.map((c) => c.id),
+          { preserveNotes: true },
+        );
+        for (const c of renumber) this.put('cards', { ...c, ord: c.ord - 1, mod: this.clock() });
+      },
+      { undoable: false },
+    );
   }
 
   // ---------- tags ----------

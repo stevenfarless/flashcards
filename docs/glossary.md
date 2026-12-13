@@ -34,3 +34,12 @@ work touches terms; scheduler terms first (#87).
   `sm2/candidate-2`). Replay refuses versions it does not support and
   freezes that card until the app updates. Bump on any change that
   alters scheduler outcomes for the same inputs.
+- **Field**: one named content slot on a note type (e.g. Front, Back);
+  each note of the type holds one value per field, by position. Removing
+  a field deletes that value from every note of the type and strips
+  template references to it.
+- **Card type**: one card template on a standard note type; a note
+  generates one card per card type whose front renders non-empty, and
+  the card's `ord` is the template's index. Removing a card type deletes
+  the cards it generated and renumbers later ordinals down. Cloze note
+  types have a single template; their cards differ by cloze number.

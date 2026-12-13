@@ -170,25 +170,35 @@ export function renderTemplate(tpl: string, ctx: RenderContext, question: boolea
 const SPECIAL_NAMES = new Set(['FrontSide', 'Tags', 'Deck', 'Subdeck', 'Card', 'CardFlag']);
 
 /**
+ * Which field a template tag name resolves to, mirroring renderer
+ * resolution (fieldValue/nonEmpty), or undefined when it resolves to no
+ * field: exact special names ({{Tags}}, {{FrontSide}}, ...) and cloze
+ * sections ({{#c1}}) never resolve to a field, even a same-named one.
+ * Every other name matches a field exactly first, then the first
+ * case-insensitive match in field order, so {{extra}} refers to the field
+ * Extra unless a field literally named extra exists.
+ */
+function resolveFieldName(name: string, fields: string[], section: boolean): string | undefined {
+  if (SPECIAL_NAMES.has(name)) return undefined;
+  if (section && /^c\d+$/.test(name)) return undefined;
+  if (fields.includes(name)) return name;
+  const lower = name.toLowerCase();
+  return fields.find((f) => f.toLowerCase() === lower);
+}
+
+/**
  * Removes every reference to `field` from a template, preserving all other
  * text byte-for-byte. Variable tags (with any filters, e.g. {{hint:Field}})
  * are dropped. A {{#Field}} section can never render once the field is
  * gone, so the whole section is dropped; a {{^Field}} section always
- * renders, so it is unwrapped and its children kept. Name matching mirrors
- * renderer resolution (fieldValue/nonEmpty): exact special names
- * ({{Tags}}, {{FrontSide}}, ...) and cloze sections ({{#c1}}) never
- * resolve to a field, even a same-named one, so they are kept; every other
- * name resolves to a field case-insensitively, so {{extra}} counts as a
- * reference to the field Extra.
+ * renders, so it is unwrapped and its children kept. Which tags count as
+ * references follows resolveFieldName against `fields` (the note type's
+ * field list, defaulting to just `field`).
  */
-export function stripFieldReferences(tpl: string, field: string): string {
+export function stripFieldReferences(tpl: string, field: string, fields: string[] = [field]): string {
   const frames: { name: string; stripped: boolean; drop: boolean }[] = [{ name: '', stripped: false, drop: false }];
   const dropping = () => frames.some((f) => f.drop);
-  const refersToField = (name: string, section: boolean) => {
-    if (SPECIAL_NAMES.has(name)) return false;
-    if (section && /^c\d+$/.test(name)) return false;
-    return name.toLowerCase() === field.toLowerCase();
-  };
+  const refersToField = (name: string, section: boolean) => resolveFieldName(name, fields, section) === field;
   let out = '';
   let last = 0;
   for (const m of tpl.matchAll(/\{\{([\s\S]+?)\}\}/g)) {
@@ -209,6 +219,42 @@ export function stripFieldReferences(tpl: string, field: string): string {
   }
   if (!dropping()) out += tpl.slice(last);
   return out;
+}
+
+/**
+ * Rewrites every reference to the field `oldName` in a template to
+ * `newName`, preserving all other text byte-for-byte (filters, section
+ * markers, and spacing inside tags included). Which tags count as
+ * references follows resolveFieldName against `fields` (the note type's
+ * field list before the rename): case-variant references such as
+ * {{extra}} are rewritten when renaming Extra, while exact special names
+ * ({{Tags}}) and cloze sections ({{#c1}}) are left alone even when a
+ * same-named field is renamed. Comment tags are never rewritten.
+ */
+export function renameFieldReferences(tpl: string, fields: string[], oldName: string, newName: string): string {
+  return tpl.replace(/\{\{([\s\S]+?)\}\}/g, (whole, inner: string) => {
+    const tag = inner.trim();
+    if (tag.startsWith('!')) return whole;
+    let prefix: string;
+    let name: string;
+    let suffix: string;
+    let section = false;
+    if (tag.startsWith('#') || tag.startsWith('^') || tag.startsWith('/')) {
+      section = true;
+      const m = inner.match(/^(\s*[#^/]\s*)([\s\S]*?)(\s*)$/)!;
+      [, prefix, name, suffix] = m;
+    } else {
+      // Variable tag: the name is the last colon-separated segment, after
+      // any filters (mirrors parse()).
+      const cut = inner.lastIndexOf(':');
+      const m = inner.slice(cut + 1).match(/^(\s*)([\s\S]*?)(\s*)$/)!;
+      prefix = inner.slice(0, cut + 1) + m[1];
+      name = m[2];
+      suffix = m[3];
+    }
+    if (resolveFieldName(name, fields, section) !== oldName) return whole;
+    return `{{${prefix}${newName}${suffix}}}`;
+  });
 }
 
 export function fieldMap(nt: Notetype, values: string[]): Record<string, string> {

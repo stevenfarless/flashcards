@@ -5,8 +5,13 @@ const DAY_MS = 86_400_000;
  * starts at `rolloverHour` (Anki's "next day starts at"). DST safe.
  */
 export function dayOf(ts: number, rolloverHour: number): number {
-  const d = new Date(ts - rolloverHour * 3_600_000);
-  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+  const d = new Date(ts);
+  const year = d.getFullYear();
+  const month = d.getMonth();
+  const date = d.getDate();
+  const day = Math.floor(Date.UTC(year, month, date) / DAY_MS);
+  const rolloverTs = new Date(year, month, date, rolloverHour).getTime();
+  return ts < rolloverTs ? day - 1 : day;
 }
 
 /** Timestamp at which the given day number starts. */

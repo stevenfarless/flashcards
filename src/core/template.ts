@@ -166,6 +166,51 @@ export function renderTemplate(tpl: string, ctx: RenderContext, question: boolea
   return renderNodes(compiled(tpl), ctx, question);
 }
 
+// Exact names fieldValue() resolves itself, shadowing any same-named field.
+const SPECIAL_NAMES = new Set(['FrontSide', 'Tags', 'Deck', 'Subdeck', 'Card', 'CardFlag']);
+
+/**
+ * Removes every reference to `field` from a template, preserving all other
+ * text byte-for-byte. Variable tags (with any filters, e.g. {{hint:Field}})
+ * are dropped. A {{#Field}} section can never render once the field is
+ * gone, so the whole section is dropped; a {{^Field}} section always
+ * renders, so it is unwrapped and its children kept. Name matching mirrors
+ * renderer resolution (fieldValue/nonEmpty): exact special names
+ * ({{Tags}}, {{FrontSide}}, ...) and cloze sections ({{#c1}}) never
+ * resolve to a field, even a same-named one, so they are kept; every other
+ * name resolves to a field case-insensitively, so {{extra}} counts as a
+ * reference to the field Extra.
+ */
+export function stripFieldReferences(tpl: string, field: string): string {
+  const frames: { name: string; stripped: boolean; drop: boolean }[] = [{ name: '', stripped: false, drop: false }];
+  const dropping = () => frames.some((f) => f.drop);
+  const refersToField = (name: string, section: boolean) => {
+    if (SPECIAL_NAMES.has(name)) return false;
+    if (section && /^c\d+$/.test(name)) return false;
+    return name.toLowerCase() === field.toLowerCase();
+  };
+  let out = '';
+  let last = 0;
+  for (const m of tpl.matchAll(/\{\{([\s\S]+?)\}\}/g)) {
+    if (!dropping()) out += tpl.slice(last, m.index);
+    last = m.index! + m[0].length;
+    const tag = m[1].trim();
+    if (tag.startsWith('#') || tag.startsWith('^')) {
+      const name = tag.slice(1).trim();
+      const stripped = refersToField(name, true);
+      if (!stripped && !dropping()) out += m[0];
+      frames.push({ name, stripped, drop: stripped && tag[0] === '#' });
+    } else if (tag.startsWith('/')) {
+      const frame = frames.length > 1 ? frames.pop()! : undefined;
+      if (!dropping() && (!frame || !frame.stripped)) out += m[0];
+    } else if (!dropping() && (tag.startsWith('!') || !refersToField(tag.split(':').pop()!.trim(), false))) {
+      out += m[0];
+    }
+  }
+  if (!dropping()) out += tpl.slice(last);
+  return out;
+}
+
 export function fieldMap(nt: Notetype, values: string[]): Record<string, string> {
   const fields: Record<string, string> = {};
   nt.fields.forEach((f, i) => (fields[f] = values[i] ?? ''));

@@ -94,20 +94,45 @@ export function NotetypeEditor({ id }: { id: number }) {
         <div class="group">
           {nt.fields.map((f, i) => (
             <Row
-              onClick={async () => {
-                const name = await prompt('Rename field', f, {
-                  message: 'Templates referring to the field are updated.',
-                  ok: 'Rename',
-                });
-                if (!name || name === f) return;
-                if (nt.fields.includes(name)) return toast('A field with that name exists');
-                const re = new RegExp(`\\{\\{([#^/]?)([^}]*:)?${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}\\}`, 'g');
-                const fix = (t: string) => t.replace(re, (_m, pre: string, filt?: string) => `{{${pre}${filt ?? ''}${name}}}`);
-                save({
-                  fields: nt.fields.map((x, j) => (j === i ? name : x)),
-                  templates: nt.templates.map((t) => ({ ...t, qfmt: fix(t.qfmt), afmt: fix(t.afmt) })),
-                });
-              }}
+              onClick={() =>
+                void actionSheet(f, [
+                  {
+                    label: 'Rename',
+                    run: async () => {
+                      const name = await prompt('Rename field', f, {
+                        message: 'Templates referring to the field are updated.',
+                        ok: 'Rename',
+                      });
+                      if (!name || name === f) return;
+                      if (nt.fields.includes(name)) return toast('A field with that name exists');
+                      const re = new RegExp(`\\{\\{([#^/]?)([^}]*:)?${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}\\}`, 'g');
+                      const fix = (t: string) => t.replace(re, (_m, pre: string, filt?: string) => `{{${pre}${filt ?? ''}${name}}}`);
+                      save({
+                        fields: nt.fields.map((x, j) => (j === i ? name : x)),
+                        templates: nt.templates.map((t) => ({ ...t, qfmt: fix(t.qfmt), afmt: fix(t.afmt) })),
+                      });
+                    },
+                  },
+                  {
+                    label: 'Remove field',
+                    destructive: true,
+                    run: async () => {
+                      if (nt.fields.length === 1) return toast('A note type needs at least one field');
+                      const notes = [...col.notes.values()].filter((n) => n.notetypeId === id);
+                      const withContent = notes.filter((n) => (n.fields[i] ?? '') !== '').length;
+                      const ok = await confirm(
+                        `Remove “${f}”?`,
+                        `Its content will be permanently deleted from ${withContent} of ${notes.length} note(s) of this type, and references to it will be removed from the card templates, including whole conditional sections that reference it and any text inside them. This cannot be undone.`,
+                        'Remove',
+                        true,
+                      );
+                      if (!ok) return;
+                      col.removeNotetypeField(id, i);
+                      toast('Field removed');
+                    },
+                  },
+                ])
+              }
               value={i === nt.sortField ? 'sort field' : undefined}
             >
               {f}
@@ -145,6 +170,28 @@ export function NotetypeEditor({ id }: { id: number }) {
                 onChange={(e) => save({ templates: nt.templates.map((x, j) => (j === i ? { ...x, afmt: (e.target as HTMLTextAreaElement).value } : x)) })}
               />
             </label>
+            {nt.kind === 'standard' && (
+              <div class="group">
+                <Row
+                  onClick={async () => {
+                    if (nt.templates.length === 1) return toast('A note type needs at least one card type');
+                    const noteIds = new Set([...col.notes.values()].filter((n) => n.notetypeId === id).map((n) => n.id));
+                    const cards = [...col.cards.values()].filter((c) => noteIds.has(c.noteId) && c.ord === i).length;
+                    const ok = await confirm(
+                      `Remove “${t.name}”?`,
+                      `${cards} card(s) generated from this card type will be permanently deleted, including their scheduling. The ${noteIds.size} note(s) of this type are kept. This cannot be undone.`,
+                      'Remove',
+                      true,
+                    );
+                    if (!ok) return;
+                    col.removeCardType(id, i);
+                    toast('Card type removed');
+                  }}
+                >
+                  <span style="color:var(--danger)">Remove card type</span>
+                </Row>
+              </div>
+            )}
           </>
         ))}
         <label class="field">
@@ -188,7 +235,7 @@ export function NotetypeEditor({ id }: { id: number }) {
             Clone
           </Row>
         </div>
-        {inUse && <p class="hint-text">Template changes apply to all notes of this type. Removing fields is not supported.</p>}
+        {inUse && <p class="hint-text">Template changes apply to all notes of this type.</p>}
       </div>
     </div>
   );

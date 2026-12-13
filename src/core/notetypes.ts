@@ -1,4 +1,4 @@
-import { SCHEMA_VERSION, type Notetype } from './types';
+import { SCHEMA_VERSION, newUuid, type Notetype } from './types';
 
 /** Stable cross-device uid for a built-in notetype (fixed ids 1-5 are shared across devices). */
 const builtinUid = (id: number) => `builtin-notetype-${id}`;
@@ -118,4 +118,24 @@ export function builtinNotetypes(now: number): Notetype[] {
       mod: now,
     },
   ];
+}
+
+/**
+ * A blank note type created from scratch, with Anki's Basic defaults:
+ * Front/Back fields and one card template showing Front, then Back.
+ */
+export function blankNotetype(id: number, name: string, now: number): Notetype {
+  return {
+    id,
+    uid: newUuid(),
+    rev: 1,
+    v: SCHEMA_VERSION,
+    name,
+    kind: 'standard',
+    fields: ['Front', 'Back'],
+    templates: [{ name: 'Card 1', qfmt: '{{Front}}', afmt: '{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}' }],
+    css: DEFAULT_CSS,
+    sortField: 0,
+    mod: now,
+  };
 }

@@ -25,7 +25,7 @@ import {
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
 import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
-import { builtinNotetypes } from './notetypes';
+import { blankNotetype, builtinNotetypes } from './notetypes';
 import { cardOrdinals } from './template';
 import { compileSearch, type SearchEnv } from './search';
 import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
@@ -3162,6 +3162,13 @@ export class Collection {
         this.generateMissingCards(this.notes.get(nid)!);
       }
     });
+  }
+
+  /** Creates a blank note type with Anki's Basic defaults and returns it. */
+  createNotetype(name: string): Notetype {
+    const nt = blankNotetype(this.newId(), name, this.clock());
+    this.transact('Add note type', () => this.put('notetypes', nt));
+    return nt;
   }
 
   saveNotetype(nt: Notetype) {

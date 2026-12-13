@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { formatBytes } from '../core/storage';
 import { reloadServerContent, syncClient, useSyncStatus } from './sync';
 import { applyUpdate, updateStatusText, useUpdateCheck } from './swUpdate';
+import { promptInstall, useInstallState } from './install';
 
 // Redesign PR 4 — Settings (spec section 8).
 //
@@ -352,6 +353,42 @@ function AccountGroup() {
   );
 }
 
+// Install guidance (#39): Chromium offers a real prompt, captured in
+// install.ts; iOS Safari has none, so the row spells out the manual
+// Add to Home Screen steps. Hidden where neither applies.
+function InstallRow() {
+  const state = useInstallState();
+  if (state === 'unavailable') return null;
+  if (state === 'installed')
+    return (
+      <SetRow
+        icon="phone"
+        tile="#30d158"
+        title="Installed app"
+        sub="Running from your home screen, exempt from Safari's seven-day storage cleanup."
+      />
+    );
+  if (state === 'ios-manual')
+    return (
+      <SetRow
+        icon="phone"
+        tile="#bf5af2"
+        title="Add to Home Screen"
+        sub="In Safari, tap Share, then Add to Home Screen. The installed app keeps its cards safe from Safari's seven-day storage cleanup."
+      />
+    );
+  return (
+    <SetRow
+      icon="phone"
+      tile="#bf5af2"
+      title="Install app"
+      sub="Add Flashcards to your home screen for offline study."
+      chevron
+      onClick={() => void promptInstall()}
+    />
+  );
+}
+
 function StorageGroup() {
   const { status } = useStorageStatus();
   useEffect(() => void refreshStorageStatus(), []);
@@ -374,6 +411,7 @@ function StorageGroup() {
             right={used && quota ? `${used} of ${quota}` : used ?? undefined}
           />
         )}
+        <InstallRow />
         <SetRow
           icon="phone"
           tile="#bf5af2"

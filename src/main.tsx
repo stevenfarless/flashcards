@@ -7,6 +7,7 @@ import { flushErrorMessage } from './core/storage';
 import { initSession, session } from './ui/session';
 import { startServerSync, stopServerSync } from './ui/sync';
 import { isManualCheckActive, setUpdateHandles } from './ui/swUpdate';
+import { initInstallPrompt } from './ui/install';
 
 async function start() {
   const root = document.getElementById('app')!;
@@ -71,4 +72,6 @@ async function start() {
   if (session.status === 'local' || session.status === 'signed-in') void startServerSync();
 }
 
+// Capture the install prompt before it can fire and be lost (#39).
+initInstallPrompt();
 void start();

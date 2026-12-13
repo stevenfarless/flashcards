@@ -61,6 +61,19 @@ export function NotetypesScreen() {
               {nt.name}
             </Row>
           ))}
+          <Row
+            onClick={async () => {
+              const name = (await prompt('New note type', '', { placeholder: 'Name', ok: 'Add' }))?.trim();
+              if (!name) return;
+              if ([...col.notetypes.values()].some((nt) => nt.name.toLowerCase() === name.toLowerCase())) {
+                return toast('A note type with that name exists');
+              }
+              const nt = col.createNotetype(name);
+              navigate(`notetype/${nt.id}`);
+            }}
+          >
+            <span style="color:var(--accent)">Add note type</span>
+          </Row>
         </div>
       </div>
     </div>

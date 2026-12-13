@@ -37,7 +37,9 @@ work touches terms; scheduler terms first (#87).
 - **Field**: one named content slot on a note type (e.g. Front, Back);
   each note of the type holds one value per field, by position. Removing
   a field deletes that value from every note of the type and strips
-  template references to it.
+  template references to it; renaming a field rewrites the references
+  that resolve to it (case-insensitive, exact match first; exact special
+  names like `{{Tags}}` never resolve to a field).
 - **Card type**: one card template on a standard note type; a note
   generates one card per card type whose front renders non-empty, and
   the card's `ord` is the template's index. Removing a card type deletes

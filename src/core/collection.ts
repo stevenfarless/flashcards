@@ -3208,8 +3208,8 @@ export class Collection {
           fields: nt.fields.filter((_, i) => i !== fieldIndex),
           templates: nt.templates.map((t) => ({
             ...t,
-            qfmt: stripFieldReferences(t.qfmt, field),
-            afmt: stripFieldReferences(t.afmt, field),
+            qfmt: stripFieldReferences(t.qfmt, field, nt.fields),
+            afmt: stripFieldReferences(t.afmt, field, nt.fields),
           })),
           sortField: nt.sortField === fieldIndex ? 0 : nt.sortField > fieldIndex ? nt.sortField - 1 : nt.sortField,
           mod: now,

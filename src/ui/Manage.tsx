@@ -2,6 +2,7 @@ import { col, navigate, toast, useCol } from './state';
 import { NavBar, Row, actionSheet, confirm, prompt } from './components';
 import type { Notetype } from '../core/types';
 import { newUuid } from '../core/types';
+import { renameFieldReferences } from '../core/template';
 
 export function TagsScreen() {
   useCol();
@@ -105,8 +106,7 @@ export function NotetypeEditor({ id }: { id: number }) {
                       });
                       if (!name || name === f) return;
                       if (nt.fields.includes(name)) return toast('A field with that name exists');
-                      const re = new RegExp(`\\{\\{([#^/]?)([^}]*:)?${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}\\}`, 'g');
-                      const fix = (t: string) => t.replace(re, (_m, pre: string, filt?: string) => `{{${pre}${filt ?? ''}${name}}}`);
+                      const fix = (t: string) => renameFieldReferences(t, nt.fields, f, name);
                       save({
                         fields: nt.fields.map((x, j) => (j === i ? name : x)),
                         templates: nt.templates.map((t) => ({ ...t, qfmt: fix(t.qfmt), afmt: fix(t.afmt) })),

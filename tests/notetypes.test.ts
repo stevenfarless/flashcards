@@ -3,7 +3,7 @@ import { Collection, DEFAULT_DECK_ID } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
 import { DEFAULT_CSS, blankNotetype } from '../src/core/notetypes';
 import { SCHEMA_VERSION } from '../src/core/types';
-import { renderCard, stripFieldReferences } from '../src/core/template';
+import { renameFieldReferences, renderCard, stripFieldReferences } from '../src/core/template';
 
 const T0 = new Date(2026, 11, 13, 12, 0, 0).getTime();
 
@@ -49,7 +49,7 @@ describe('blank note type creation', () => {
   });
 });
 
-describe('field and card-type removal (#45 step 2)', () => {
+describe('field removal and rename (#45, #168)', () => {
   async function setup() {
     const col = new Collection(new MemoryPersistence());
     col.clock = () => T0;
@@ -90,6 +90,49 @@ describe('field and card-type removal (#45 step 2)', () => {
     // {{#c1}} is a cloze section, not a reference to a field named c1;
     // a plain {{c1}} variable does resolve to that field.
     expect(stripFieldReferences('{{#c1}}x{{/c1}} {{^c2}}y{{/c2}} {{c1}}', 'c1')).toBe('{{#c1}}x{{/c1}} {{^c2}}y{{/c2}} ');
+  });
+
+  it('renaming a field rewrites case-variant references, as the renderer resolves them to the field', () => {
+    const fields = ['Front', 'Extra'];
+    expect(renameFieldReferences('{{extra}} {{hint:EXTRA}} {{Front}}', fields, 'Extra', 'Note')).toBe(
+      '{{Note}} {{hint:Note}} {{Front}}',
+    );
+    expect(renameFieldReferences('a{{#extra}}x{{/extra}}b{{^Extra}}y{{/Extra}}', fields, 'Extra', 'Note')).toBe(
+      'a{{#Note}}x{{/Note}}b{{^Note}}y{{/Note}}',
+    );
+    // Spacing and filters inside a tag are preserved.
+    expect(renameFieldReferences('{{ hint: extra }}', fields, 'Extra', 'Note')).toBe('{{ hint: Note }}');
+  });
+
+  it('renaming a field named like a special name leaves the special tags alone', () => {
+    // {{Tags}} etc. resolve to renderer specials, never to a field named
+    // Tags; only case-variant references reach the field.
+    const fields = ['Front', 'Tags'];
+    expect(renameFieldReferences('{{Tags}} {{#Tags}}t{{/Tags}} {{tags}} {{hint:tags}}', fields, 'Tags', 'Labels')).toBe(
+      '{{Tags}} {{#Tags}}t{{/Tags}} {{Labels}} {{hint:Labels}}',
+    );
+    expect(renameFieldReferences('{{FrontSide}} {{Deck}} {{Card}}', ['Deck'], 'Deck', 'Pile')).toBe(
+      '{{FrontSide}} {{Deck}} {{Card}}',
+    );
+    // {{#c1}} is a cloze section, not a reference to a field named c1;
+    // a plain {{c1}} variable does resolve to that field. Comments never
+    // resolve to anything.
+    expect(renameFieldReferences('{{#c1}}x{{/c1}} {{c1}} {{! c1}}', ['c1'], 'c1', 'Text')).toBe(
+      '{{#c1}}x{{/c1}} {{Text}} {{! c1}}',
+    );
+  });
+
+  it('exact field names win over case-insensitive matches when fields differ only by case', () => {
+    const fields = ['Extra', 'extra'];
+    // {{extra}} is the second field exactly; {{EXTRA}} falls back to the
+    // first case-insensitive match.
+    expect(renameFieldReferences('{{Extra}} {{extra}} {{EXTRA}}', fields, 'Extra', 'Note')).toBe(
+      '{{Note}} {{extra}} {{Note}}',
+    );
+    expect(renameFieldReferences('{{Extra}} {{extra}} {{EXTRA}}', fields, 'extra', 'Note')).toBe(
+      '{{Extra}} {{Note}} {{EXTRA}}',
+    );
+    expect(stripFieldReferences('{{Extra}} {{extra}} {{EXTRA}}', 'Extra', fields)).toBe(' {{extra}} ');
   });
 
   it('removing a field drops its content from every note, strips templates, and keeps cards', async () => {

@@ -31,6 +31,8 @@ export interface Card {
   /**
    * Meaning depends on state, as in Anki:
    * New: queue position. Learning/Relearning: due timestamp (ms). Review: day number.
+   * While gathered into a filtered deck (odid/odue set, not yet answered
+   * there): the presentation position, -100000 + index, as in Anki (#179).
    */
   due: number;
   /** Current interval in days (review cards; kept through relearning). */

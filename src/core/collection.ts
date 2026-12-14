@@ -2329,9 +2329,30 @@ export class Collection {
    * toward review stats. Intraday (re)learning (due at a timestamp within
    * the day) is none of those.
    */
+  /**
+   * The due that scheduling decisions see. A card gathered into a
+   * filtered deck carries its presentation position in `due` (Anki:
+   * -100000 + position, scheduler/filtered/card.rs) and its original
+   * due in `odue`; once it is answered there, `odue` is cleared and
+   * `due` is a real due again.
+   */
+  private effectiveDue(card: Card): number {
+    return card.odid !== undefined && card.odue !== undefined ? card.odue : card.due;
+  }
+
+  /** A (re)learning card gathered into a filtered deck, not yet answered there. */
+  private isGatheredLearning(card: Card): boolean {
+    return (
+      (card.state === CardState.Learning || card.state === CardState.Relearning) &&
+      card.odid !== undefined &&
+      card.odue !== undefined
+    );
+  }
+
   private isDayLearning(card: Card): boolean {
     if (card.state !== CardState.Learning && card.state !== CardState.Relearning) return false;
-    return card.due === dayStart(dayOf(card.due, this.settings.rolloverHour), this.settings.rolloverHour);
+    const due = this.effectiveDue(card);
+    return due === dayStart(dayOf(due, this.settings.rolloverHour), this.settings.rolloverHour);
   }
 
   private gather(deck: Deck, memo: Map<number, Gathered>, session?: StudySession): Gathered {
@@ -2356,7 +2377,11 @@ export class Collection {
         else reviews.push(c);
       }
       learn.sort((a, b) => a.due - b.due);
-      const r = { news, reviews, learn, dayLearn: [] as Card[] };
+      // Presentation follows the order chosen at rebuild, stored as the
+      // position in `due` (#179).
+      news.sort((a, b) => a.due - b.due);
+      reviews.sort((a, b) => a.due - b.due);
+      const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isGatheredLearning(c)) };
       memo.set(deck.id, r);
       return r;
     }
@@ -2365,11 +2390,18 @@ export class Collection {
       if (c.suspended || c.buried) continue;
       if (c.state === CardState.New) news.push(c);
       else if (c.state === CardState.Review) {
-        if (c.due <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
+        if (this.effectiveDue(c) <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
+      } else if (deck.dyn && this.isGatheredLearning(c)) {
+        // Gathered into this filtered deck: it presents in rebuild
+        // position order with the main queue, even when its original
+        // due is in the future (later today or tomorrow), as in Anki
+        // (#179). Answering it clears `odue`, and from then on it is
+        // ordinary (re)learning below.
+        reviews.push(c);
       } else if (this.isDayLearning(c)) {
         // Day-learning joins the main queue when due today or overdue
         // (in a filtered deck, whenever it was gathered into it).
-        if (dayOf(c.due, this.settings.rolloverHour) <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
+        if (dayOf(this.effectiveDue(c), this.settings.rolloverHour) <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
       } else if (c.due < dayEnd) learn.push(c);
     }
     const hash = (id: number) => ((Math.imul(id | 0, 2654435761) ^ today) >>> 0) % 1000003;
@@ -2387,11 +2419,18 @@ export class Collection {
       if (conf.newGather === 'random') news.sort((a, b) => hash(a.id) - hash(b.id));
       // Reviews carry a due day; day-learning a day-start timestamp.
       // Compare both by due day so the two mix in due order.
-      const dueDay = (c: Card) => (c.state === CardState.Review ? c.due : dayOf(c.due, this.settings.rolloverHour));
+      const dueDay = (c: Card) => this.dueDay(c) ?? 0;
       if (conf.reviewSort === 'random') reviews.sort((a, b) => hash(a.id) - hash(b.id));
       else reviews.sort((a, b) => dueDay(a) - dueDay(b) || hash(a.id) - hash(b.id));
     }
     learn.sort((a, b) => a.due - b.due);
+    if (deck.dyn) {
+      // Presentation follows the order chosen at rebuild, stored as the
+      // position in `due` (#179); nextCard/upNext merge the two lists
+      // by that position.
+      news.sort((a, b) => a.due - b.due);
+      reviews.sort((a, b) => a.due - b.due);
+    }
 
     if (!deck.dyn) {
       const t = this.deckToday(deck);
@@ -2456,7 +2495,7 @@ export class Collection {
       news = news.filter((c) => selected.has(c.id));
     }
     void now;
-    const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isDayLearning(c)) };
+    const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isDayLearning(c) || this.isGatheredLearning(c)) };
     memo.set(deck.id, r);
     return r;
   }
@@ -2528,14 +2567,18 @@ export class Collection {
       let pickNew: boolean;
       if (!reviews.length) pickNew = true;
       else if (!news.length) pickNew = false;
-      else if (conf.newMix === 'before') pickNew = true;
+      else if (deck.dyn) {
+        // One queue in rebuild position order (#179), not the home
+        // deck's new/review mix.
+        pickNew = news[0].due < reviews[0].due;
+      } else if (conf.newMix === 'before') pickNew = true;
       else if (conf.newMix === 'after') pickNew = false;
       else {
         const every = (reviews.length + news.length) / news.length;
         pickNew = session.sinceNew + 1 >= every;
       }
       const card = pickNew ? news[0] : reviews[0];
-      const queue = pickNew ? 'new' : this.isDayLearning(card) ? 'learn' : 'review';
+      const queue = pickNew ? 'new' : this.isDayLearning(card) || this.isGatheredLearning(card) ? 'learn' : 'review';
       return { kind: 'card', card: this.cards.get(card.id)!, queue };
     }
 
@@ -2587,6 +2630,7 @@ export class Collection {
         let pickNew: boolean;
         if (!revQ.length) pickNew = true;
         else if (!newQ.length) pickNew = false;
+        else if (deck.dyn) pickNew = newQ[0].due < revQ[0].due;
         else if (conf.newMix === 'before') pickNew = true;
         else if (conf.newMix === 'after') pickNew = false;
         else {
@@ -2599,7 +2643,7 @@ export class Collection {
         } else {
           sinceNew++;
           const card = revQ.shift()!;
-          out.push({ card, queue: this.isDayLearning(card) ? 'learn' : 'review' });
+          out.push({ card, queue: this.isDayLearning(card) || this.isGatheredLearning(card) ? 'learn' : 'review' });
         }
         continue;
       }
@@ -2709,7 +2753,7 @@ export class Collection {
           if (next.state === CardState.Review) next = this.returnHome(next);
         }
         const early =
-          card.state === CardState.Review && card.due > today && !!deck?.dyn;
+          card.state === CardState.Review && this.effectiveDue(card) > today && !!deck?.dyn;
         const revlog = this.addRevlog(
           {
             cardId,
@@ -3095,7 +3139,11 @@ export class Collection {
   repositionNew(ids: number[], start: number, step = 1, shift = false) {
     this.transact('Reposition', () => {
       const uniqueIds = [...new Set(ids)];
-      const cards = uniqueIds.map((id) => this.cards.get(id)!).filter((c) => c && c.state === CardState.New);
+      // A new card in a filtered deck holds its presentation position
+      // in `due` (#179); repositioning must not overwrite it.
+      const cards = uniqueIds
+        .map((id) => this.cards.get(id)!)
+        .filter((c) => c && c.state === CardState.New && c.odid === undefined);
       const updateDue = (card: Card, due: number) => {
         if (card.due === due) return;
         const baseState = CLONE(card);
@@ -3106,7 +3154,7 @@ export class Collection {
       if (shift) {
         const span = cards.length * step;
         for (const c of this.cards.values()) {
-          if (c.state === CardState.New && c.due >= start && !uniqueIds.includes(c.id)) {
+          if (c.state === CardState.New && c.odid === undefined && c.due >= start && !uniqueIds.includes(c.id)) {
             updateDue(c, c.due + span);
           }
         }
@@ -3117,7 +3165,10 @@ export class Collection {
 
   nextNewPosition(): number {
     let max = 0;
-    for (const c of this.cards.values()) if (c.state === CardState.New && c.due > max) max = c.due;
+    for (const c of this.cards.values()) {
+      const due = c.odue ?? c.due;
+      if (c.state === CardState.New && due > max) max = due;
+    }
     return max + 1;
   }
 
@@ -3625,8 +3676,9 @@ export class Collection {
 
   dueDay(c: Card): number | undefined {
     if (c.state === CardState.New) return undefined;
-    if (c.state === CardState.Review) return c.due;
-    return dayOf(c.due, this.settings.rolloverHour);
+    const due = this.effectiveDue(c);
+    if (c.state === CardState.Review) return due;
+    return dayOf(due, this.settings.rolloverHour);
   }
 
   retrievability(c: Card): number | undefined {
@@ -3671,7 +3723,12 @@ export class Collection {
         (c) => !c.suspended && !c.buried && c.odid === undefined && !this.decks.get(c.deckId)?.dyn && pred(c),
       );
       cards = this.sortForFiltered(cards, spec.order).slice(0, spec.limit);
-      for (const c of cards) this.put('cards', { ...c, odid: c.deckId, odue: c.due, deckId });
+      // Store the presentation position in `due`, starting at -100000,
+      // as Anki does (scheduler/filtered/card.rs); `odue` keeps the
+      // original due for return-home and scheduling decisions (#179).
+      cards.forEach((c, i) =>
+        this.put('cards', { ...c, odid: c.deckId, odue: c.due, due: -100000 + i, deckId }),
+      );
       return cards.length;
     });
   }

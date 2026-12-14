@@ -316,6 +316,108 @@ describe('siblings, undo, leeches, filtered decks', () => {
     expect(col.nextCard(s).kind).toBe('done');
   });
 
+  it('filtered decks present cards in the order chosen at rebuild (#179)', async () => {
+    const { col } = await make(4);
+    const cards = [...col.cards.values()];
+    const ivls = [1, 10, 5, 20];
+    col.bulk('setup', (api) => {
+      cards.forEach((c, i) =>
+        api.putCard({ ...c, state: CardState.Review, ivl: ivls[i], ease: 2.5, due: col.today + ivls[i] }),
+      );
+    });
+    const f = col.createFiltered('Cram', { search: '', limit: 10, order: 'ivlDesc', reschedule: true });
+    const expected = [cards[3], cards[1], cards[2], cards[0]];
+    // Position is stored in `due` from -100000, as in Anki; `odue`
+    // keeps the original due.
+    expected.forEach((c, i) => {
+      expect(col.cards.get(c.id)).toMatchObject({ deckId: f.id, due: -100000 + i, odue: col.today + ivls[cards.indexOf(c)] });
+    });
+    expect(col.upNext(f.id, 4).map((u) => u.card.id)).toEqual(expected.map((c) => c.id));
+    const s = col.startSession(f.id);
+    for (const c of expected) {
+      const n = col.nextCard(s);
+      expect(n.kind === 'card' && n.card.id).toBe(c.id);
+      expect(n.kind === 'card' && n.queue).toBe('review');
+      if (n.kind === 'card') await col.answer(n.card.id, 3, 1000, s);
+    }
+    expect(col.nextCard(s).kind).toBe('done');
+  });
+
+  it('filtered presentation order mixes new and review by position, not new-mix (#179)', async () => {
+    const { col } = await make(4);
+    const cards = [...col.cards.values()];
+    col.bulk('setup', (api) => {
+      api.putCard({ ...cards[0], state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+      api.putCard({ ...cards[2], state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+    });
+    const f = col.createFiltered('Cram', { search: '', limit: 10, order: 'added', reschedule: true });
+    expect(col.upNext(f.id, 4).map((u) => [u.card.id, u.queue])).toEqual([
+      [cards[0].id, 'review'],
+      [cards[1].id, 'new'],
+      [cards[2].id, 'review'],
+      [cards[3].id, 'new'],
+    ]);
+    const s = col.startSession(f.id);
+    for (const c of cards) {
+      const n = col.nextCard(s);
+      expect(n.kind === 'card' && n.card.id).toBe(c.id);
+      if (n.kind === 'card') await col.answer(n.card.id, 4, 1000, s);
+    }
+    expect(col.nextCard(s).kind).toBe('done');
+  });
+
+  it('preview filtered decks present in rebuild order and restore the original due (#179)', async () => {
+    const { col, deck } = await make(3);
+    const cards = [...col.cards.values()];
+    const ivls = [30, 2, 9];
+    col.bulk('setup', (api) => {
+      cards.forEach((c, i) =>
+        api.putCard({ ...c, state: CardState.Review, ivl: ivls[i], ease: 2.5, due: col.today + ivls[i] }),
+      );
+    });
+    const f = col.createFiltered('Preview', { search: '', limit: 10, order: 'ivlAsc', reschedule: false });
+    const expected = [cards[1], cards[2], cards[0]];
+    expect(col.upNext(f.id, 3).map((u) => u.card.id)).toEqual(expected.map((c) => c.id));
+    const s = col.startSession(f.id);
+    for (const c of expected) {
+      const n = col.nextCard(s);
+      expect(n.kind === 'card' && n.card.id).toBe(c.id);
+      if (n.kind === 'card') await col.answer(n.card.id, 3, 1000, s);
+      expect(col.cards.get(c.id)).toMatchObject({ deckId: deck.id, due: col.today + ivls[cards.indexOf(c)] });
+      expect(col.cards.get(c.id)!.odue).toBeUndefined();
+    }
+    expect(col.nextCard(s).kind).toBe('done');
+  });
+
+  it('a future learning card gathered into a rescheduling filtered deck is presented (#179)', async () => {
+    const { col, deck } = await make(2);
+    const cards = [...col.cards.values()];
+    const futureDue = T0 + 26 * 3_600_000; // tomorrow, intraday timestamp
+    col.bulk('setup', (api) => {
+      api.putCard({ ...cards[0], state: CardState.Learning, step: 0, due: futureDue });
+      api.putCard({ ...cards[1], state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+    });
+    const f = col.createFiltered('Cram', { search: '', limit: 10, order: 'added', reschedule: true });
+    expect(col.counts(f.id)).toEqual({ new: 0, learn: 1, review: 1 });
+    const s = col.startSession(f.id);
+    const n = col.nextCard(s);
+    expect(n.kind === 'card' && n.card.id).toBe(cards[0].id);
+    expect(n.kind === 'card' && n.queue).toBe('learn');
+    // Emptying before answering restores the original future due.
+    col.emptyFiltered(f.id);
+    expect(col.cards.get(cards[0].id)).toMatchObject({ deckId: deck.id, due: futureDue });
+    expect(col.cards.get(cards[0].id)!.odue).toBeUndefined();
+  });
+
+  it('random filtered order presents in the stored position order (#179)', async () => {
+    const { col } = await make(6);
+    const f = col.createFiltered('Cram', { search: '', limit: 10, order: 'random', reschedule: true });
+    const inF = [...col.cards.values()].filter((c) => c.deckId === f.id);
+    expect(inF.map((c) => c.due).sort((a, b) => a - b)).toEqual([-100000, -99999, -99998, -99997, -99996, -99995]);
+    const byPosition = [...inF].sort((a, b) => a.due - b.due).map((c) => c.id);
+    expect(col.upNext(f.id, 6).map((u) => u.card.id)).toEqual(byPosition);
+  });
+
   it('renaming a deck renames its children; tags rename hierarchically', async () => {
     const { col, parent } = await make(1);
     col.renameDeck(parent.id, 'Languages');

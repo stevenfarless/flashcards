@@ -160,7 +160,9 @@ export function forecast(cards: Card[], today: number, days: number): Forecast {
   for (const c of cards) {
     if (c.state !== CardState.Review || c.suspended) continue;
     if (c.ivl > 0) load += 1 / c.ivl;
-    const off = c.due - today;
+    // A card in a filtered deck carries its position in `due`; forecast
+    // by its original due (#179).
+    const off = (c.odue ?? c.due) - today;
     if (off < 0) {
       overdue++;
       counts[0]++;

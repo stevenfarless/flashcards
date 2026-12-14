@@ -165,7 +165,7 @@ async function seedSource() {
     api.putCard(mkCard({ id: 1800000000006, noteId: 1700000000005, deckId: CHILD, ord: 1, state: CardState.New, due: 2 }));
     api.putCard(mkCard({
       id: 1800000000007, noteId: 1700000000006, deckId: FILTERED, ord: 0, state: CardState.Review,
-      due: today + 90, ivl: 15, ease: 2.35, odid: PARENT, odue: today + 90,
+      due: -100000, ivl: 15, ease: 2.35, odid: PARENT, odue: today + 90,
     }));
     api.putCard(mkCard({ id: 1800000000008, noteId: 1700000000007, deckId: PARENT, ord: 0, state: CardState.Review, due: today + 50, ivl: 10, ease: 2.5, buried: 1, buriedDay: today }));
     api.putCard(mkCard({ id: 1800000000009, noteId: 1700000000008, deckId: PARENT, ord: 0, state: CardState.Review, due: today + 60, ivl: 12, ease: 2.5, buried: 2, buriedDay: today }));
@@ -250,8 +250,9 @@ describe('exportApkg structure', () => {
       expect(byId.get(1800000000010)).toMatchObject({ type: 1, queue: 3, due: 0, left: 2 });
       // Relearning, intraday: queue 1, 1 step left of 1, interval kept.
       expect(byId.get(1800000000011)).toMatchObject({ type: 3, queue: 1, due: nowSec + 600, ivl: 7, factor: 2000, left: 1 });
-      // Filtered-deck card: did is the filtered deck, odue/odid carry the home due/deck.
-      expect(byId.get(1800000000007)).toMatchObject({ type: 2, queue: 2, did: FILTERED, due: 90 - 2, odue: 90 - 2, odid: PARENT });
+      // Filtered-deck card: did is the filtered deck, due carries the
+      // presentation position (#179), odue/odid the home due/deck.
+      expect(byId.get(1800000000007)).toMatchObject({ type: 2, queue: 2, did: FILTERED, due: -100000, odue: 90 - 2, odid: PARENT });
       expect(crtDay).toBe(today + 2);
       expect(learnDue).toBe((nowSec + 600) * 1000);
     } finally {
@@ -364,7 +365,7 @@ describe('exportApkg round-trip', () => {
     expect(card(1800000000005)).toMatchObject({ state: CardState.New, due: 1, ord: 0 });
     expect(card(1800000000006)).toMatchObject({ state: CardState.New, due: 2, ord: 1 });
     const filt = card(1800000000007);
-    expect(filt).toMatchObject({ state: CardState.Review, due: today + 90, deckId: filtered.id, odid: parent.id, odue: today + 90 });
+    expect(filt).toMatchObject({ state: CardState.Review, due: -100000, deckId: filtered.id, odid: parent.id, odue: today + 90 });
     expect(card(1800000000008)).toMatchObject({ buried: 1, buriedDay: today, due: today + 50 });
     expect(card(1800000000009)).toMatchObject({ buried: 2, buriedDay: today, due: today + 60 });
     expect(card(1800000000010)).toMatchObject({ state: CardState.Learning, due: dayStart(today + 2, 4), step: 0 });

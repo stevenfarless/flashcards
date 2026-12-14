@@ -330,9 +330,12 @@ function isTerm(what: string, env: SearchEnv): CardPredicate {
     case 'due':
       return (c) => {
         if (c.suspended || c.buried) return false;
-        if (c.state === CardState.Review) return c.due <= env.today;
+        // A card in a filtered deck carries its position in `due`;
+        // judge due-ness by its original due (#179).
+        const due = c.odue ?? c.due;
+        if (c.state === CardState.Review) return due <= env.today;
         if (c.state === CardState.Learning || c.state === CardState.Relearning) {
-          return dayOf(c.due, env.rolloverHour) <= env.today;
+          return dayOf(due, env.rolloverHour) <= env.today;
         }
         return false;
       };
@@ -405,7 +408,7 @@ function propTerm(value: string, env: SearchEnv): CardPredicate {
     case 'ease':
       return (c) => c.state !== CardState.New && cmp(c.ease, num);
     case 'pos':
-      return (c) => c.state === CardState.New && cmp(c.due, num);
+      return (c) => c.state === CardState.New && cmp(c.odue ?? c.due, num);
     case 's':
       return (c) => c.stability !== undefined && cmp(c.stability, num);
     case 'd':

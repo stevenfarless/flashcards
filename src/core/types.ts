@@ -195,6 +195,12 @@ export interface DeckConfig {
    * configs predating this field read as undefined and fall back to 0.9 at the call sites.
    */
   historicalRetention: number;
+  /**
+   * Easy days for the load balancer, Monday first: 1 = normal,
+   * 0.5 = reduced, 0 = minimum (Anki `easy_days_percentages`).
+   * Absent on configs stored before #176; reads as all normal.
+   */
+  easyDays?: number[];
   /** FSRS weights; empty means use the defaults. */
   fsrsParams: number[];
   mod: number;
@@ -286,6 +292,15 @@ export interface ReviewEvent {
     elapsedDays?: number;
     /** Reps at answer time — the fuzz-seed input, pinned (§6.4). */
     seedReps?: number;
+    /**
+     * Load-balancer inputs at answer time (#176), pinned like the other
+     * scheduler inputs: the answering preset's due counts by day offset
+     * from `today` (index 0 = today, 99 entries), plus the due-day
+     * offsets of the card's note when sibling dispersion applied.
+     * Absent when the balancer was off or the event predates it; replay
+     * then draws uniform fuzz, as the originating build did.
+     */
+    loadBalancer?: { counts: number[]; siblingDays?: number[] };
   } | null;
   manual?:
     | { action: 'forget'; resetCounts: boolean; newPosition: number }
@@ -352,6 +367,13 @@ export interface Settings {
   showIntervals: boolean;
   showRemaining: boolean;
   fuzz: boolean;
+  /**
+   * Load balancer (#176): review fuzz picks a weighted day that levels
+   * daily workload instead of drawing uniformly, as in Anki
+   * (`load_balancer_enabled`, on by default there and here). Only
+   * applies while `fuzz` is on.
+   */
+  loadBalancer: boolean;
   /** Tap zones: left / center / right third of the card area, before and after the answer is shown. */
   tapQuestion: { left: GestureAction; center: GestureAction; right: GestureAction };
   tapAnswer: { left: GestureAction; center: GestureAction; right: GestureAction };

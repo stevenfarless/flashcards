@@ -3,7 +3,7 @@ import { Decompress, decompress } from 'fzstd';
 import type { Database } from 'sql.js';
 import type { Collection } from '../core/collection';
 import { DEFAULT_CONFIG_ID, DEFAULT_DECK_ID } from '../core/collection';
-import { DEFAULT_CONFIG } from '../core/scheduler';
+import { DEFAULT_CONFIG, easyDaysOf } from '../core/scheduler';
 import { formatBytes } from '../core/storage';
 import { dayOf, dayStart } from '../core/time';
 import {
@@ -550,6 +550,7 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
     newMix: mix === 1 ? 'after' : mix === 2 ? 'before' : 'mix',
     desiredRetention: num(c.desiredRetention, D.desiredRetention),
     historicalRetention: num(c.historicalRetention, D.historicalRetention),
+    easyDays: easyDaysOf({ easyDays: c.easyDaysPercentages }),
     fsrsParams: Array.isArray(params) && params.every((x) => typeof x === 'number') ? (params as number[]) : [],
     mod: now,
   };
@@ -566,7 +567,7 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
  * new_card_insert_order 20, leech_action 21, leech_threshold 22,
  * bury_new 27, bury_reviews 28, bury_interday_learning 29, new_mix 30,
  * new_card_sort_order 32, review_order 33, new_card_gather_priority 34,
- * desired_retention 37, historical_retention 40.
+ * desired_retention 37, historical_retention 40, easy_days_percentages 4.
  *
  * Absent scalar fields read as their proto3 zero value (0 / false / []),
  * which is what Anki itself sees when it reads the blob back — so a
@@ -574,7 +575,7 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
  * exceptions are fields where 0 is not a usable value (intervals, ease,
  * multipliers, retention), which fall back to our defaults. Fields with no
  * home in our DeckConfig (interday_learning_mix, new_per_day_minimum,
- * autoplay/timer options, easy-days, ignore_revlogs_before_date) are not
+ * autoplay/timer options, ignore_revlogs_before_date) are not
  * carried over, and neither is a deck-level desired-retention override
  * (Deck.Normal field 10).
  */
@@ -622,6 +623,7 @@ function mapModernConfig(c: ModernDeckConfig, now: number): DeckConfig {
     newMix: mix === 1 ? 'after' : mix === 2 ? 'before' : 'mix',
     desiredRetention: posFloat(protoFloat(f, 37), D.desiredRetention),
     historicalRetention: posFloat(protoFloat(f, 40), D.historicalRetention),
+    easyDays: easyDaysOf({ easyDays: protoFloatList(f, 4) }),
     fsrsParams,
     mod: now,
   };

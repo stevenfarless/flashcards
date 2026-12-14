@@ -80,6 +80,45 @@ only seeds new profiles and presets, so stored presets keep their
 values. Coverage: the `sibling burying (#178)` block in
 `tests/collection.test.ts`.
 
+## Load balancer and easy days (#176)
+
+Review fuzz goes through Anki's load balancer first, as in Anki
+(`states/fuzz.rs` `with_review_fuzz`, `states/load_balancer.rs`): for
+intervals up to 90 days, the pick inside the same constrained fuzz
+bounds is weighted by the preset's due counts on each candidate day,
+`(1 / dueCount)^2.15 * (1 / interval)^3`, with a flat weight of 1.0 for
+a day with nothing due. It applies everywhere review fuzz does:
+graduation, passing intervals, SM-2 lapse. Past 90 days (or a minimum
+past 90), and when the preset has nothing due in the next 99 days, the
+uniform draw applies, matching Anki's fallbacks. The balancer is a
+global setting, on by default as in Anki (`load_balancer_enabled`), and
+only applies while interval fuzz is on.
+
+Due counts mirror Anki's unfiltered due-range query: every card due in
+the next 99 days counts toward its deck's preset whatever its queue
+(suspended and buried included); cards in a filtered deck count
+nowhere, since a filtered deck has no preset. Easy days are per preset
+(`easyDays`, Monday first; 1 normal, 0.5 reduced, 0 minimum), imported
+and exported as Anki's `easyDaysPercentages` / proto field 4, with
+Anki's modifier rules, including the flat-weight quirk: an empty
+minimum day still weighs 1.0 and can be picked. Sibling dispersion
+applies when the preset buries review siblings: a candidate day holding
+a sibling is nearly excluded and nearby days are discounted in steps
+out to five days, searching all presets, the answered card itself
+included in its note's due days, as in Anki.
+
+Two deliberate differences from Anki. The weighted pick uses the same
+seeded draw as the uniform fuzz (stable card UID and reps, ADR 0001)
+instead of Anki's numeric-ID seed, so preview, answer, and replay
+agree. And because the pick depends on collection state at answer
+time, the due-count snapshot is pinned into the review event
+(`sched.loadBalancer`) so replay recomputes the same pick; see ADR
+0002. This changed scheduler outcomes, so the pinned version moved to
+`candidate-3`; `candidate-2` and `candidate-1` events carry no
+snapshot and replay with the uniform draw that computed them. Coverage:
+`tests/load-balancer.test.ts`, plus easy-days round trips in
+`tests/apkg.test.ts` and `tests/apkg-export.test.ts`.
+
 ## Remaining differences, and why they are intentional
 
 ### Exact RNG sequence

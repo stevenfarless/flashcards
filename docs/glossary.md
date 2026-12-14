@@ -50,9 +50,18 @@ work touches terms; scheduler terms first (#87).
   as (re)learning due in hours instead of graduating to a 1-day
   review. Applies only with empty step lists, matching Anki's
   default; see `docs/scheduler-parity.md`.
+- **Load balancer**: Anki's weighted review-fuzz pick (#176): within
+  the fuzz bounds, for intervals up to 90 days, candidate days weigh
+  by the preset's due counts that day, an earlier-day bias, easy-day
+  settings, and sibling dispersion when bury-reviews is on. On by
+  default (global setting); the due-count snapshot is pinned into the
+  review event so replay picks the same day (ADR 0002).
+- **Easy days**: per-preset weekday settings (Monday first) steering
+  the load balancer away from certain weekdays: normal, reduced, or
+  minimum. Anki's `easy_days_percentages`.
 - **Scheduler version (`schedVersion`)**: the pinned scheduler
-  implementation label on a review event (`fsrs-6/candidate-2`,
-  `sm2/candidate-2`). Replay refuses versions it does not support and
+  implementation label on a review event (`fsrs-6/candidate-3`,
+  `sm2/candidate-3`). Replay refuses versions it does not support and
   freezes that card until the app updates. Bump on any change that
   alters scheduler outcomes for the same inputs.
 - **Field**: one named content slot on a note type (e.g. Front, Back);

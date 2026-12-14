@@ -24,7 +24,7 @@ import {
 } from '../sync/firestoreState';
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
-import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
+import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
 import { blankNotetype, builtinNotetypes } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { compileSearch, type SearchEnv } from './search';
@@ -87,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showIntervals: true,
   showRemaining: true,
   fuzz: true,
+  loadBalancer: true,
   tapQuestion: { left: 'showAnswer', center: 'showAnswer', right: 'showAnswer' },
   tapAnswer: { left: 'none', center: 'none', right: 'none' },
   swipe: { left: 'again', right: 'good', up: 'easy', down: 'hard' },
@@ -171,6 +172,12 @@ export class Collection {
   private revlogByCard = new Map<number, Revlog[]>();
   private cardsByNote = new Map<number, number[]>();
   private cardsByDeck: Map<number, Card[]> | null = null;
+  /** Load-balancer due counts by preset and sibling days by note (#176); rebuilt lazily, dropped on card/deck changes. */
+  private loadBalancerCache: {
+    today: number;
+    countsByConfig: Map<number, number[]>;
+    siblingDaysByNote: Map<number, number[]>;
+  } | null = null;
   private puts = new Map<StoreName, Map<IDBValidKey, unknown>>();
   private dels = new Map<StoreName, Set<IDBValidKey>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -375,6 +382,7 @@ export class Collection {
       else this.cardsByNote.set(c.noteId, [c.id]);
     }
     this.cardsByDeck = null;
+    this.loadBalancerCache = null;
   }
 
   subscribe(fn: Listener): () => void {
@@ -549,6 +557,7 @@ export class Collection {
     const prev = map.get(value.id);
     map.set(value.id, value);
     if (store === 'cards') this.onCardChanged(prev as Card | undefined, value as unknown as Card);
+    if (store === 'decks' || store === 'configs') this.loadBalancerCache = null;
     if (store === 'revlog') this.onRevlogChanged(prev as Revlog | undefined, value as unknown as Revlog);
     this.queuePut(store, value.id, value);
     this.journal(store, value.id);
@@ -700,6 +709,7 @@ export class Collection {
     }
     map.delete(id);
     if (store === 'cards') this.onCardChanged(prev as Card, undefined);
+    if (store === 'decks' || store === 'configs') this.loadBalancerCache = null;
     if (store === 'revlog') this.onRevlogChanged(prev as Revlog, undefined);
     this.puts.get(store)?.delete(id);
     if (!this.dels.has(store)) this.dels.set(store, new Set());
@@ -731,6 +741,7 @@ export class Collection {
 
   private onCardChanged(prev: Card | undefined, next: Card | undefined) {
     this.cardsByDeck = null;
+    this.loadBalancerCache = null;
     if (prev && (!next || prev.noteId !== next.noteId)) {
       const list = this.cardsByNote.get(prev.noteId);
       if (list) {
@@ -1460,6 +1471,13 @@ export class Collection {
         (event.kind === 'manual' && (!event.manual || event.rating !== 0 || event.sched !== null)) ||
         (event.kind === 'manual' && !['forget', 'setDueDate', 'patch', 'delete'].includes(event.manual!.action)) ||
         (event.kind === 'review' && !['fsrs', 'sm2'].includes(event.sched!.scheduler)) ||
+        (event.kind === 'review' &&
+          event.sched!.loadBalancer !== undefined &&
+          (!Array.isArray(event.sched!.loadBalancer.counts) ||
+            event.sched!.loadBalancer.counts.some((n) => !Number.isSafeInteger(n) || n < 0) ||
+            (event.sched!.loadBalancer.siblingDays !== undefined &&
+              (!Array.isArray(event.sched!.loadBalancer.siblingDays) ||
+                event.sched!.loadBalancer.siblingDays.some((n) => !Number.isSafeInteger(n) || n < 0))))) ||
         (event.result.revlog && (event.result.revlog.eventId !== event.eventId || event.result.revlog.deviceId !== event.deviceId || event.result.revlog.deviceSequence !== event.deviceSequence))
       ) {
         throw new Error(`Review event ${event.eventId} has an invalid operation or result envelope.`);
@@ -2589,14 +2607,58 @@ export class Collection {
   }
 
   schedContext(card: Card): SchedContext {
+    const conf = this.configForCard(card);
     return {
       now: this.clock(),
       today: this.today,
       rolloverHour: this.settings.rolloverHour,
-      conf: this.configForCard(card),
+      conf,
       scheduler: this.settings.scheduler,
       fuzz: this.settings.fuzz,
       fuzzSeed: card.uid,
+      loadBalancer:
+        this.settings.fuzz && this.settings.loadBalancer ? this.loadBalancerSnapshot(card, conf) : undefined,
+    };
+  }
+
+  /**
+   * Due-count snapshot for the load balancer (#176), mirroring Anki's
+   * `LoadBalancer::new`: every card due in the next LOAD_BALANCE_DAYS
+   * days counts toward its deck's preset, whatever its queue (suspended
+   * and buried included); cards sitting in a filtered deck count
+   * nowhere, since a filtered deck has no preset. New cards count by
+   * their position value and day-learning cards by their due day, as
+   * Anki's unfiltered due-range query sees them. Sibling days are the
+   * answered note's due days across all presets, the card itself
+   * included, and only when the preset buries review siblings.
+   */
+  private loadBalancerSnapshot(card: Card, conf: DeckConfig): LoadBalancerSnapshot {
+    const today = this.today;
+    if (!this.loadBalancerCache || this.loadBalancerCache.today !== today) {
+      const countsByConfig = new Map<number, number[]>();
+      const siblingDaysByNote = new Map<number, number[]>();
+      for (const c of this.cards.values()) {
+        const deck = this.decks.get(c.deckId);
+        if (!deck || deck.dyn) continue;
+        let dueDay: number;
+        if (c.state === CardState.New || c.state === CardState.Review) dueDay = c.due;
+        else if (this.isDayLearning(c)) dueDay = dayOf(c.due, this.settings.rolloverHour);
+        else continue;
+        const offset = dueDay - today;
+        if (offset < 0 || offset >= LOAD_BALANCE_DAYS) continue;
+        let counts = countsByConfig.get(deck.configId);
+        if (!counts) countsByConfig.set(deck.configId, (counts = new Array(LOAD_BALANCE_DAYS).fill(0)));
+        counts[offset]++;
+        let days = siblingDaysByNote.get(c.noteId);
+        if (!days) siblingDaysByNote.set(c.noteId, (days = []));
+        if (!days.includes(offset)) days.push(offset);
+      }
+      this.loadBalancerCache = { today, countsByConfig, siblingDaysByNote };
+    }
+    const { countsByConfig, siblingDaysByNote } = this.loadBalancerCache;
+    return {
+      counts: [...(countsByConfig.get(conf.id) ?? new Array(LOAD_BALANCE_DAYS).fill(0))],
+      siblingDays: conf.buryReview ? [...(siblingDaysByNote.get(card.noteId) ?? [])] : undefined,
     };
   }
 
@@ -2832,6 +2894,9 @@ export class Collection {
             schedVersion: SCHED_VERSIONS[sched.scheduler],
             elapsedDays: sched.elapsedDays,
             seedReps: sched.seedReps,
+            // The balancer weighed collection state at answer time;
+            // pinning the snapshot lets replay make the same pick.
+            ...(sched.loadBalancer ? { loadBalancer: CLONE(sched.loadBalancer) } : {}),
           },
           result: { card: CLONE(finalCard), revlog: CLONE(revlog), leech: outcome.leech, schedVersion: SCHED_VERSIONS[sched.scheduler] },
           delivery: 'pending',
@@ -3891,6 +3956,7 @@ export class Collection {
     this.revlogByCard.clear();
     this.cardsByNote.clear();
     this.cardsByDeck = null;
+    this.loadBalancerCache = null;
     this.syncJournal.clear();
     this.answeredIntents.clear();
     this.undoStack = [];

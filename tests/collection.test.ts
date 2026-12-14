@@ -4,7 +4,8 @@ import { MemoryPersistence, type StoreName } from '../src/core/db';
 import { isQuotaError } from '../src/core/storage';
 import { DEFAULT_W } from '../src/core/fsrs';
 import { NT_BASIC, NT_REVERSED } from '../src/core/notetypes';
-import { CardState, type Revlog } from '../src/core/types';
+import { CardState, type Card, type Revlog } from '../src/core/types';
+import { dayStart } from '../src/core/time';
 
 const T0 = new Date(2026, 9, 29, 12, 0, 0).getTime();
 
@@ -115,7 +116,9 @@ describe('queues and daily limits', () => {
     if (first.kind !== 'card') throw new Error('expected card');
     expect(col.notes.get(first.card.noteId)!.fields[0]).toBe('q0');
     col.answer(first.card.id, 1, 1000, s); // Again -> 1m step
-    expect(col.counts(deck.id)).toEqual({ new: 2, learn: 1, review: 0 });
+    // Learn-ahead is 0, so the not-yet-due intraday card is not in the
+    // shown learn count (Anki counts intraday only within learn-ahead).
+    expect(col.counts(deck.id)).toEqual({ new: 2, learn: 0, review: 0 });
     // Remaining new cards come before the not-yet-due learning card...
     const n2 = col.nextCard(s);
     expect(n2.kind === 'card' && n2.queue).toBe('new');
@@ -153,6 +156,83 @@ describe('queues and daily limits', () => {
     expect(col.counts(deck.id).review).toBe(0);
     advance(86_400_000);
     expect(col.counts(deck.id).review).toBe(1);
+  });
+});
+
+describe('day-learning (interday learning, #177)', () => {
+  // Day-learning cards are (re)learning due at a day start (rollover 4am).
+  const dayLearnDue = (col: Collection, dayOffset: number) => dayStart(col.today + dayOffset, 4);
+  function setCards(col: Collection, patches: Partial<Card>[]) {
+    const cards = [...col.cards.values()];
+    col.bulk('setup', (api) => {
+      patches.forEach((patch, i) => api.putCard({ ...cards[i], ...patch }));
+    });
+    return cards;
+  }
+
+  it('gathers day-learning against the review limit', async () => {
+    const { col, deck } = await make(2);
+    col.saveConfig({ ...col.configFor(deck.id), revPerDay: 1 });
+    const [review, dayLearn] = setCards(col, [
+      { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today - 5 },
+      { state: CardState.Learning, step: 0, due: dayLearnDue(col, 0) },
+    ]);
+    // Only one of the two fits under the limit; the overdue review is first.
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 0, review: 1 });
+    const s = col.startSession(deck.id);
+    const n = col.nextCard(s);
+    expect(n.kind === 'card' && n.card.id).toBe(review.id);
+    if (n.kind !== 'card') throw new Error();
+    await col.answer(n.card.id, 3, 1000, s);
+    // Limit reached: the day-learning card is hidden, as in Anki.
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.cards.get(dayLearn.id)?.state).toBe(CardState.Learning);
+  });
+
+  it('mixes day-learning with reviews by due day instead of preempting them', async () => {
+    const { col, deck } = await make(2);
+    const [review, dayLearn] = setCards(col, [
+      { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today - 5 },
+      { state: CardState.Relearning, step: 0, ivl: 5, ease: 2.5, due: dayLearnDue(col, 0) },
+    ]);
+    const s = col.startSession(deck.id);
+    const first = col.nextCard(s);
+    expect(first.kind === 'card' && first.card.id).toBe(review.id);
+    expect(first.kind === 'card' && first.queue).toBe('review');
+    if (first.kind !== 'card') throw new Error();
+    await col.answer(first.card.id, 3, 1000, s);
+    const second = col.nextCard(s);
+    expect(second.kind === 'card' && second.card.id).toBe(dayLearn.id);
+    expect(second.kind === 'card' && second.queue).toBe('learn');
+    expect(col.upNext(deck.id, 4).map((u) => u.queue)).toEqual(['learn']);
+  });
+
+  it('answering day-learning increments revDone; intraday learning does not', async () => {
+    const { col, deck, parent } = await make(2);
+    const [dayLearn, intraday] = setCards(col, [
+      { state: CardState.Learning, step: 0, due: dayLearnDue(col, -1) },
+      { state: CardState.Learning, step: 0, due: T0 },
+    ]);
+    await col.answer(dayLearn.id, 3, 1000);
+    expect(col.decks.get(deck.id)?.today?.revDone).toBe(1);
+    expect(col.decks.get(parent.id)?.today?.revDone).toBe(1);
+    await col.answer(intraday.id, 3, 1000);
+    expect(col.decks.get(deck.id)?.today?.revDone).toBe(1);
+  });
+
+  it('learn count is intraday within learn-ahead plus gathered day-learning', async () => {
+    const { col, deck } = await make(3);
+    setCards(col, [
+      { state: CardState.Learning, step: 0, due: T0 + 10 * 60_000 },
+      { state: CardState.Learning, step: 0, due: dayLearnDue(col, 0) },
+      { state: CardState.Learning, step: 0, due: dayLearnDue(col, 1) },
+    ]);
+    // Learn-ahead 0: the intraday card due in 10m and tomorrow's
+    // day-learning card are excluded; today's day-learning counts.
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 1, review: 0 });
+    col.saveSettings({ learnAheadMins: 20 });
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 2, review: 0 });
   });
 });
 

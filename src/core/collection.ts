@@ -131,8 +131,15 @@ export type NextCard =
 
 interface Gathered {
   news: Card[];
+  /**
+   * The main queue: due reviews mixed with day-learning (Anki's default
+   * interday-learning mix), gathered against the review limit.
+   */
   reviews: Card[];
+  /** Intraday (re)learning due before day-end; served when due. */
   learn: Card[];
+  /** The day-learning subset of `reviews` that survived the review limit. */
+  dayLearn: Card[];
 }
 
 interface UndoEntry {
@@ -1618,8 +1625,9 @@ export class Collection {
    * §3.2): a remote review increments the home deck's counters exactly as a
    * local answer would, so two devices that applied the same events agree on
    * today's counts. Derived only from today's review events (by occurredAt
-   * day); New counts as newDone, Review as revDone, Learning/Relearning as
-   * neither, matching answer(). Custom-study extras are preserved, and a deck
+   * day); New counts as newDone, Review and day-learning as revDone,
+   * intraday Learning/Relearning as neither, matching answer().
+   * Custom-study extras are preserved, and a deck
    * with no counted events today is reset to zero, which also repairs a
    * corrupted counter (§3.3).
    *
@@ -1662,7 +1670,12 @@ export class Collection {
         if (event.kind !== 'review') return false;
         if (compensated.has(event.eventId)) return false;
         if (dayOf(event.occurredAt, rolloverHour) !== today) return false;
-        if (event.baseState.state !== CardState.New && event.baseState.state !== CardState.Review) return false;
+        if (
+          event.baseState.state !== CardState.New &&
+          event.baseState.state !== CardState.Review &&
+          !this.isDayLearning(event.baseState)
+        )
+          return false;
         return deckIdsByUid.has(event.deckUid) && this.decks.has(deckIdsByUid.get(event.deckUid)!);
       }),
     );
@@ -2307,6 +2320,20 @@ export class Collection {
     return m;
   }
 
+  /**
+   * Day-learning (Anki's DayLearn queue, interday learning): a
+   * (re)learning card whose interval crossed rollover, stored due at a
+   * day start (see scheduler learningInterval and the .apkg importer).
+   * Anki gathers it with reviews against the review limit, mixes it into
+   * the main queue, counts it in the learn count, and answering it counts
+   * toward review stats. Intraday (re)learning (due at a timestamp within
+   * the day) is none of those.
+   */
+  private isDayLearning(card: Card): boolean {
+    if (card.state !== CardState.Learning && card.state !== CardState.Relearning) return false;
+    return card.due === dayStart(dayOf(card.due, this.settings.rolloverHour), this.settings.rolloverHour);
+  }
+
   private gather(deck: Deck, memo: Map<number, Gathered>, session?: StudySession): Gathered {
     const cached = memo.get(deck.id);
     if (cached) return cached;
@@ -2329,7 +2356,7 @@ export class Collection {
         else reviews.push(c);
       }
       learn.sort((a, b) => a.due - b.due);
-      const r = { news, reviews, learn };
+      const r = { news, reviews, learn, dayLearn: [] as Card[] };
       memo.set(deck.id, r);
       return r;
     }
@@ -2339,6 +2366,10 @@ export class Collection {
       if (c.state === CardState.New) news.push(c);
       else if (c.state === CardState.Review) {
         if (c.due <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
+      } else if (this.isDayLearning(c)) {
+        // Day-learning joins the main queue when due today or overdue
+        // (in a filtered deck, whenever it was gathered into it).
+        if (dayOf(c.due, this.settings.rolloverHour) <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
       } else if (c.due < dayEnd) learn.push(c);
     }
     const hash = (id: number) => ((Math.imul(id | 0, 2654435761) ^ today) >>> 0) % 1000003;
@@ -2354,8 +2385,11 @@ export class Collection {
     if (!deck.dyn) {
       // Shuffles are keyed by card id and day, so the order is stable within a day.
       if (conf.newGather === 'random') news.sort((a, b) => hash(a.id) - hash(b.id));
+      // Reviews carry a due day; day-learning a day-start timestamp.
+      // Compare both by due day so the two mix in due order.
+      const dueDay = (c: Card) => (c.state === CardState.Review ? c.due : dayOf(c.due, this.settings.rolloverHour));
       if (conf.reviewSort === 'random') reviews.sort((a, b) => hash(a.id) - hash(b.id));
-      else reviews.sort((a, b) => a.due - b.due || hash(a.id) - hash(b.id));
+      else reviews.sort((a, b) => dueDay(a) - dueDay(b) || hash(a.id) - hash(b.id));
     }
     learn.sort((a, b) => a.due - b.due);
 
@@ -2368,16 +2402,32 @@ export class Collection {
       news = news.slice(0, newLeft);
     }
     void now;
-    const r = { news, reviews, learn };
+    const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isDayLearning(c)) };
     memo.set(deck.id, r);
     return r;
+  }
+
+  /**
+   * Shown counts, as Anki: the learn count is intraday (re)learning due
+   * within learn-ahead plus gathered day-learning; day-learning is not
+   * also counted as review. A preview deck's held-back cards stay counted
+   * as learn, as before.
+   */
+  private countsOf(deck: Deck, g: Gathered): Counts {
+    const aheadUntil = this.clock() + this.settings.learnAheadMins * 60_000;
+    const intraday =
+      deck.dyn && !deck.dyn.reschedule ? g.learn.length : g.learn.filter((c) => c.due <= aheadUntil).length;
+    return {
+      new: g.news.length,
+      learn: intraday + g.dayLearn.length,
+      review: g.reviews.length - g.dayLearn.length,
+    };
   }
 
   counts(deckId: number, session?: StudySession): Counts {
     const deck = this.decks.get(deckId);
     if (!deck) return { new: 0, learn: 0, review: 0 };
-    const g = this.gather(deck, new Map(), session);
-    return { new: g.news.length, learn: g.learn.length, review: g.reviews.length };
+    return this.countsOf(deck, this.gather(deck, new Map(), session));
   }
 
   deckTree(): DeckNode[] {
@@ -2392,7 +2442,7 @@ export class Collection {
         label: deck.name.split('::').pop()!,
         depth,
         children,
-        counts: { new: g.news.length, learn: g.learn.length, review: g.reviews.length },
+        counts: this.countsOf(deck, g),
         total: (totals.get(deck.id) ?? 0) + children.reduce((s, c) => s + c.total, 0),
       };
     };
@@ -2431,7 +2481,8 @@ export class Collection {
         pickNew = session.sinceNew + 1 >= every;
       }
       const card = pickNew ? news[0] : reviews[0];
-      return { kind: 'card', card: this.cards.get(card.id)!, queue: pickNew ? 'new' : 'review' };
+      const queue = pickNew ? 'new' : this.isDayLearning(card) ? 'learn' : 'review';
+      return { kind: 'card', card: this.cards.get(card.id)!, queue };
     }
 
     const ahead = learn.filter((c) => c.due <= now + this.settings.learnAheadMins * 60_000);
@@ -2455,8 +2506,9 @@ export class Collection {
   /**
    * First `limit` cards in the order the study session would serve them,
    * for the deck detail "Up next" list. Replays nextCard's pick order over
-   * copies of the gathered queues (due learning first, then new/review by
-   * the deck's new-mix setting, then learn-ahead), without starting a
+   * copies of the gathered queues (due intraday learning first, then
+   * new/main queue by the deck's new-mix setting, then learn-ahead),
+   * without starting a
    * session or answering anything, so the preview never disturbs the
    * real queue.
    */
@@ -2492,7 +2544,8 @@ export class Collection {
           out.push({ card: newQ.shift()!, queue: 'new' });
         } else {
           sinceNew++;
-          out.push({ card: revQ.shift()!, queue: 'review' });
+          const card = revQ.shift()!;
+          out.push({ card, queue: this.isDayLearning(card) ? 'learn' : 'review' });
         }
         continue;
       }
@@ -2629,7 +2682,10 @@ export class Collection {
 
         // Daily counters on the deck and its parents.
         const counted = this.decks.get(card.odid ?? card.deckId);
-        if (counted && (card.state === CardState.New || card.state === CardState.Review)) {
+        // Day-learning counts toward review stats, as in Anki
+        // (update_deck_stats_from_answer counts DayLearn as review);
+        // intraday (re)learning counts toward neither limit.
+        if (counted && (card.state === CardState.New || card.state === CardState.Review || this.isDayLearning(card))) {
           for (const d of [counted, ...this.parentDecks(counted)]) {
             const t = this.deckToday(d);
             const nt = { ...t };

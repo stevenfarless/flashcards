@@ -20,6 +20,14 @@ work touches terms; scheduler terms first (#87).
   or an answer in a non-rescheduling (preview) filtered deck. Never
   reschedules by itself in the preview case; never feeds FSRS memory
   reconstruction.
+- **Day-learning / interday learning**: a (re)learning card whose
+  interval crossed rollover, due at a day start (Anki's DayLearn
+  queue). It is gathered with reviews against the review limit, mixed
+  into the main queue by due day, counted in the learn count, and
+  answering it increments `revDone`. Intraday (re)learning, due at a
+  timestamp within the day, is served when due (or within learn-ahead)
+  and counts toward neither limit; the shown learn count includes it
+  only when due within learn-ahead.
 - **Step index / remaining steps**: this app stores which
   (re)learning step a card is on (`card.step`, 0-based). Anki stores
   how many steps remain (`remaining_steps`, exported as `cards.left`).

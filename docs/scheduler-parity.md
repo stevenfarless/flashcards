@@ -53,6 +53,29 @@ version-gate behavior. Events written before version pinning are
 labelled `candidate-1` on migration, since that implementation computed
 them.
 
+## Sibling burying (#178)
+
+Burying matches Anki's two mechanisms. At queue build
+(`Collection.gather`), gathering runs intraday learning, day-learning,
+review, then new; the first sibling gathered registers its preset's
+bury mode (later siblings OR theirs in), and a later sibling is
+excluded when the mode registered before it buries its queue.
+Excluded siblings do not consume the new or review limits, and cards
+past a limit register nothing. Selection follows gathering order, so
+day-learning takes review-limit slots before reviews; presentation
+still mixes day-learning with reviews by due day. Filtered decks do
+not apply queue-build burying. At answer time
+(`Collection.burySiblings`), queues gathered earlier than the answered
+card's queue are excluded: answering a new card buries only new
+siblings, answering a review buries new and review siblings, and only
+answering (re)learning buries day-learning siblings. Selection is by
+queue alone, with no due condition, so overdue day-learning siblings
+and review siblings due in the future are buried; intraday learning
+siblings never are. The bury defaults are all off, as in Anki; that
+only seeds new profiles and presets, so stored presets keep their
+values. Coverage: the `sibling burying (#178)` block in
+`tests/collection.test.ts`.
+
 ## Remaining differences, and why they are intentional
 
 ### Exact RNG sequence

@@ -177,17 +177,19 @@ describe('day-learning (interday learning, #177)', () => {
       { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today - 5 },
       { state: CardState.Learning, step: 0, due: dayLearnDue(col, 0) },
     ]);
-    // Only one of the two fits under the limit; the overdue review is first.
-    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 0, review: 1 });
+    // Only one of the two fits under the limit. Anki gathers
+    // day-learning before reviews, so it takes the slot even though
+    // the review is more overdue (#178).
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 1, review: 0 });
     const s = col.startSession(deck.id);
     const n = col.nextCard(s);
-    expect(n.kind === 'card' && n.card.id).toBe(review.id);
+    expect(n.kind === 'card' && n.card.id).toBe(dayLearn.id);
     if (n.kind !== 'card') throw new Error();
-    await col.answer(n.card.id, 3, 1000, s);
-    // Limit reached: the day-learning card is hidden, as in Anki.
+    await col.answer(n.card.id, 4, 1000, s);
+    // Limit reached: the review card is hidden, as in Anki.
     expect(col.counts(deck.id)).toEqual({ new: 0, learn: 0, review: 0 });
     expect(col.nextCard(s).kind).toBe('done');
-    expect(col.cards.get(dayLearn.id)?.state).toBe(CardState.Learning);
+    expect(col.cards.get(review.id)?.state).toBe(CardState.Review);
   });
 
   it('mixes day-learning with reviews by due day instead of preempting them', async () => {
@@ -401,6 +403,97 @@ describe('gathering across subdecks', () => {
   });
 });
 
+describe('sibling burying (#178)', () => {
+  const dayLearnDue = (col: Collection, dayOffset: number) => dayStart(col.today + dayOffset, 4);
+  function patch(col: Collection, card: Card, p: Partial<Card>) {
+    col.bulk('setup', (api) => api.putCard({ ...card, ...p }));
+  }
+  async function setup(conf: Partial<ReturnType<Collection['configFor']>>) {
+    const { col, deck } = await make(0);
+    col.saveConfig({ ...col.configFor(deck.id), ...conf });
+    const note = col.addNote(NT_REVERSED, ['front', 'back'], [], deck.id);
+    const [a, b] = col.cardsOfNote(note.id);
+    return { col, deck, a, b };
+  }
+
+  it('excludes later new siblings at queue build without consuming the new limit', async () => {
+    const { col, deck, a, b } = await setup({ buryNew: true, newPerDay: 2 });
+    const other = col.addNote(NT_BASIC, ['q', 'a'], [], deck.id);
+    const [otherCard] = col.cardsOfNote(other.id);
+    // Both siblings are ahead of the other card in new order; the
+    // excluded sibling frees its limit slot for the other card, and
+    // exclusion alone does not mark it buried.
+    expect(col.counts(deck.id).new).toBe(2);
+    expect(col.upNext(deck.id, 10).map((u) => u.card.id)).toEqual([a.id, otherCard.id]);
+    expect(col.cards.get(b.id)!.buried).toBeFalsy();
+  });
+
+  it('gathers earlier queues first: a review sibling excludes a new sibling, not the reverse', async () => {
+    const { col, deck, a, b } = await setup({ buryNew: true, buryReview: true });
+    patch(col, a, { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 0, review: 1 });
+    expect(col.upNext(deck.id, 10).map((u) => u.card.id)).toEqual([a.id]);
+    expect(col.cards.get(b.id)!.buried).toBeFalsy();
+  });
+
+  it('intraday and day-learning siblings register bury mode before reviews and new cards', async () => {
+    const { col, deck, a, b } = await setup({ buryNew: true, buryReview: true, buryInterday: false });
+    patch(col, a, { state: CardState.Learning, step: 0, due: dayLearnDue(col, 0) });
+    patch(col, b, { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today - 3 });
+    // Day-learning is gathered before the more overdue review, so the
+    // review sibling is the one excluded.
+    expect(col.counts(deck.id)).toEqual({ new: 0, learn: 1, review: 0 });
+    expect(col.upNext(deck.id, 10).map((u) => u.card.id)).toEqual([a.id]);
+  });
+
+  it('excluded review siblings do not consume the review limit', async () => {
+    const { col, deck, a, b } = await setup({ buryReview: true, revPerDay: 2 });
+    patch(col, a, { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today - 2 });
+    patch(col, b, { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today - 1 });
+    const other = col.addNote(NT_BASIC, ['q', 'a'], [], deck.id);
+    const [otherCard] = col.cardsOfNote(other.id);
+    patch(col, otherCard, { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+    expect(col.counts(deck.id).review).toBe(2);
+    expect(col.upNext(deck.id, 10).map((u) => u.card.id)).toEqual([a.id, otherCard.id]);
+  });
+
+  it('answering a new card does not bury review or day-learning siblings', async () => {
+    const first = await setup({ buryNew: true, buryReview: true, buryInterday: true });
+    patch(first.col, first.b, { state: CardState.Review, ivl: 5, ease: 2.5, due: first.col.today });
+    await first.col.answer(first.a.id, 3, 1000);
+    expect(first.col.cards.get(first.b.id)!.buried).toBeFalsy();
+
+    const second = await setup({ buryNew: true, buryReview: true, buryInterday: true });
+    patch(second.col, second.b, { state: CardState.Learning, step: 0, due: dayLearnDue(second.col, -1) });
+    await second.col.answer(second.a.id, 3, 1000);
+    expect(second.col.cards.get(second.b.id)!.buried).toBeFalsy();
+  });
+
+  it('answering a review buries new and review siblings but not day-learning siblings', async () => {
+    const first = await setup({ buryNew: true, buryReview: true, buryInterday: true });
+    patch(first.col, first.a, { state: CardState.Review, ivl: 5, ease: 2.5, due: first.col.today });
+    patch(first.col, first.b, { state: CardState.Learning, step: 0, due: dayLearnDue(first.col, -1) });
+    await first.col.answer(first.a.id, 3, 1000);
+    expect(first.col.cards.get(first.b.id)!.buried).toBeFalsy();
+
+    const second = await setup({ buryNew: true, buryReview: true, buryInterday: true });
+    patch(second.col, second.a, { state: CardState.Review, ivl: 5, ease: 2.5, due: second.col.today });
+    // A review sibling due in the future is buried too; Anki selects by
+    // queue alone, with no due condition.
+    patch(second.col, second.b, { state: CardState.Review, ivl: 5, ease: 2.5, due: second.col.today + 5 });
+    await second.col.answer(second.a.id, 3, 1000);
+    expect(second.col.cards.get(second.b.id)!.buried).toBe(1);
+  });
+
+  it('answering learning buries overdue day-learning siblings', async () => {
+    const { col, a, b } = await setup({ buryInterday: true });
+    patch(col, a, { state: CardState.Learning, step: 0, due: T0 });
+    patch(col, b, { state: CardState.Relearning, step: 0, ivl: 5, ease: 2.5, due: dayLearnDue(col, -2) });
+    await col.answer(a.id, 3, 1000);
+    expect(col.cards.get(b.id)!.buried).toBe(1);
+  });
+});
+
 describe('tutorial seen flag', () => {
   it('defaults tutorialSeen to false and keeps a stored true value', async () => {
     const col = new Collection(new MemoryPersistence());
@@ -431,9 +524,10 @@ describe('simple mode defaults', () => {
     expect(conf.relearnSteps).toEqual([10]);
     expect(conf.desiredRetention).toBe(0.9);
     expect(conf.maxIvl).toBe(36500);
-    expect(conf.buryNew).toBe(true);
-    expect(conf.buryReview).toBe(true);
-    expect(conf.buryInterday).toBe(true);
+    // Sibling burying is opt-in, as in Anki (#178).
+    expect(conf.buryNew).toBe(false);
+    expect(conf.buryReview).toBe(false);
+    expect(conf.buryInterday).toBe(false);
   });
 });
 

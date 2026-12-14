@@ -318,14 +318,14 @@ describe('Study screen behaviour', () => {
     pressKey('3');
     await tick();
     await tick();
-    // Good on a new card moves it to the first learning step (1m, inside
-    // the learn-ahead window), so it is back in the queue as learning:
-    // 1 answered of 1 + 2 remaining.
+    // Good on a new card moves it to a learning step due in minutes.
+    // Learn-ahead is 0, so it is not in the shown learn count (#177):
+    // 1 answered of 1 + 1 remaining.
     expect(root.querySelector('.show-answer')).not.toBeNull();
     const pills = root.querySelector('.study-counts')?.textContent ?? '';
     expect(pills).toContain('1 new');
-    expect(pills).toContain('1 learning');
-    expect((root.querySelector('.study-progress i') as HTMLElement).style.width).toBe('33%');
+    expect(pills).toContain('0 learning');
+    expect((root.querySelector('.study-progress i') as HTMLElement).style.width).toBe('50%');
   });
 
   it('flips on a tap on the card', async () => {

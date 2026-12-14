@@ -564,9 +564,11 @@ export const DEFAULT_CONFIG: Omit<DeckConfig, 'id' | 'uid' | 'rev' | 'v' | 'name
   minIvl: 1,
   leechThreshold: 8,
   leechAction: 'tag',
-  buryNew: true,
-  buryReview: true,
-  buryInterday: true,
+  // Anki's defaults: sibling burying is opt-in per preset. This only
+  // seeds new profiles and presets; stored configs keep their values.
+  buryNew: false,
+  buryReview: false,
+  buryInterday: false,
   newOrder: 'due',
   newGather: 'deck',
   reviewSort: 'due',

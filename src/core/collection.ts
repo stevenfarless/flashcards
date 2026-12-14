@@ -2396,10 +2396,64 @@ export class Collection {
     if (!deck.dyn) {
       const t = this.deckToday(deck);
       const revLeft = Math.max(0, conf.revPerDay - t.revDone + t.revExtra);
-      reviews = reviews.slice(0, revLeft);
+      // Sibling burying at queue build, as in Anki: gathering runs
+      // intraday learning, day-learning, review, then new. The first
+      // sibling gathered registers its deck's bury mode (later siblings
+      // OR theirs in); a later sibling is excluded when the mode
+      // registered before it buries its queue, and excluded siblings do
+      // not consume the daily limits, so replacements enter in their
+      // place. Cards past a limit are not gathered and register nothing.
+      // Selection follows gathering order (day-learning before reviews
+      // against the review limit); the lists keep their sorted order
+      // for presentation.
+      const seen = new Map<number, { buryNew: boolean; buryReview: boolean; buryInterday: boolean }>();
+      const register = (c: Card) => {
+        const prev = seen.get(c.noteId);
+        // Snapshot before OR-ing this card's own mode in: a card buries
+        // future siblings, never itself. Anki's
+        // get_and_update_bury_mode_for_note likewise returns a copy
+        // made before updating the entry.
+        const before = prev ? { ...prev } : undefined;
+        const mode = this.configForCard(c);
+        if (prev) {
+          prev.buryNew ||= mode.buryNew;
+          prev.buryReview ||= mode.buryReview;
+          prev.buryInterday ||= mode.buryInterday;
+        } else {
+          seen.set(c.noteId, { buryNew: mode.buryNew, buryReview: mode.buryReview, buryInterday: mode.buryInterday });
+        }
+        return before;
+      };
+      for (const c of learn) register(c);
+      const selected = new Set<number>();
+      let revCount = 0;
+      const dueInGatherOrder = [
+        ...reviews.filter((c) => this.isDayLearning(c)),
+        ...reviews.filter((c) => !this.isDayLearning(c)),
+      ];
+      for (const c of dueInGatherOrder) {
+        if (revCount >= revLeft) break;
+        const prev = register(c);
+        const bury = prev && (this.isDayLearning(c) ? prev.buryInterday : prev.buryReview);
+        if (!bury) {
+          selected.add(c.id);
+          revCount++;
+        }
+      }
+      reviews = reviews.filter((c) => selected.has(c.id));
       let newLeft = Math.max(0, conf.newPerDay - t.newDone + t.newExtra);
       if (!this.settings.newIgnoresReviewLimit) newLeft = Math.min(newLeft, Math.max(0, revLeft - reviews.length));
-      news = news.slice(0, newLeft);
+      selected.clear();
+      let newCount = 0;
+      for (const c of news) {
+        if (newCount >= newLeft) break;
+        const prev = register(c);
+        if (!prev?.buryNew) {
+          selected.add(c.id);
+          newCount++;
+        }
+      }
+      news = news.filter((c) => selected.has(c.id));
     }
     void now;
     const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isDayLearning(c)) };
@@ -2749,19 +2803,26 @@ export class Collection {
     const conf = this.configForCard(card);
     if (!conf.buryNew && !conf.buryReview && !conf.buryInterday) return;
     const today = this.today;
-    const dayEnd = this.dayStart(today + 1);
+    // Anki excludes queues gathered earlier than the answered card's
+    // queue (intraday learning, day-learning, review, new): answering a
+    // new card cannot bury review or day-learning siblings, and
+    // answering a review cannot bury day-learning siblings. `card` is
+    // the pre-answer state, as in Anki.
+    const gatherOrd =
+      card.state === CardState.New ? 3 : card.state === CardState.Review ? 2 : this.isDayLearning(card) ? 1 : 0;
+    const buryReview = conf.buryReview && gatherOrd <= 2;
+    const buryInterday = conf.buryInterday && gatherOrd <= 1;
     for (const sid of this.cardsByNote.get(card.noteId) ?? []) {
       if (sid === card.id) continue;
       const s = this.cards.get(sid)!;
       if (s.suspended || s.buried) continue;
+      // Selection is by queue alone, with no due condition, as in Anki:
+      // a review sibling due tomorrow and an overdue day-learning
+      // sibling are buried too. Intraday learning siblings never are.
       const bury =
         (s.state === CardState.New && conf.buryNew) ||
-        (s.state === CardState.Review && s.due <= today && conf.buryReview) ||
-        ((s.state === CardState.Learning || s.state === CardState.Relearning) &&
-          s.due >= this.dayStart(today) &&
-          s.due < dayEnd &&
-          s.due === this.dayStart(dayOf(s.due, this.settings.rolloverHour)) &&
-          conf.buryInterday);
+        (s.state === CardState.Review && buryReview) ||
+        (this.isDayLearning(s) && buryInterday);
       if (bury) {
         const baseState = CLONE(s);
         const next = { ...s, buried: 1 as const, buriedDay: today, mod: this.clock() };

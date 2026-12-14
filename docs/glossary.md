@@ -28,6 +28,14 @@ work touches terms; scheduler terms first (#87).
   timestamp within the day, is served when due (or within learn-ahead)
   and counts toward neither limit; the shown learn count includes it
   only when due within learn-ahead.
+- **Sibling burying**: hiding a note's other cards for the rest of the
+  day so siblings are not studied together, opt-in per preset
+  (`buryNew`, `buryReview`, `buryInterday`; all off by default, as in
+  Anki). At queue build, gathering runs intraday learning,
+  day-learning, review, then new; the first sibling gathered registers
+  its preset's bury mode and later siblings it buries are excluded
+  without consuming daily limits. At answer time, siblings in queues
+  gathered earlier than the answered card's queue are never buried.
 - **Step index / remaining steps**: this app stores which
   (re)learning step a card is on (`card.step`, 0-based). Anki stores
   how many steps remain (`remaining_steps`, exported as `cards.left`).

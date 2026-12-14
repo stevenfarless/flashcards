@@ -62,7 +62,8 @@ links starter decks if you're starting from scratch, including a free
 - Learning and relearning steps follow Anki's rules: Hard on the first step averages the first
   two steps, and interday steps are due at the start of a day.
 - Again / Hard / Good / Easy, with the next interval shown on each button. Fuzz is seeded per
-  card, so the preview matches the interval you actually get.
+  card, so the preview matches the interval you actually get. The load balancer levels daily
+  workload the way Anki's does, with per-preset easy days in deck options.
 - New and review daily limits apply per deck and to parent decks. By default the review limit
   also caps new cards, as in Anki v3. Custom Study can raise today's limits.
 - Configurable day rollover hour, learn-ahead limit and maximum interval.

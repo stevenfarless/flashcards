@@ -32,34 +32,52 @@ export interface SchedContext {
    * Falls back to the card's reps when absent (old events).
    */
   seedReps?: number;
+  /**
+   * Load-balancer snapshot (#176): the preset's due counts by day offset
+   * from `today`, and the note's due-day offsets when sibling dispersion
+   * applies (bury-reviews on). Absent means uniform fuzz: balancer off,
+   * or replaying an event written before it existed. Pinned into the
+   * review event so replay recomputes the same weighted pick.
+   */
+  loadBalancer?: LoadBalancerSnapshot;
+}
+
+/** Due-count snapshot the load balancer weighs candidate days against. */
+export interface LoadBalancerSnapshot {
+  /** Cards due per day offset from today (index 0 = today), same preset only. */
+  counts: number[];
+  /** Day offsets on which the answered card's note already has a card due, any preset. */
+  siblingDays?: number[];
 }
 
 /**
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-2', sm2: 'sm2/candidate-2' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-3', sm2: 'sm2/candidate-3' } as const;
 
 /**
- * The previous scheduler implementation. candidate-2 differs only in that
- * learning fuzz is added before the rollover conversion is judged, so a
- * fuzzed (re)learning interval that crosses rollover becomes day-based
- * instead of an intraday timestamp past the barrier (#87). Events written
- * before version pinning existed are labelled with these versions when
- * migrated, since they were computed by that implementation.
+ * The original scheduler implementation, before learning fuzz was added
+ * before the rollover conversion is judged (#87, candidate-2) and before
+ * the load balancer (#176, candidate-3). Events written before version
+ * pinning existed are labelled with these versions when migrated, since
+ * they were computed by that implementation.
  */
 export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/candidate-1' } as const;
 
 /**
  * Scheduler versions this build can replay. Bump only on an incompatible
  * scheduler change; an event carrying an unknown version freezes replay
- * for its card until the app is updated (see replay.ts). candidate-1 stays
- * supported: its events replay under the current code, which differs only
- * in the narrow fuzz-crosses-rollover window above, so updated devices
- * converge on the same outcome.
+ * for its card until the app is updated (see replay.ts). Older versions
+ * stay supported: candidate-1 differs only in the narrow
+ * fuzz-crosses-rollover window, and candidate-2 events carry no pinned
+ * load-balancer snapshot, so they replay with the uniform fuzz draw that
+ * computed them. Updated devices converge on the same outcome either way.
  */
 export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
   ...Object.values(SCHED_VERSIONS),
+  'fsrs-6/candidate-2',
+  'sm2/candidate-2',
   ...Object.values(LEGACY_SCHED_VERSIONS),
 ]);
 
@@ -147,6 +165,116 @@ export function constrainedIvl(
   if (!fuzz) return Math.max(min, Math.min(Math.round(raw), maxIvl));
   const [lower, upper] = constrainedFuzzBounds(raw, min, maxIvl);
   return Math.max(1, Math.min(Math.floor(lower + rand * (1 + upper - lower)), maxIvl));
+}
+
+/** Anki balances intervals up to 90 days; longer ones draw uniform fuzz. */
+export const MAX_LOAD_BALANCE_INTERVAL = 90;
+/** Days of due counts the balancer looks at: 90 days plus 10% headroom, as in Anki. */
+export const LOAD_BALANCE_DAYS = 99;
+
+/**
+ * A preset's easy days as seven values, Monday first (1 normal, 0.5
+ * reduced, 0 minimum). Configs stored before #176, or carrying a
+ * malformed list, read as all normal, matching Anki's empty-list rule.
+ */
+export function easyDaysOf(conf: Pick<DeckConfig, 'easyDays'>): number[] {
+  const days = conf.easyDays;
+  if (!Array.isArray(days) || days.length !== 7 || days.some((d) => typeof d !== 'number' || !Number.isFinite(d))) {
+    return [1, 1, 1, 1, 1, 1, 1];
+  }
+  return [...days];
+}
+
+/** Weekday of a day number, Monday = 0, as Anki indexes easy days. */
+function weekdayOf(day: number, rolloverHour: number): number {
+  return (new Date(dayStart(day, rolloverHour)).getDay() + 6) % 7;
+}
+
+/**
+ * Easy-day weight modifiers for the candidate days, following Anki's
+ * `calculate_easy_days_modifiers`: minimum days are nearly excluded
+ * (0.0001, so an all-minimum range still picks something), normal days
+ * pass at 1, and a reduced day passes only while its normalized count
+ * stays at or under the other candidate days' average load.
+ */
+function easyDayModifiers(easyDays: number[], weekdays: number[], counts: number[]): number[] {
+  const loadModifier = (value: number) => (value === 1 ? 1 : value === 0 ? 0.0001 : 0.5);
+  const totalCount = counts.reduce((sum, n) => sum + n, 0);
+  const totalPercents = weekdays.reduce((sum, weekday) => sum + loadModifier(easyDays[weekday]), 0);
+  return weekdays.map((weekday, i) => {
+    const value = easyDays[weekday];
+    if (value !== 1 && value !== 0) {
+      const otherTotal = totalCount - counts[i];
+      const otherPercents = totalPercents - 0.5;
+      const normalized = counts[i] / 0.5;
+      const threshold = otherTotal / otherPercents;
+      return normalized > threshold ? 0.0001 : 1;
+    }
+    return loadModifier(value);
+  });
+}
+
+/**
+ * Sibling-dispersion modifiers: a candidate day holding a sibling is
+ * nearly excluded, and nearby days are discounted in steps out to five
+ * days away, as in Anki's `calculate_sibling_modifiers`.
+ */
+function siblingModifiers(lower: number, upper: number, siblingDays: number[] | undefined): number[] {
+  const modifiers = new Array<number>(upper - lower + 1).fill(1);
+  if (!siblingDays) return modifiers;
+  const steps = [1, 0.8, 0.6, 0.4, 0.2, 0.000001, 0.2, 0.4, 0.6, 0.8, 1];
+  for (const siblingDay of new Set(siblingDays)) {
+    for (let s = 0; s < steps.length; s++) {
+      const index = siblingDay + (s - 5) - lower;
+      if (index >= 0 && index < modifiers.length) modifiers[index] *= steps[s];
+    }
+  }
+  return modifiers;
+}
+
+/**
+ * The load balancer's weighted pick within the constrained fuzz bounds
+ * (#176), following Anki's `find_interval` and `select_weighted_interval`.
+ * Each candidate day weighs `(1 / dueCount)^2.15 * (1 / interval)^3`,
+ * times its easy-day and sibling modifiers; a day with nothing due
+ * weighs a flat 1.0 (modifiers included in that flat weight, as in
+ * Anki). The same seeded `rand` the uniform draw uses makes the pick,
+ * so preview, answer, and replay agree given the same snapshot.
+ *
+ * Returns null where Anki falls back to uniform fuzz: interval or
+ * minimum past 90 days, or no cards due in range for the preset at all
+ * (Anki's per-preset day map simply has no entry then).
+ */
+export function balancedIvl(
+  raw: number,
+  minimum: number,
+  maxIvl: number,
+  rand: number,
+  snapshot: LoadBalancerSnapshot,
+  easyDays: number[],
+  today: number,
+  rolloverHour: number,
+): number | null {
+  if (Math.trunc(raw) > MAX_LOAD_BALANCE_INTERVAL || Math.trunc(minimum) > MAX_LOAD_BALANCE_INTERVAL) return null;
+  if (!snapshot.counts.some((n) => n > 0)) return null;
+  const min = Math.max(1, Math.min(minimum, maxIvl));
+  const [lower, upper] = constrainedFuzzBounds(raw, min, maxIvl);
+  const candidates: number[] = [];
+  for (let ivl = lower; ivl <= upper; ivl++) candidates.push(ivl);
+  const counts = candidates.map((ivl) => snapshot.counts[ivl] ?? 0);
+  const weekdays = candidates.map((ivl) => weekdayOf(today + ivl, rolloverHour));
+  const easy = easyDayModifiers(easyDays, weekdays, counts);
+  const sibling = siblingModifiers(lower, upper, snapshot.siblingDays);
+  const weights = candidates.map((ivl, i) =>
+    counts[i] === 0 ? 1 : Math.pow(1 / counts[i], 2.15) * Math.pow(1 / ivl, 3) * sibling[i] * easy[i],
+  );
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let pick = rand * total;
+  for (let i = 0; i < candidates.length; i++) {
+    pick -= weights[i];
+    if (pick < 0) return candidates[i];
+  }
+  return candidates[candidates.length - 1];
 }
 
 type StepResult = { kind: 'step'; step: number; mins: number } | { kind: 'graduate'; easy: boolean };
@@ -346,8 +474,25 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     difficulty: mems[g].difficulty,
   });
   const fsrsIvl = (g: Rating) => intervalFor(w, mems[g].stability, retention);
-  const fit = (raw: number, minimum: number, fuzz = ctx.fuzz) =>
-    constrainedIvl(raw, minimum, conf.maxIvl, fuzz, rand);
+  const fit = (raw: number, minimum: number, fuzz = ctx.fuzz) => {
+    // Review fuzz goes through the load balancer first, as in Anki;
+    // where it declines (long intervals, empty preset) the uniform
+    // draw applies. No fuzz means no balancer either.
+    if (fuzz && ctx.loadBalancer) {
+      const balanced = balancedIvl(
+        raw,
+        minimum,
+        conf.maxIvl,
+        rand,
+        ctx.loadBalancer,
+        easyDaysOf(conf),
+        today,
+        ctx.rolloverHour,
+      );
+      if (balanced !== null) return balanced;
+    }
+    return constrainedIvl(raw, minimum, conf.maxIvl, fuzz, rand);
+  };
   const secsUntilRollover = Math.max(
     0,
     Math.floor((dayStart(today + 1, ctx.rolloverHour) - now) / 1000),
@@ -575,5 +720,6 @@ export const DEFAULT_CONFIG: Omit<DeckConfig, 'id' | 'uid' | 'rev' | 'v' | 'name
   newMix: 'mix',
   desiredRetention: 0.9,
   historicalRetention: 0.9,
+  easyDays: [1, 1, 1, 1, 1, 1, 1],
   fsrsParams: [],
 };

@@ -89,6 +89,7 @@ CREATE TABLE graves (usn integer, oid integer, type integer);`);
       rev: { perDay: 77, maxIvl: 1000, hardFactor: 1.1 },
       lapse: { delays: [10, 20], leechFails: 4, leechAction: 0 },
       desiredRetention: 0.85,
+      easyDaysPercentages: [0, 1, 1, 1, 1, 0.5, 1],
     },
   };
   db.run('INSERT INTO col VALUES (1, ?, 0, 0, 11, 0, 0, 0, "{}", ?, ?, ?, "{}")', [
@@ -395,6 +396,7 @@ describe('importApkg (legacy schema)', () => {
       leechThreshold: 4,
       leechAction: 'suspend',
       desiredRetention: 0.85,
+      easyDays: [0, 1, 1, 1, 1, 0.5, 1],
     });
 
     expect(col.notes.size).toBe(8);
@@ -747,6 +749,7 @@ const MODERN_CFG_FIELDS = [
   ...pfieldFloats(1, [1, 5, 15]), // learn_steps (minutes)
   ...pfieldFloats(2, [10, 20]), // relearn_steps
   ...pfieldFloats(6, FSRS6), // fsrs_params_6
+  ...pfieldFloats(4, [1, 0.5, 1, 1, 1, 0, 0]), // easy_days_percentages
   ...pfieldVarint(9, 5), // new_per_day
   ...pfieldVarint(10, 77), // reviews_per_day
   ...pfieldFloat(11, 2.3), // initial_ease
@@ -940,6 +943,7 @@ describe('importApkg (modern schema)', () => {
     expect(cfg.ivlModifier).toBeCloseTo(0.95);
     expect(cfg.desiredRetention).toBeCloseTo(0.85);
     expect(cfg.historicalRetention).toBeCloseTo(0.88);
+    expect(cfg.easyDays).toEqual([1, 0.5, 1, 1, 1, 0, 0]);
     // FSRS weights preserved exactly (float32 values, as stored).
     expect(cfg.fsrsParams).toEqual(FSRS6.map((x) => Math.fround(x)));
 

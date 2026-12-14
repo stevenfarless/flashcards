@@ -4,6 +4,7 @@ import { NavBar, NumberRow, Row, SelectRow, SwitchRow, choose, confirm, prompt }
 import type { DeckConfig } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { DEFAULT_W, normalizeWeights } from '../core/fsrs';
+import { easyDaysOf } from '../core/scheduler';
 
 function StepsRow(props: { label: string; sub?: string; value: number[]; onChange: (v: number[]) => void }) {
   const fmt = (v: number[]) => v.map((m) => (m >= 1440 && m % 1440 === 0 ? `${m / 1440}d` : m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`)).join(' ');
@@ -206,6 +207,27 @@ export function DeckOptions({ deckId }: { deckId: number }) {
           <SwitchRow label="Bury review siblings" checked={conf.buryReview} onChange={(buryReview) => set({ buryReview })} />
           <SwitchRow label="Bury interday learning siblings" checked={conf.buryInterday} onChange={(buryInterday) => set({ buryInterday })} />
         </div>
+
+        <div class="group-title">Easy days</div>
+        <div class="group">
+          {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day, i) => (
+            <SelectRow
+              label={day}
+              value={easyDaysOf(conf)[i]}
+              options={[
+                { label: 'Normal', value: 1 },
+                { label: 'Reduced', value: 0.5 },
+                { label: 'Minimum', value: 0 },
+              ]}
+              onChange={(value) => {
+                const easyDays = easyDaysOf(conf);
+                easyDays[i] = value;
+                set({ easyDays });
+              }}
+            />
+          ))}
+        </div>
+        <p class="group-footer">The load balancer avoids landing reviews on reduced and minimum days. It can be turned off in Settings.</p>
 
         {fsrs ? (
           <>

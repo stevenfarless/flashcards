@@ -19,7 +19,7 @@
 import { zipSync } from 'fflate';
 import type { Collection } from '../core/collection';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
-import { DEFAULT_CONFIG } from '../core/scheduler';
+import { DEFAULT_CONFIG, easyDaysOf } from '../core/scheduler';
 import { dayOf, dayStart } from '../core/time';
 import {
   CardState,
@@ -612,7 +612,7 @@ function dconfJson(c: DeckConfig): Record<string, unknown> {
     sm2Retention: c.historicalRetention,
     historicalRetention: c.historicalRetention,
     ignoreRevlogsBeforeDate: '',
-    easyDaysPercentages: [1, 1, 1, 1, 1, 1, 1],
+    easyDaysPercentages: easyDaysOf(c),
     stopTimerOnAnswer: false,
     secondsToShowQuestion: 0,
     secondsToShowAnswer: 0,

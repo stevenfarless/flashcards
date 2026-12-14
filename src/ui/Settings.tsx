@@ -743,6 +743,14 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
                   checked={s.fuzz}
                   onChange={(fuzz) => set({ fuzz })}
                 />
+                <SetSwitch
+                  icon="list"
+                  tile="#8e8e93"
+                  label="Load balancer"
+                  sub="Fuzz lands on emptier days to level your daily workload, as in Anki. Easy days are set per preset in deck options"
+                  checked={s.loadBalancer}
+                  onChange={(loadBalancer) => set({ loadBalancer })}
+                />
                 <SetNumber icon="clock" tile="#8e8e93" label="Next day starts at (hour)" value={s.rolloverHour} min={0} max={23} onChange={(rolloverHour) => set({ rolloverHour })} />
                 <SetNumber
                   icon="clock"

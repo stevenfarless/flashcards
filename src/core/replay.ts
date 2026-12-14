@@ -141,6 +141,9 @@ function recomputeReview(card: Card, event: ReviewEvent): { card: Card; revlog: 
       // days and reps, never values recomputed from the replayed card.
       elapsedDays: sched.elapsedDays,
       seedReps: sched.seedReps,
+      // Pinned balancer snapshot (#176); absent on older events, which
+      // then replay with the uniform draw that computed them.
+      loadBalancer: sched.loadBalancer,
     },
     [],
   )[rating];

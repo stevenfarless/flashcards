@@ -116,6 +116,7 @@ async function seedSource() {
         reviewSort: 'random',
         desiredRetention: 0.85,
         historicalRetention: 0.88,
+        easyDays: [1, 1, 0.5, 1, 1, 0, 0.5],
         fsrsParams: FSRS21,
       }),
     );
@@ -302,6 +303,7 @@ describe('exportApkg structure', () => {
         desiredRetention: 0.85,
         sm2Retention: 0.88,
         historicalRetention: 0.88,
+        easyDaysPercentages: [1, 1, 0.5, 1, 1, 0, 0.5],
       });
       // 21 weights go in the FSRS-6 slot; 17 weights in the FSRS-4.5 slot.
       expect(custom.fsrsParams6).toHaveLength(21);
@@ -384,7 +386,7 @@ describe('exportApkg round-trip', () => {
     expect(cfg).toMatchObject({
       name: 'Custom', newPerDay: 5, revPerDay: 77, learnSteps: [1, 5, 15], relearnSteps: [10, 20],
       graduatingIvl: 2, easyIvl: 6, maxIvl: 1000, minIvl: 2, leechThreshold: 4, leechAction: 'suspend',
-      desiredRetention: 0.85, historicalRetention: 0.88,
+      desiredRetention: 0.85, historicalRetention: 0.88, easyDays: [1, 1, 0.5, 1, 1, 0, 0.5],
     });
     expect(cfg.startingEase).toBeCloseTo(2.3);
     expect(cfg.easyBonus).toBeCloseTo(1.4);

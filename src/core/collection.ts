@@ -2409,6 +2409,11 @@ export class Collection {
       const seen = new Map<number, { buryNew: boolean; buryReview: boolean; buryInterday: boolean }>();
       const register = (c: Card) => {
         const prev = seen.get(c.noteId);
+        // Snapshot before OR-ing this card's own mode in: a card buries
+        // future siblings, never itself. Anki's
+        // get_and_update_bury_mode_for_note likewise returns a copy
+        // made before updating the entry.
+        const before = prev ? { ...prev } : undefined;
         const mode = this.configForCard(c);
         if (prev) {
           prev.buryNew ||= mode.buryNew;
@@ -2417,7 +2422,7 @@ export class Collection {
         } else {
           seen.set(c.noteId, { buryNew: mode.buryNew, buryReview: mode.buryReview, buryInterday: mode.buryInterday });
         }
-        return prev;
+        return before;
       };
       for (const c of learn) register(c);
       const selected = new Set<number>();

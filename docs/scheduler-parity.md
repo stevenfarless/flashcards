@@ -61,7 +61,11 @@ review, then new; the first sibling gathered registers its preset's
 bury mode (later siblings OR theirs in), and a later sibling is
 excluded when the mode registered before it buries its queue.
 Excluded siblings do not consume the new or review limits, and cards
-past a limit register nothing. Selection follows gathering order, so
+past a limit register nothing. One approximation: gathering here is
+recursive per deck, so a sibling excluded at a parent level across
+subdecks has already consumed a slot in its own deck's limit and no
+replacement is pulled up from that deck, where Anki's single gather
+would fill the slot. Selection follows gathering order, so
 day-learning takes review-limit slots before reviews; presentation
 still mixes day-learning with reviews by due day. Filtered decks do
 not apply queue-build burying. At answer time

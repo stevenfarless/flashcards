@@ -436,6 +436,23 @@ describe('sibling burying (#178)', () => {
     expect(col.cards.get(b.id)!.buried).toBeFalsy();
   });
 
+  it('a sibling does not bury itself with its own preset mode (cross-preset)', async () => {
+    // A is a due review under a preset with buryNew off; its new sibling
+    // B sits in another deck whose preset has buryNew on. The mode
+    // registered before B has buryNew off, so B is gathered; B's own
+    // mode only buries siblings gathered after it.
+    const { col, deck, a, b } = await setup({ buryNew: false });
+    const other = col.getOrCreateDeck('Lang::Other');
+    const burying = col.addConfig('Bury new siblings', col.configFor(deck.id));
+    col.saveConfig({ ...burying, buryNew: true });
+    col.setDeckConfig(other.id, burying.id);
+    patch(col, a, { state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+    patch(col, b, { deckId: other.id });
+    const parent = col.deckByName('Lang')!;
+    expect(col.counts(parent.id)).toEqual({ new: 1, learn: 0, review: 1 });
+    expect(new Set(col.upNext(parent.id, 10).map((u) => u.card.id))).toEqual(new Set([a.id, b.id]));
+  });
+
   it('intraday and day-learning siblings register bury mode before reviews and new cards', async () => {
     const { col, deck, a, b } = await setup({ buryNew: true, buryReview: true, buryInterday: false });
     patch(col, a, { state: CardState.Learning, step: 0, due: dayLearnDue(col, 0) });

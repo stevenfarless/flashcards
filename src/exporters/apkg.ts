@@ -373,8 +373,9 @@ function chooseCrtDay(cards: Card[], rolloverHour: number, today: number): numbe
  * (rslib/src/card/mod.rs `CardQueue`); the importer reads the state
  * from the type, so the due conversion is the same as for a live card.
  * For a card in a filtered deck the caller passes the original due
- * (`odue ?? due`); both `due` and `odue` are written from it, since
- * the importer reads `odue` whenever `odid` is set.
+ * (`odue ?? due`) for the `odue` column; the `due` column carries the
+ * presentation position the card holds in `due` (-100000 + index, as
+ * Anki writes it, #179) when it has one.
  */
 function convertDue(
   card: Card,
@@ -732,7 +733,7 @@ export async function buildAnki2(
         Math.floor(card.mod / 1000),
         card.state,
         queue,
-        rawDue,
+        inFiltered && card.due < 0 ? card.due : rawDue,
         card.state === CardState.New ? 0 : Math.max(0, card.ivl),
         Math.round(card.ease * 1000),
         card.reps,

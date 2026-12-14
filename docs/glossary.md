@@ -20,6 +20,11 @@ work touches terms; scheduler terms first (#87).
   or an answer in a non-rescheduling (preview) filtered deck. Never
   reschedules by itself in the preview case; never feeds FSRS memory
   reconstruction.
+- **Filtered position**: while a card sits in a filtered deck not yet
+  answered there, its `due` holds its presentation position
+  (-100000 + index in the order chosen at rebuild), as in Anki; `odue`
+  holds the original due, which scheduling decisions and return-home
+  use.
 - **Day-learning / interday learning**: a (re)learning card whose
   interval crossed rollover, due at a day start (Anki's DayLearn
   queue). It is gathered with reviews against the review limit, mixed

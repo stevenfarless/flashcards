@@ -449,7 +449,7 @@ function sortCards(list: Card[], key: SortKey, desc: boolean): Card[] {
     const nt = n && col.notetypes.get(n.notetypeId);
     return stripHtml(n?.fields[nt?.sortField ?? 0] ?? '').toLowerCase();
   };
-  const dueKey = (c: Card) => (c.state === CardState.New ? 1e9 + c.due : (col.dueDay(c) ?? 0));
+  const dueKey = (c: Card) => (c.state === CardState.New ? 1e9 + (c.odue ?? c.due) : (col.dueDay(c) ?? 0));
   const getters: Record<SortKey, (c: Card) => number | string> = {
     added: (c) => c.noteId * 100 + c.ord,
     due: dueKey,

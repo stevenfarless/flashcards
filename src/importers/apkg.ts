@@ -1291,10 +1291,13 @@ export async function importApkg(
         if (inFiltered) {
           // odue is the due the card had before entering the filtered
           // deck, in this collection's day numbering — the same value
-          // `due` was computed from above, matching how the app stores
-          // the cards of its own filtered decks.
+          // `due` was computed from above. Anki stores the presentation
+          // position (-100000 + index) in the exported `due` column;
+          // keep it so the deck presents in the exported order (#179).
+          // Packages without a position keep the original due in both.
           card.odid = homeDeck.id;
           card.odue = card.due;
+          if (c.due < 0) card.due = c.due;
         }
         if (typeof extra.s === 'number') card.stability = extra.s;
         if (typeof extra.d === 'number') card.difficulty = extra.d;

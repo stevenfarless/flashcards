@@ -42,10 +42,10 @@ export function CardInfo(props: { cardId: number; onClose?: () => void }) {
       card.suspended
         ? 'Suspended'
         : card.state === CardState.New
-          ? `New #${card.due}`
+          ? `New #${card.odue ?? card.due}`
           : card.state === CardState.Review
-            ? fmtDate(col.dayStart(card.due))
-            : fmtDateTime(card.due),
+            ? fmtDate(col.dayStart(card.odue ?? card.due))
+            : fmtDateTime(card.odue ?? card.due),
     ],
     ['State', STATE_NAMES[card.state] + (card.buried ? ' (buried)' : '')],
     ['Interval', card.state === CardState.New ? '—' : formatDays(card.ivl)],

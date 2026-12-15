@@ -2775,7 +2775,9 @@ export class Collection {
               ease: rating,
               ivl: 0,
               lastIvl: card.ivl,
-              factor: this.revlogFactor(card.difficulty, card.ease),
+              // Anki marks non-rescheduling preview/cramming entries with factor 0.
+              // This distinguishes them from early reviews in rescheduling filtered decks.
+              factor: 0,
               time: timeMs,
               type: RevlogType.Filtered,
             },

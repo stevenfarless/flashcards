@@ -324,8 +324,10 @@ export function elapsedDays(card: Card, ctx: Pick<SchedContext, 'today' | 'rollo
  * A complete history starts at the first entry in the most recent learning
  * sequence. When learning history is absent or truncated, the first
  * interday user review seeds a starting state from its interval and factor;
- * later reviews are replayed from that state. Manual and filtered entries
- * are excluded. A manual entry with factor 0 is a reset boundary.
+ * later reviews are replayed from that state. Manual entries and
+ * cramming/preview entries (Filtered with factor 0) are excluded. Early
+ * reviews recorded as Filtered with a non-zero factor participate in
+ * reconstruction. A manual entry with factor 0 is a reset boundary.
  */
 export function memoryFromRevlog(
   revlogs: readonly Revlog[],
@@ -344,7 +346,10 @@ export function memoryFromRevlog(
   // usable interday review when the learning portion of the log is missing.
   for (let i = ordered.length - 1; i >= 0; i--) {
     const entry = ordered[i];
-    if (entry.type === RevlogType.Filtered) continue;
+    // Anki excludes cramming/preview rows, which are Filtered with factor 0.
+    // Early reviews in rescheduling filtered decks retain a non-zero factor
+    // and participate in FSRS memory reconstruction.
+    if (entry.type === RevlogType.Filtered && entry.factor === 0) continue;
     const hasRating = entry.ease >= 1 && entry.ease <= 4;
 
     if (hasRating && (entry.ivl >= 1 || entry.ivl <= -86400)) firstInterday = i;
@@ -389,14 +394,16 @@ export function memoryFromRevlog(
       ? undefined
       : Math.max(0, today - dayOf(timestamp(ordered[firstInterday]), rolloverHour));
   for (const entry of ordered.slice(replayFrom)) {
-    // Filtered, manual, and rescheduled rows do not participate in FSRS
-    // memory replay. Only actual user ratings in normal queues are included.
+    // Manual rows and zero-factor Filtered rows are excluded. A non-zero
+    // Filtered row is an early review from a rescheduling filtered deck and
+    // affects memory just like a review in the normal queue.
     if (
       entry.ease < 1 ||
       entry.ease > 4 ||
       (entry.type !== RevlogType.Learn &&
         entry.type !== RevlogType.Review &&
-        entry.type !== RevlogType.Relearn)
+        entry.type !== RevlogType.Relearn &&
+        !(entry.type === RevlogType.Filtered && entry.factor !== 0))
     ) {
       continue;
     }

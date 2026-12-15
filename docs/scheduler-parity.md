@@ -32,7 +32,8 @@ inputs (stable card UID and reps; the answer path pins both into the
 review event). The same event replays identically with different local
 numeric IDs (`tests/scheduler.test.ts`, `tests/replay.test.ts`,
 `tests/review-events-sync.test.ts`). FSRS memory reconstruction excludes
-Filtered and Manual revlog rows (`memoryFromRevlog`).
+Manual and zero-factor Filtered revlog rows, while retaining non-zero
+Filtered early-review rows (`memoryFromRevlog`).
 
 ## Learning fuzz and rollover
 
@@ -157,17 +158,18 @@ Known edges of this representation:
 
 - Rescheduling filtered decks: an early review (elapsed below the
   scheduled interval, or a review card gathered before its due day) is
-  recorded as Filtered, so it stays out of FSRS memory reconstruction.
-  A Review outcome returns the card home with its new due; a
-  (re)learning outcome keeps the card in the filtered deck until it
-  graduates or the deck is emptied, and emptying returns it home with
-  the learning due it earned.
+  recorded as Filtered with a non-zero factor, so it participates in
+  FSRS memory reconstruction. A Review outcome returns the card home
+  with its new due; a (re)learning outcome keeps the card in the filtered
+  deck until it graduates or the deck is emptied, and emptying returns
+  it home with the learning due it earned.
 - Preview (non-rescheduling) decks: answers write a Filtered revlog
-  row and never reschedule. Again holds the card back for a fixed
-  60 seconds; other ratings return it home. Anki makes the preview
-  Again/Hard/Good delays configurable per filtered deck; this app does
-  not expose those settings, and exports them as 0. That is a settings
-  gap, not a scheduling-formula gap.
+  row with factor 0 and never reschedule. These cramming/preview rows
+  are excluded from FSRS memory reconstruction. Again holds the card
+  back for a fixed 60 seconds; other ratings return it home. Anki makes
+  the preview Again/Hard/Good delays configurable per filtered deck;
+  this app does not expose those settings, and exports them as 0. That
+  is a settings gap, not a scheduling-formula gap.
 
 ### FSRS short-term with steps
 

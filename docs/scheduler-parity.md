@@ -14,9 +14,10 @@ rollover row also covers the fuzz interaction fixed afterwards (see
 | Gap | Where | Test coverage |
 | --- | --- | --- |
 | Learning steps truncated to integer seconds; integer first-step Hard | `stepSecs`, `stepOutcome` | fractional-minute truncation; Hard averages / 1.5x cap |
-| Deterministic learning fuzz, up to 25%, capped at 5 minutes | `learningInterval` | fuzz bounds, cap, repeatability |
-| Seconds interval crossing rollover becomes day-based | `learningInterval` | rollover conversion; interday steps; fuzz crossing rollover |
+| Deterministic learning fuzz, up to 25%, capped at 5 minutes | `learningInterval` | due timestamp bounds; raw label and revlog interval |
+| Unfuzzed learning interval determines rollover conversion | `learningInterval` | raw interval crossing rollover; fuzz-only crossing stays intraday |
 | Day-based learning revlog interval is positive days | `learningInterval` | `revlogIvl: 1` assertions above |
+| Current-state `lastIvl` matches Anki interval kind | `currentStepLastIvl` | New, Learning, Review, Relearning, and rollover cases |
 | Constrained review fuzz bounds, two-value minimum range | `constrainedFuzzBounds`, `constrainedIvl` | fuzz ranges; constrained bounds |
 | FSRS previous-interval floor for passing grades | `minimumReviewFuzzInterval` | floor vectors; Hard/Good/Easy ordering |
 | SM-2 early-review formulas | Review branch, `elapsed < ivl` | early vectors (Hard 6, Good 13, Easy 14 at ivl 10, elapsed 5) |
@@ -35,24 +36,28 @@ numeric IDs (`tests/scheduler.test.ts`, `tests/replay.test.ts`,
 Manual and zero-factor Filtered revlog rows, while retaining non-zero
 Filtered early-review rows (`memoryFromRevlog`).
 
-## Learning fuzz and rollover
+## Learning intervals and revlog parity (#175)
 
-Learning fuzz is added before the rollover conversion is judged. A step
-that fits before the next rollover but crosses it once fuzz is added
-becomes a day-based interval due at the next day start, with a positive
-revlog interval in days. Judging the raw step instead left an intraday
-timestamp past the barrier with negative revlog seconds, which exports
-as a different queue than Anki's day-learn queue.
+Anki converts the unfuzzed scheduled learning interval to days before
+applying fuzz. If the raw interval fits before rollover, the card keeps
+an intraday due timestamp; fuzz may move that timestamp past rollover.
+The answer-button label and revlog retain the raw seconds. If the raw
+interval itself reaches rollover, it becomes a day-based interval and
+is recorded in positive days. Fuzz does not change that classification.
 
-This changed scheduler outcomes in that narrow window, so the pinned
-scheduler version moved from `candidate-1` to `candidate-2`
-(`SCHED_VERSIONS`). `candidate-1` events stay replayable
-(`SUPPORTED_SCHED_VERSIONS`); they recompute under the current code and
-converge on updated devices. Older builds receiving `candidate-2`
-events freeze that card's replay until updated, which is the existing
-version-gate behavior. Events written before version pinning are
-labelled `candidate-1` on migration, since that implementation computed
-them.
+For `lastIvl`, New cards record 0, Review cards record their review
+interval in days, and Learning/Relearning cards record the current step
+interval as negative seconds or positive days when that step crosses
+rollover. Relearning uses its current relearning step, not the retained
+review interval in `card.ivl`.
+
+The rollover behavior changes the due timestamp in the narrow case
+where fuzz alone crosses the barrier. The pinned scheduler version
+therefore moves to `candidate-4`. Versions `candidate-1` through
+`candidate-3` remain accepted for replay; candidate-3 events include
+the pinned load-balancer snapshot. Events written before version
+pinning are labelled `candidate-1` on migration. Coverage is in
+`tests/scheduler.test.ts`.
 
 ## Sibling burying (#178)
 
@@ -116,7 +121,9 @@ time, the due-count snapshot is pinned into the review event
 (`sched.loadBalancer`) so replay recomputes the same pick; see ADR
 0002. This changed scheduler outcomes, so the pinned version moved to
 `candidate-3`; `candidate-2` and `candidate-1` events carry no
-snapshot and replay with the uniform draw that computed them. Coverage:
+snapshot and replay with the uniform draw that computed them. Candidate-3
+remains supported after the later candidate-4 learning-interval change.
+Coverage:
 `tests/load-balancer.test.ts`, plus easy-days round trips in
 `tests/apkg.test.ts` and `tests/apkg-export.test.ts`.
 

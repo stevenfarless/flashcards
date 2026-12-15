@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Collection, DEFAULT_CONFIG_ID, DEFAULT_DECK_ID } from '../src/core/collection';
+import { Collection, DEFAULT_CONFIG_ID, DEFAULT_DECK_ID, DEFAULT_SETTINGS } from '../src/core/collection';
 import { MemoryPersistence, type StoreName } from '../src/core/db';
 import { isQuotaError } from '../src/core/storage';
 import { DEFAULT_W } from '../src/core/fsrs';
@@ -1258,5 +1258,56 @@ describe('flush recovery after a failed write', () => {
     await expect(col.flush()).rejects.toThrow('disk I/O error');
     await col.flush();
     expect(p.data.get('notes')!.size).toBe(2);
+  });
+});
+
+describe('learnAhead migration sync journaling (#130)', () => {
+  it('journals migrated settings:settings after syncJournal loads so older remote 20 cannot overwrite 0', async () => {
+    const p = new MemoryPersistence();
+    await p.write(
+      new Map([['meta', new Map<string, unknown>([
+        ['settings', { key: 'settings', value: { ...DEFAULT_SETTINGS, learnAheadMins: 20 } }],
+        ['syncJournal', { key: 'syncJournal', value: [['decks:1', T0 - 1000]] }],
+      ])]]),
+      new Map(),
+    );
+    const col = new Collection(p);
+    col.clock = () => T0;
+    await col.load();
+
+    expect(col.settings.learnAheadMins).toBe(0);
+    expect(col.syncJournal.get('decks:1')).toBe(T0 - 1000);
+    expect(col.syncJournal.get('settings:settings')).toBe(T0);
+
+    // An older remote settings snapshot (still at 20) must not overwrite the migrated 0.
+    col.applyRemote([{
+      store: 'settings',
+      id: 'settings',
+      changedAt: T0 - 1,
+      data: { ...DEFAULT_SETTINGS, learnAheadMins: 20 },
+    }]);
+    expect(col.settings.learnAheadMins).toBe(0);
+
+    // The journal entry persists across flush + reload.
+    await col.flush();
+    const reloaded = new Collection(p);
+    await reloaded.load();
+    expect(reloaded.syncJournal.get('settings:settings')).toBe(T0);
+  });
+
+  it('does not journal settings:settings when learnAheadMins was not 20', async () => {
+    const p = new MemoryPersistence();
+    await p.write(
+      new Map([['meta', new Map([
+        ['settings', { key: 'settings', value: { ...DEFAULT_SETTINGS, learnAheadMins: 45 } }],
+      ])]]),
+      new Map(),
+    );
+    const col = new Collection(p);
+    col.clock = () => T0;
+    await col.load();
+
+    expect(col.settings.learnAheadMins).toBe(45);
+    expect(col.syncJournal.has('settings:settings')).toBe(false);
   });
 });

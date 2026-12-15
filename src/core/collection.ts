@@ -287,15 +287,20 @@ export class Collection {
     // untouched, and a 20 set deliberately after the migration also survives
     // because the flag is already set. Re-enabling is one tap on the switch,
     // which restores the last non-zero value (20).
+    let migratedLearnAhead = false;
     if (!meta.find((m) => m.key === 'learnAheadDefaultMigrated')) {
       if (this.settings.learnAheadMins === 20) {
         this.settings = { ...this.settings, learnAheadMins: 0 };
         this.queuePut('meta', 'settings', { key: 'settings', value: this.settings });
+        migratedLearnAhead = true;
       }
       this.queuePut('meta', 'learnAheadDefaultMigrated', { key: 'learnAheadDefaultMigrated', value: 1 });
     }
     const journal = meta.find((m) => m.key === 'syncJournal')?.value as [string, number][] | undefined;
     this.syncJournal = new Map(journal ?? []);
+    // Journal the migrated settings after syncJournal is loaded from meta so the
+    // reload above doesn't wipe the entry and sync pushes/preserves the 0 (#130).
+    if (migratedLearnAhead) this.journal('settings', 'settings');
     const st = meta.find((m) => m.key === 'syncState')?.value as Collection['syncState'] | undefined;
     this.syncState = st?.clientId ? st : { clientId: randomGuid().replace(/[^a-zA-Z0-9]/g, 'x'), cursor: 0 };
     this.firestoreSyncState = loadFirestoreSyncState(meta.find((m) => m.key === 'firestoreSyncState')?.value);

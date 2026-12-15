@@ -110,6 +110,9 @@ describe('scheduler versions', () => {
     }
     expect(SCHED_VERSIONS.fsrs).not.toBe(LEGACY_SCHED_VERSIONS.fsrs);
     expect(SCHED_VERSIONS.sm2).not.toBe(LEGACY_SCHED_VERSIONS.sm2);
+    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-5', sm2: 'sm2/candidate-5' });
+    expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-4')).toBe(true);
+    expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-4')).toBe(true);
   });
 });
 
@@ -372,6 +375,38 @@ describe('SM-2', () => {
     expect(back.lapses).toBe(1);
   });
 
+  it('recomputes the stored review interval on Again while relearning (#173)', () => {
+    const c = conf({ lapseMult: 0.5, relearnSteps: [10] });
+    const lapsed = nextStates(reviewCard(20, 2.5, 20), ctx({ conf: c }))[1].card;
+    expect(lapsed.state).toBe(CardState.Relearning);
+    expect(lapsed.ivl).toBe(10);
+    // A second Again re-lapses from the stored interval instead of leaving it
+    // stale. Lapses and ease stay unchanged, as in Anki's relearn state.
+    const again = nextStates(lapsed, ctx({ now: NOW + 600_000, conf: c }))[1].card;
+    expect(again.state).toBe(CardState.Relearning);
+    expect(again.step).toBe(0);
+    expect(again.ivl).toBe(5);
+    expect(again.lapses).toBe(1);
+    expect(again.ease).toBeCloseTo(lapsed.ease, 6);
+    // Graduating afterwards returns the re-lapsed interval, not the stale 10.
+    const good = nextStates(again, ctx({ now: NOW + 1_200_000, conf: c }))[3].card;
+    expect(good.state).toBe(CardState.Review);
+    expect(good.ivl).toBe(5);
+  });
+
+  it('re-lapses on Again while relearning with no relearn steps (#173)', () => {
+    const c = conf({ lapseMult: 0.5, relearnSteps: [10] });
+    const lapsed = nextStates(reviewCard(20, 2.5, 20), ctx({ conf: c }))[1].card;
+    expect(lapsed.ivl).toBe(10);
+    // Steps emptied after the lapse: Again graduates straight to review
+    // at the re-lapsed interval, not the stale stored one.
+    const noSteps = conf({ lapseMult: 0.5, relearnSteps: [] });
+    const again = nextStates(lapsed, ctx({ now: NOW + 600_000, conf: noSteps }))[1].card;
+    expect(again.state).toBe(CardState.Review);
+    expect(again.ivl).toBe(5);
+    expect(again.lapses).toBe(1);
+  });
+
   it('applies lapse fuzz and maximum interval constraints', () => {
     const s = nextStates(
       reviewCard(20, 2.5, 20),
@@ -595,6 +630,20 @@ describe('FSRS', () => {
       reviewLog(NOW, { ease: 0, ivl: 0, factor: 0, type: RevlogType.Manual }),
     ];
     expect(memoryFromRevlog(logs, DEFAULT_W, 0.9, TODAY, ROLL)).toBeNull();
+  });
+
+  it('recomputes the stored FSRS review interval on Again while relearning (#173)', () => {
+    const fc = conf({ relearnSteps: [10] });
+    const lapsed = nextStates(reviewCard(20, 2.5, 20, { stability: 10, difficulty: 5 }), fctx({ conf: fc }))[1].card;
+    expect(lapsed.state).toBe(CardState.Relearning);
+    const again = nextStates(lapsed, fctx({ now: NOW + 600_000, conf: fc }))[1].card;
+    const w = normalizeWeights(fc.fsrsParams);
+    const mem = nextMemoryState(w, { stability: lapsed.stability!, difficulty: lapsed.difficulty! }, 0, 1);
+    expect(again.state).toBe(CardState.Relearning);
+    expect(again.step).toBe(0);
+    expect(again.ivl).toBe(Math.max(1, Math.round(intervalFor(w, mem.stability, fc.desiredRetention))));
+    expect(again.stability).toBeCloseTo(mem.stability, 6);
+    expect(again.lapses).toBe(1);
   });
 
   it('lapse with no relearn steps and a sub-day FSRS interval stays in relearning due in hours', () => {

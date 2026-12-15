@@ -445,11 +445,25 @@ describe('FSRS', () => {
     expect(actual?.difficulty).toBeCloseTo(expected.difficulty, 6);
   });
 
-  it('treats a reset as a history boundary and skips manual/filtered entries', () => {
+  it('includes early-review Filtered rows in FSRS memory reconstruction', () => {
+    const logs = [
+      reviewLog(NOW - 30 * 86_400_000, { ivl: 30 }),
+      reviewLog(NOW - 20 * 86_400_000, { ivl: 30, type: RevlogType.Filtered }),
+      reviewLog(NOW, { ivl: 20 }),
+    ];
+    const initial = memoryFromSm2(DEFAULT_W, 30, 2.5, 0.9);
+    const afterEarlyReview = nextMemoryState(DEFAULT_W, initial, 10, 3);
+    const expected = nextMemoryState(DEFAULT_W, afterEarlyReview, 20, 3);
+    const actual = memoryFromRevlog(logs, DEFAULT_W, 0.9, TODAY, ROLL);
+    expect(actual?.stability).toBeCloseTo(expected.stability, 6);
+    expect(actual?.difficulty).toBeCloseTo(expected.difficulty, 6);
+  });
+
+  it('treats a reset as a history boundary and excludes manual and preview rows', () => {
     const logs = [
       reviewLog(NOW - 100 * 86_400_000, { ivl: 100 }),
       reviewLog(NOW - 50 * 86_400_000, { ease: 0, ivl: 0, factor: 0, type: RevlogType.Manual }),
-      reviewLog(NOW - 20 * 86_400_000, { ease: 3, ivl: 20, factor: 2500, type: RevlogType.Filtered }),
+      reviewLog(NOW - 20 * 86_400_000, { ease: 3, ivl: 20, factor: 0, type: RevlogType.Filtered }),
       reviewLog(NOW, { ivl: 30 }),
     ];
     const expected = memoryFromSm2(DEFAULT_W, 30, 2.5, 0.9);
@@ -458,7 +472,7 @@ describe('FSRS', () => {
     expect(actual?.difficulty).toBeCloseTo(expected.difficulty, 6);
     expect(
       memoryFromRevlog(
-        [reviewLog(NOW, { ease: 3, type: RevlogType.Filtered })],
+        [reviewLog(NOW, { ease: 3, factor: 0, type: RevlogType.Filtered })],
         DEFAULT_W,
         0.9,
         TODAY,

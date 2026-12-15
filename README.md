@@ -233,5 +233,6 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 This project's original contributions are licensed under the GNU General Public License v3.0 only.
 See LICENSE for the full text. Portions retained from the original MIT-licensed upstream project
 remain under that license; see LICENSE-MIT. Third-party source attributions and applicable
-licenses are documented in THIRD_PARTY_NOTICES.md. Anki is a separate project; this application
+licenses are documented in THIRD_PARTY_NOTICES.md. The file-level upstream comparison is in
+[docs/licensing-provenance.md](docs/licensing-provenance.md). Anki is a separate project; this application
 is independently developed and is not affiliated with or endorsed by Ankitects.

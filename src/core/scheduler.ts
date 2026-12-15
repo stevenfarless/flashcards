@@ -54,12 +54,13 @@ export interface LoadBalancerSnapshot {
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-3', sm2: 'sm2/candidate-3' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-4', sm2: 'sm2/candidate-4' } as const;
 
 /**
  * The original scheduler implementation, before learning fuzz was added
- * before the rollover conversion is judged (#87, candidate-2) and before
- * the load balancer (#176, candidate-3). Events written before version
+ * before the rollover conversion is judged (#87, candidate-2), before the
+ * load balancer (#176, candidate-3), and before Anki-compatible learning
+ * revlog intervals (#175, candidate-4). Events written before version
  * pinning existed are labelled with these versions when migrated, since
  * they were computed by that implementation.
  */
@@ -69,15 +70,17 @@ export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/can
  * Scheduler versions this build can replay. Bump only on an incompatible
  * scheduler change; an event carrying an unknown version freezes replay
  * for its card until the app is updated (see replay.ts). Older versions
- * stay supported: candidate-1 differs only in the narrow
- * fuzz-crosses-rollover window, and candidate-2 events carry no pinned
- * load-balancer snapshot, so they replay with the uniform fuzz draw that
- * computed them. Updated devices converge on the same outcome either way.
+ * stay supported: candidate-1 and candidate-2 predate later scheduler
+ * behavior, while candidate-3 events include the pinned load-balancer
+ * snapshot. Older events are replayed using the current compatible path;
+ * candidate-3 retains the snapshot needed for deterministic review fuzz.
  */
 export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
   ...Object.values(SCHED_VERSIONS),
   'fsrs-6/candidate-2',
   'sm2/candidate-2',
+  'fsrs-6/candidate-3',
+  'sm2/candidate-3',
   ...Object.values(LEGACY_SCHED_VERSIONS),
 ]);
 
@@ -513,22 +516,35 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
   ): Outcome => {
     c.state = state;
     c.step = step;
-    // Fuzz first, then judge rollover on the interval the card actually
-    // gets: a step that fits before the barrier but crosses it once fuzz
-    // is added is a day-based interval, not an intraday timestamp past
-    // rollover with negative revlog seconds.
+    // Anki converts the scheduled interval to days before adding fuzz.
+    // Fuzz affects an intraday due timestamp only; the revlog and button
+    // label retain the unfuzzed interval.
     const extra = ctx.fuzz ? Math.floor(Math.min(rawSecs * 0.25, 300)) : 0;
-    const secs = rawSecs + (extra > 0 ? Math.floor(rand * extra) : 0);
-    if (secs >= secsUntilRollover) {
-      const days = Math.floor((secs - secsUntilRollover) / DAY_SECS) + 1;
+    const dueSecs = rawSecs + (extra > 0 ? Math.floor(rand * extra) : 0);
+    if (rawSecs >= secsUntilRollover) {
+      const days = Math.floor((rawSecs - secsUntilRollover) / DAY_SECS) + 1;
       c.due = dayStart(today + days, ctx.rolloverHour);
       return { card: c, revlogType: type, revlogIvl: days, lastIvl, secs: days * DAY_SECS, leech: false };
     }
-    c.due = now + secs * 1000;
-    return { card: c, revlogType: type, revlogIvl: -secs, lastIvl, secs, leech: false };
+    c.due = now + dueSecs * 1000;
+    return { card: c, revlogType: type, revlogIvl: -rawSecs, lastIvl, secs: rawSecs, leech: false };
+  };
+  const currentStepLastIvl = (steps: readonly number[]): number => {
+    const mins = steps[card.step];
+    if (mins === undefined) return 0;
+    const secs = stepSecs(mins);
+    return secs >= secsUntilRollover
+      ? Math.floor((secs - secsUntilRollover) / DAY_SECS) + 1
+      : -secs;
   };
   const lastIvl =
-    card.state === CardState.Review || card.state === CardState.Relearning ? card.ivl : 0;
+    card.state === CardState.Review
+      ? card.ivl
+      : card.state === CardState.Learning
+        ? currentStepLastIvl(conf.learnSteps)
+        : card.state === CardState.Relearning
+          ? currentStepLastIvl(conf.relearnSteps)
+          : 0;
 
   const learnStep = (c: Card, state: CardState, step: number, mins: number, type: RevlogType): Outcome =>
     learningInterval(c, state, step, stepSecs(mins), type);

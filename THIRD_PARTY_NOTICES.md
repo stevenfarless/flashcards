@@ -2,6 +2,8 @@
 
 This file identifies third-party code and behavioral references used by the project. It supplements the root `LICENSE`, `LICENSE-MIT`, and the individual license texts in `licenses/`. It does not replace those license terms.
 
+For a file-by-file comparison of retained upstream material and project additions, see [docs/licensing-provenance.md](docs/licensing-provenance.md).
+
 ## Original application upstream
 
 This project originated as a fork of [`mlynchdev/anki-flashcards-web`](https://github.com/mlynchdev/anki-flashcards-web).

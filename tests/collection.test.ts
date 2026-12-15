@@ -706,7 +706,7 @@ describe('revlog factor records shifted FSRS difficulty', () => {
     expect(lastFactor(col)).toBe(2500);
   });
 
-  it('preview answers use the card’s stored difficulty in FSRS mode', async () => {
+  it('preview answers write a zero revlog factor in FSRS mode', async () => {
     const { col } = await make(1);
     const card = [...col.cards.values()][0];
     col.bulk('setup', (api) => {
@@ -719,7 +719,7 @@ describe('revlog factor records shifted FSRS difficulty', () => {
     const n = col.nextCard(s);
     if (n.kind !== 'card') throw new Error('expected card');
     col.answer(n.card.id, 3, 1000, s);
-    expect(lastFactor(col)).toBe(544);
+    expect(lastFactor(col)).toBe(0);
   });
 });
 

@@ -448,7 +448,7 @@ describe('FSRS', () => {
   it('includes early-review Filtered rows in FSRS memory reconstruction', () => {
     const logs = [
       reviewLog(NOW - 30 * 86_400_000, { ivl: 30 }),
-      reviewLog(NOW - 20 * 86_400_000, { ivl: 30, type: RevlogType.Filtered }),
+      reviewLog(NOW - 20 * 86_400_000, { ivl: 30, factor: 2500, type: RevlogType.Filtered }),
       reviewLog(NOW, { ivl: 20 }),
     ];
     const initial = memoryFromSm2(DEFAULT_W, 30, 2.5, 0.9);
@@ -457,6 +457,18 @@ describe('FSRS', () => {
     const actual = memoryFromRevlog(logs, DEFAULT_W, 0.9, TODAY, ROLL);
     expect(actual?.stability).toBeCloseTo(expected.stability, 6);
     expect(actual?.difficulty).toBeCloseTo(expected.difficulty, 6);
+
+    // A lone early review can also seed reconstruction when older history is absent.
+    const onlyEarlyReview = memoryFromRevlog(
+      [reviewLog(NOW, { ivl: 30, factor: 2500, type: RevlogType.Filtered })],
+      DEFAULT_W,
+      0.9,
+      TODAY,
+      ROLL,
+    );
+    const seeded = memoryFromSm2(DEFAULT_W, 30, 2.5, 0.9);
+    expect(onlyEarlyReview?.stability).toBeCloseTo(seeded.stability, 6);
+    expect(onlyEarlyReview?.difficulty).toBeCloseTo(seeded.difficulty, 6);
   });
 
   it('treats a reset as a history boundary and excludes manual and preview rows', () => {

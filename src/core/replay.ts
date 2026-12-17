@@ -140,6 +140,9 @@ function recomputeReview(card: Card, event: ReviewEvent): { card: Card; revlog: 
       // Pinned inputs (§6.4): replay uses the originating device's elapsed
       // days and reps, never values recomputed from the replayed card.
       elapsedDays: sched.elapsedDays,
+      // Pinned due-based elapsed (#174); absent on older events, which
+      // then derive it from the replayed card.
+      dueElapsedDays: sched.dueElapsedDays,
       seedReps: sched.seedReps,
       // Pinned balancer snapshot (#176); absent on older events, which
       // then replay with the uniform draw that computed them.

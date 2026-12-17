@@ -115,6 +115,32 @@ converging on updated devices. Older builds receiving `candidate-6`
 events freeze that card's replay until updated. Coverage: the `#172`
 cases in `tests/scheduler.test.ts`.
 
+## Due-based elapsed days (#174)
+
+A review card's early/late status follows its due date, as in Anki
+(`answering/current.rs` `normal_study_state`): elapsed days are
+`interval - (due - today)`, floored at 0, and `days_late` is that
+minus the interval. That value drives the SM-2 early and late
+formulas and the Filtered revlog kind (`states/review.rs`). In a
+normal deck Anki caps due at today, so a review there is never early,
+even after a due-date edit or manual reschedule; a card gathered into
+a filtered deck keeps its original due uncapped, so early reviews
+remain possible there. FSRS memory still uses the days since the last
+review, as Anki does; only the SM-2 branch and revlog kind moved.
+
+The due-based value is pinned into the review event
+(`sched.dueElapsedDays`) alongside the last-review elapsed, so replay
+reproduces the originating computation under concurrency; events
+written before it reconstruct it exactly from the stored base state.
+This changes SM-2 intervals and revlog kinds when the due date and
+last review disagree, so the pinned scheduler version moved to
+`candidate-7` (`SCHED_VERSIONS`). `candidate-6` and older events stay
+replayable (`SUPPORTED_SCHED_VERSIONS`) and recompute under the
+current code, converging on updated devices. Older builds receiving
+`candidate-7` events freeze that card's replay until updated.
+Coverage: the `#174` cases in `tests/scheduler.test.ts` and
+`tests/collection.test.ts`.
+
 ## Sibling burying (#178)
 
 Burying matches Anki's two mechanisms. At queue build
@@ -179,8 +205,8 @@ time, the due-count snapshot is pinned into the review event
 `candidate-3`; `candidate-2` and `candidate-1` events carry no
 snapshot and replay with the uniform draw that computed them. Candidate-3
 remains supported after the later candidate-4 learning-interval,
-candidate-5 relearning-interval, and candidate-6 graduation-interval
-changes.
+candidate-5 relearning-interval, candidate-6 graduation-interval, and
+candidate-7 due-based-elapsed changes.
 Coverage:
 `tests/load-balancer.test.ts`, plus easy-days round trips in
 `tests/apkg.test.ts` and `tests/apkg-export.test.ts`.

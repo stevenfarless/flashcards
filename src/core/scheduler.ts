@@ -27,6 +27,15 @@ export interface SchedContext {
    */
   elapsedDays?: number;
   /**
+   * Pinned due-based elapsed days for a review card (#174): Anki derives
+   * the SM-2 early/late branch and the Filtered revlog kind from
+   * `interval - (due - today)`, not from the last review. Pinned like
+   * `elapsedDays` so replay reproduces the originating computation even
+   * when the replayed card's due differs under concurrency. Falls back
+   * to the value computed from the card when absent (old events).
+   */
+  dueElapsedDays?: number;
+  /**
    * Pinned reps at answer time: the fuzz-seed input (FIREBASE_SYNC_DESIGN.md
    * §6.4). Replay draws the same fuzz factor the originating device drew.
    * Falls back to the card's reps when absent (old events).
@@ -54,16 +63,17 @@ export interface LoadBalancerSnapshot {
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-6', sm2: 'sm2/candidate-6' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-7', sm2: 'sm2/candidate-7' } as const;
 
 /**
  * The original scheduler implementation, before learning fuzz was added
  * before the rollover conversion is judged (#87, candidate-2), before the
  * load balancer (#176, candidate-3), before Anki-compatible learning
  * revlog intervals (#175, candidate-4), before Again in relearning
- * recomputed the stored review interval (#173, candidate-5), and before
+ * recomputed the stored review interval (#173, candidate-5), before
  * (re)learning graduation matched Anki's Easy minimum and pre-rounding
- * (#172, candidate-6). Events
+ * (#172, candidate-6), and before SM-2 early/late and the revlog kind
+ * used due-based elapsed days (#174, candidate-7). Events
  * written before version pinning existed are labelled with these
  * versions when migrated, since they were computed by that
  * implementation.
@@ -79,12 +89,16 @@ export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/can
  * load-balancer snapshot, so they replay with the uniform fuzz draw that
  * computed them, candidate-3 events include the pinned load-balancer
  * snapshot needed for deterministic review fuzz, candidate-4
- * differs only in the stored review interval during relearning, and
- * candidate-5 differs only in (re)learning graduation intervals.
+ * differs only in the stored review interval during relearning,
+ * candidate-5 differs only in (re)learning graduation intervals, and
+ * candidate-6 differs only in the SM-2 early/late branch and revlog
+ * kind when the due date and last review disagree.
  * Updated devices converge on the same outcome either way.
  */
 export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
   ...Object.values(SCHED_VERSIONS),
+  'fsrs-6/candidate-6',
+  'sm2/candidate-6',
   'fsrs-6/candidate-5',
   'sm2/candidate-5',
   'fsrs-6/candidate-4',
@@ -331,6 +345,24 @@ export function stepOutcome(steps: number[], current: number, g: Rating): StepRe
 export function elapsedDays(card: Card, ctx: Pick<SchedContext, 'today' | 'rolloverHour'>): number {
   if (!card.lastReview) return 0;
   return Math.max(0, ctx.today - dayOf(card.lastReview, ctx.rolloverHour));
+}
+
+/**
+ * Due-based elapsed days for a review card, as Anki derives them in
+ * `answering/current.rs` (`normal_study_state`): `interval - (due -
+ * today)`, floored at 0. This, not the last-review elapsed, decides
+ * early versus late for the SM-2 formulas and the Filtered revlog kind
+ * (`states/review.rs` `days_late`); FSRS memory keeps the last-review
+ * elapsed above. In a normal deck Anki caps due at today, so a review
+ * there is never early however the due date was edited; a card gathered
+ * into a filtered deck (`odid` set) keeps its original due (`odue`),
+ * uncapped, so early reviews stay possible there.
+ */
+export function dueElapsedDays(card: Card, today: number): number {
+  if (card.state !== CardState.Review) return 0;
+  const gathered = card.odid !== undefined;
+  const due = gathered ? (card.odue ?? card.due) : Math.min(card.due, today);
+  return Math.max(0, card.ivl - (due - today));
 }
 
 /**
@@ -636,7 +668,10 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
   }
 
   if (card.state === CardState.Review) {
-    const reviewRevlogType = elapsed < card.ivl ? RevlogType.Filtered : RevlogType.Review;
+    // Early/late and the revlog kind follow the due date (#174); the
+    // last-review `elapsed` above still drives FSRS memory only.
+    const dueElapsed = ctx.dueElapsedDays ?? dueElapsedDays(card, today);
+    const reviewRevlogType = dueElapsed < card.ivl ? RevlogType.Filtered : RevlogType.Review;
 
     // Again: lapse. FSRS stores its un-fuzzed memory-model interval; SM-2
     // applies the configured lapse multiplier, bounds, and review fuzz.
@@ -677,14 +712,14 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
       const easyMinimum = Math.max(minimumReviewFuzzInterval(easyRaw, card.ivl, conf.maxIvl), good + 1);
       easy = fit(easyRaw, easyMinimum);
     } else {
-      const daysLate = Math.max(0, elapsed - card.ivl);
+      const daysLate = Math.max(0, dueElapsed - card.ivl);
       const mod = conf.ivlModifier;
-      if (elapsed < card.ivl) {
+      if (dueElapsed < card.ivl) {
         // Anki uses separate, non-fuzzed formulas for early reviews.
         const scheduled = Math.max(card.ivl, 1);
-        const elapsedEase = Math.max(elapsed * ease, scheduled);
+        const elapsedEase = Math.max(dueElapsed * ease, scheduled);
         const reducedEasyBonus = conf.easyBonus - (conf.easyBonus - 1) / 2;
-        hard = fit(Math.max(elapsed * conf.hardFactor, scheduled * conf.hardFactor / 2) * mod, 1, false);
+        hard = fit(Math.max(dueElapsed * conf.hardFactor, scheduled * conf.hardFactor / 2) * mod, 1, false);
         good = fit(elapsedEase * mod, 1, false);
         easy = fit(elapsedEase * reducedEasyBonus * mod, 1, false);
       } else {

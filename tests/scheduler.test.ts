@@ -3,6 +3,7 @@ import { type Card, CardState, type DeckConfig, type Revlog, RevlogType } from '
 import { DEFAULT_W, intervalFor, memoryFromSm2, nextMemoryState, normalizeWeights } from '../src/core/fsrs';
 import {
   DEFAULT_CONFIG,
+  dueElapsedDays,
   constrainedIvl,
   constrainedFuzzBounds,
   minimumReviewFuzzInterval,
@@ -110,7 +111,9 @@ describe('scheduler versions', () => {
     }
     expect(SCHED_VERSIONS.fsrs).not.toBe(LEGACY_SCHED_VERSIONS.fsrs);
     expect(SCHED_VERSIONS.sm2).not.toBe(LEGACY_SCHED_VERSIONS.sm2);
-    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-6', sm2: 'sm2/candidate-6' });
+    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-7', sm2: 'sm2/candidate-7' });
+    expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-6')).toBe(true);
+    expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-6')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-5')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-5')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-4')).toBe(true);
@@ -364,7 +367,10 @@ describe('SM-2', () => {
   });
 
   it('uses separate early-review formulas and records early reviews as filtered', () => {
-    const s = nextStates(reviewCard(10, 2.5, 5), ctx());
+    // Gathered into a rescheduling filtered deck five days before its
+    // due day: due-based elapsed is 5 against a 10-day interval (#174).
+    const gathered = reviewCard(10, 2.5, 5, { odid: 2, odue: TODAY + 5, due: -100000 });
+    const s = nextStates(gathered, ctx());
     expect(s[2].card.ivl).toBe(6);
     expect(s[3].card.ivl).toBe(13);
     expect(s[4].card.ivl).toBe(14);
@@ -378,6 +384,64 @@ describe('SM-2', () => {
     const s = nextStates(reviewCard(10, 2.5, 14), ctx());
     expect(s[3].card.ivl).toBe(30); // (10 + 4/2) * 2.5
     expect(s[4].card.ivl).toBe(46); // (10 + 4) * 2.5 * 1.3 = 45.5
+  });
+
+  it('a normal-deck review is never early, even before its due day (#174)', () => {
+    // Same card as the early case but in its home deck, due in five
+    // days after a due-date edit: Anki caps due at today, so elapsed
+    // is the full interval and the ordinary formulas apply.
+    const s = nextStates(reviewCard(10, 2.5, 5), ctx());
+    expect(s[2].card.ivl).toBe(12);
+    expect(s[3].card.ivl).toBe(25);
+    expect(s[4].card.ivl).toBe(33);
+    for (const g of [1, 2, 3, 4] as const) expect(s[g].revlogType).toBe(RevlogType.Review);
+  });
+
+  it('SM-2 late formulas follow the due date, not the last review (#174)', () => {
+    // Reviewed five days ago but due four days ago (due date moved
+    // earlier): due-based elapsed is 14, so four days late count.
+    const card = reviewCard(10, 2.5, 5, { due: TODAY - 4 });
+    const s = nextStates(card, ctx());
+    expect(s[3].card.ivl).toBe(30); // (10 + 4/2) * 2.5
+    expect(s[4].card.ivl).toBe(46); // (10 + 4) * 2.5 * 1.3 = 45.5
+    expect(s[3].revlogType).toBe(RevlogType.Review);
+  });
+
+  it('a filtered early review stays early however long since the last review (#174)', () => {
+    // Last reviewed 30 days ago, but gathered into a filtered deck
+    // five days before its due day: still the early formulas.
+    const gathered = reviewCard(10, 2.5, 30, { odid: 2, odue: TODAY + 5, due: -100000 });
+    const s = nextStates(gathered, ctx());
+    expect(s[2].card.ivl).toBe(6);
+    expect(s[3].card.ivl).toBe(13);
+    expect(s[4].card.ivl).toBe(14);
+    expect(s[3].revlogType).toBe(RevlogType.Filtered);
+  });
+
+  it('dueElapsedDays caps normal decks, keeps filtered dues, and floors at 0 (#174)', () => {
+    expect(dueElapsedDays(reviewCard(10, 2.5, 5), TODAY)).toBe(10); // due TODAY+5, capped
+    expect(dueElapsedDays(reviewCard(10, 2.5, 14), TODAY)).toBe(14); // due TODAY-4
+    expect(dueElapsedDays(reviewCard(10, 2.5, 5, { odid: 2, odue: TODAY + 5, due: -100000 }), TODAY)).toBe(5);
+    expect(dueElapsedDays(reviewCard(10, 2.5, 5, { odid: 2, odue: TODAY + 20, due: -100000 }), TODAY)).toBe(0);
+    expect(dueElapsedDays(newCard(), TODAY)).toBe(0);
+  });
+
+  it('a pinned dueElapsedDays wins over the card due date (#174)', () => {
+    // Replay under concurrency: the pinned originating value decides
+    // the branch even when the replayed card is due today.
+    const s = nextStates(reviewCard(10, 2.5, 10), ctx({ dueElapsedDays: 5 }));
+    expect(s[3].card.ivl).toBe(13);
+    expect(s[3].revlogType).toBe(RevlogType.Filtered);
+  });
+
+  it('FSRS memory still uses last-review elapsed, not due-based elapsed (#174)', () => {
+    const card = reviewCard(10, 2.5, 5, { stability: 10, difficulty: 5 });
+    const s = nextStates(card, ctx({ scheduler: 'fsrs' }));
+    const expected = nextMemoryState(DEFAULT_W, { stability: 10, difficulty: 5 }, 5, 3);
+    expect(s[3].card.stability).toBeCloseTo(expected.stability, 6);
+    expect(s[3].card.difficulty).toBeCloseTo(expected.difficulty, 6);
+    // Normal deck, due in five days: not early, so no Filtered kind.
+    expect(s[3].revlogType).toBe(RevlogType.Review);
   });
 
   it('hard >= ivl+1, good > hard, easy > good for tiny intervals', () => {

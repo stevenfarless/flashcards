@@ -290,6 +290,12 @@ export interface ReviewEvent {
     schedVersion?: string;
     /** Elapsed days used for this computation — pinned, never recomputed (§6.4). */
     elapsedDays?: number;
+    /**
+     * Due-based elapsed days for the SM-2 early/late branch and revlog
+     * kind (#174) — pinned like `elapsedDays`. Absent on events written
+     * before candidate-7; migration fills it from the base state.
+     */
+    dueElapsedDays?: number;
     /** Reps at answer time — the fuzz-seed input, pinned (§6.4). */
     seedReps?: number;
     /**

@@ -13,9 +13,12 @@ work touches terms; scheduler terms first (#87).
   day-based: due at a day start, revlog interval in positive days.
   Shorter intervals are intraday: due at a timestamp, revlog interval
   in negative seconds.
-- **Early review**: a review answered before its scheduled interval
-  has elapsed. Recorded with the Filtered revlog kind and excluded
-  from FSRS memory reconstruction, as in Anki.
+- **Early review**: a review answered before its due day, which only
+  a filtered deck allows: Anki caps a normal deck's due at today, so a
+  review there is never early. Early/late follows the due-based
+  elapsed (`interval - (due - today)`, #174), not the days since the
+  last review, which only FSRS memory uses. Recorded with the
+  Filtered revlog kind, as in Anki.
 - **Filtered review**: a revlog row of kind Filtered: an early review,
   or an answer in a non-rescheduling (preview) filtered deck. Never
   reschedules by itself in the preview case; never feeds FSRS memory
@@ -60,8 +63,8 @@ work touches terms; scheduler terms first (#87).
   the load balancer away from certain weekdays: normal, reduced, or
   minimum. Anki's `easy_days_percentages`.
 - **Scheduler version (`schedVersion`)**: the pinned scheduler
-  implementation label on a review event (`fsrs-6/candidate-6`,
-  `sm2/candidate-6`). Replay refuses versions it does not support and
+  implementation label on a review event (`fsrs-6/candidate-7`,
+  `sm2/candidate-7`). Replay refuses versions it does not support and
   freezes that card until the app updates. Bump on any change that
   alters scheduler outcomes for the same inputs.
 - **Field**: one named content slot on a note type (e.g. Front, Back);

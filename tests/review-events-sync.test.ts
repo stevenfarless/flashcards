@@ -4,7 +4,7 @@ import { orderByLamport } from '../src/core/event-order';
 import { MemoryPersistence } from '../src/core/db';
 import { difficultyShifted } from '../src/core/fsrs';
 import { dayOf } from '../src/core/time';
-import { elapsedDays, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS } from '../src/core/scheduler';
+import { dueElapsedDays, elapsedDays, LEGACY_SCHED_VERSIONS, nextStates, SCHED_VERSIONS } from '../src/core/scheduler';
 import { NT_BASIC, NT_REVERSED } from '../src/core/notetypes';
 import { CardState, type Card, type DeckConfig, type ReviewEvent, type Revlog } from '../src/core/types';
 
@@ -361,7 +361,7 @@ describe('pinned scheduler inputs (SYNC_TEST_PLAN §5)', () => {
       deviceSequence: 1,
     });
     const { lamport: _lamport, ...v1event } = v1full;
-    const { schedVersion: _v1sv, elapsedDays: _v1ed, seedReps: _v1sr, baseMemoryState: _v1bm, ...v1sched } = v1full.sched!;
+    const { schedVersion: _v1sv, elapsedDays: _v1ed, dueElapsedDays: _v1dd, seedReps: _v1sr, baseMemoryState: _v1bm, ...v1sched } = v1full.sched!;
     const v1 = { ...v1event, v: 1, sched: { ...v1sched, revlogs: [] } } as unknown as ReviewEvent;
     // As written by PR #83: Lamport timestamp present, pins still absent.
     const v2full = remoteReview(base, deck.uid, conf, {
@@ -369,7 +369,7 @@ describe('pinned scheduler inputs (SYNC_TEST_PLAN §5)', () => {
       deviceSequence: 2,
       lamport: 2,
     });
-    const { schedVersion: _v2sv, elapsedDays: _v2ed, seedReps: _v2sr, ...v2sched } = v2full.sched!;
+    const { schedVersion: _v2sv, elapsedDays: _v2ed, dueElapsedDays: _v2dd, seedReps: _v2sr, ...v2sched } = v2full.sched!;
     const v2 = { ...v2full, v: 2, sched: v2sched } as unknown as ReviewEvent;
 
     expect(await col.applyReviewEvents([v1, v2])).toBe(2);
@@ -382,10 +382,19 @@ describe('pinned scheduler inputs (SYNC_TEST_PLAN §5)', () => {
       expect(stored.sched!.elapsedDays).toBe(
         elapsedDays(base, { today: dayOf(NOW + 1_000, 4), rolloverHour: 4 }),
       );
+      expect(stored.sched!.dueElapsedDays).toBe(dueElapsedDays(base, dayOf(NOW + 1_000, 4)));
       expect(stored.sched!.seedReps).toBe(base.reps);
     }
     // The v1 event's Lamport timestamp comes from its device sequence.
     expect(col.events.get('legacy-v1')!.lamport).toBe(1);
+  });
+
+  it('rejects a pulled review event with an invalid dueElapsedDays pin (#174)', async () => {
+    const { col, deck, card: base } = await makeCollection();
+    const bad = remoteReview(base, deck.uid, col.configForCard(base), { eventId: 'bad-due-elapsed' });
+    bad.sched!.dueElapsedDays = -1;
+    await expect(col.applyReviewEvents([bad])).rejects.toThrow('invalid operation or result envelope');
+    expect(col.events.has('bad-due-elapsed')).toBe(false);
   });
 
   it('stores an event with a future scheduler version but freezes the card and flags it', async () => {

@@ -175,19 +175,24 @@ describe('SM-2', () => {
     expect(s[1].card.due).toBe(NOW + 60_000);
   });
 
-  it('adds deterministic learning fuzz up to 25 percent and caps it at five minutes', () => {
+  it('adds deterministic learning fuzz to due timestamps while keeping labels and revlogs unfuzzed', () => {
     const short = nextStates(newCard(), ctx({ fuzz: true, fuzzSeed: 'learning-seed' }))[1];
     const repeated = nextStates(newCard(), ctx({ fuzz: true, fuzzSeed: 'learning-seed' }))[1];
-    expect(short.secs).toBeGreaterThanOrEqual(60);
-    expect(short.secs).toBeLessThan(75);
+    expect(short.secs).toBe(60);
+    expect(short.revlogIvl).toBe(-60);
     expect(short.secs).toBe(repeated.secs);
+    expect(short.card.due).toBeGreaterThan(NOW + 60_000);
+    expect(short.card.due).toBeLessThan(NOW + 75_000);
+    expect(short.card.due).toBe(repeated.card.due);
 
     const capped = nextStates(
       newCard(),
       ctx({ fuzz: true, fuzzSeed: 'learning-cap', conf: conf({ learnSteps: [40] }) }),
     )[1];
-    expect(capped.secs).toBeGreaterThanOrEqual(2400);
-    expect(capped.secs).toBeLessThan(2700);
+    expect(capped.secs).toBe(2400);
+    expect(capped.revlogIvl).toBe(-2400);
+    expect(capped.card.due).toBeGreaterThan(NOW + 2_400_000);
+    expect(capped.card.due).toBeLessThan(NOW + 2_700_000);
   });
 
   it('converts learning intervals that cross the next rollover into day-based intervals', () => {
@@ -197,34 +202,125 @@ describe('SM-2', () => {
     expect(s[1].secs).toBe(86_400);
   });
 
-  it('learning fuzz that pushes an interval across rollover makes it day-based', () => {
-    // Ten minutes before rollover, a 9-minute step fits intraday on its own
-    // but crosses the barrier once learning fuzz is added. The conversion
-    // must judge the fuzzed interval, not the raw step.
+  it('keeps an intraday interval when fuzz alone carries its due timestamp past rollover', () => {
+    // Anki converts the scheduled interval before fuzz. The nine-minute
+    // interval fits before rollover, even when fuzz moves its due timestamp
+    // slightly past the barrier.
     const now = dayStart(TODAY + 1, ROLL) - 600_000;
     const base = { now, conf: conf({ learnSteps: [9] }) };
     expect(seededRandom('rollover-fuzz', 0)).toBeGreaterThan(0.45);
     const crossed = nextStates(newCard(), ctx({ ...base, fuzz: true, fuzzSeed: 'rollover-fuzz' }))[1];
-    expect(crossed.card.due).toBe(dayStart(TODAY + 1, ROLL));
-    expect(crossed.revlogIvl).toBe(1);
-    expect(crossed.secs).toBe(86_400);
+    expect(crossed.card.due).toBeGreaterThan(dayStart(TODAY + 1, ROLL));
+    expect(crossed.card.due).toBeLessThan(dayStart(TODAY + 1, ROLL) + 300_000);
+    expect(crossed.revlogIvl).toBe(-540);
+    expect(crossed.secs).toBe(540);
 
-    // A small fuzz draw, and fuzz off, both stay intraday with negative
-    // revlog seconds.
+    // A smaller fuzz draw stays intraday; both paths record the same raw interval.
     expect(seededRandom('fuzz-rollover', 0)).toBeLessThan(0.1);
     const stayed = nextStates(newCard(), ctx({ ...base, fuzz: true, fuzzSeed: 'fuzz-rollover' }))[1];
     expect(stayed.card.due).toBeGreaterThan(now + 540_000);
     expect(stayed.card.due).toBeLessThan(dayStart(TODAY + 1, ROLL));
-    expect(stayed.revlogIvl).toBeLessThan(-540);
+    expect(stayed.revlogIvl).toBe(-540);
+    expect(stayed.secs).toBe(540);
     const unfuzzed = nextStates(newCard(), ctx(base))[1];
     expect(unfuzzed.card.due).toBe(now + 540_000);
     expect(unfuzzed.revlogIvl).toBe(-540);
+    expect(unfuzzed.secs).toBe(540);
   });
 
   it('interday learning steps are due at the start of a day', () => {
     const s = nextStates(newCard(), ctx({ conf: conf({ learnSteps: [1440, 4320] }) }));
     expect(s[1].card.due).toBe(dayStart(TODAY + 1, ROLL));
     expect(s[3].card.due).toBe(dayStart(TODAY + 3, ROLL));
+  });
+
+  it('records the current learning and relearning step as lastIvl', () => {
+    const learning = nextStates(
+      newCard({ state: CardState.Learning, step: 1, due: NOW, lastReview: NOW - 600_000 }),
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(learning[1].lastIvl).toBe(-600);
+
+    const relearning = nextStates(
+      reviewCard(20, 2.5, 0, {
+        state: CardState.Relearning,
+        step: 0,
+        due: NOW,
+        lastReview: NOW - 600_000,
+      }),
+      ctx({ conf: conf({ relearnSteps: [10] }) }),
+    );
+    expect(relearning[1].lastIvl).toBe(-600);
+
+    expect(nextStates(reviewCard(20), ctx())[1].lastIvl).toBe(20);
+    expect(nextStates(newCard(), ctx())[1].lastIvl).toBe(0);
+  });
+
+  it('records a learning step that crosses rollover as a day-based lastIvl', () => {
+    const learning = nextStates(
+      newCard({ state: CardState.Learning, step: 0, due: NOW, lastReview: NOW - 60_000 }),
+      ctx({ conf: conf({ learnSteps: [1000] }) }),
+    );
+    expect(learning[1].lastIvl).toBe(1);
+  });
+
+  it('records the current step, not the prior Hard delay, as lastIvl', () => {
+    // Anki reconstructs the current learning state from the configured
+    // step for the remaining steps (answering/current.rs
+    // current_delay_secs), so the 330-second first-step Hard delay is the
+    // Hard answer's revlog interval but not the next answer's lastIvl.
+    const hard = nextStates(newCard(), ctx({ conf: conf({ learnSteps: [1, 10] }) }))[2];
+    expect(hard.revlogIvl).toBe(-330);
+    expect(hard.card.state).toBe(CardState.Learning);
+    expect(hard.card.step).toBe(0);
+    const next = nextStates(
+      { ...hard.card, due: NOW, lastReview: NOW - 330_000 },
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(next[1].lastIvl).toBe(-60);
+
+    // Single relearn step: Hard schedules 900 seconds, the next answer
+    // records the step's 600 seconds.
+    const relearnHard = nextStates(
+      reviewCard(20, 2.5, 0, { state: CardState.Relearning, step: 0, due: NOW, lastReview: NOW - 600_000 }),
+      ctx({ conf: conf({ relearnSteps: [10] }) }),
+    )[2];
+    expect(relearnHard.revlogIvl).toBe(-900);
+    expect(relearnHard.card.step).toBe(0);
+    const relearnNext = nextStates(
+      { ...relearnHard.card, due: NOW, lastReview: NOW - 900_000 },
+      ctx({ conf: conf({ relearnSteps: [10] }) }),
+    );
+    expect(relearnNext[1].lastIvl).toBe(-600);
+  });
+
+  it('records 0 as lastIvl for FSRS short-term learning with empty steps', () => {
+    // With no configured steps, Anki's current_delay_secs yields 0, so the
+    // FSRS short-term delay is not the next answer's lastIvl.
+    const again = nextStates(
+      newCard(),
+      ctx({ scheduler: 'fsrs', conf: conf({ learnSteps: [] }) }),
+    )[1];
+    expect(again.card.state).toBe(CardState.Learning);
+    expect(again.revlogIvl).toBeLessThan(0);
+    const next = nextStates(
+      { ...again.card, due: NOW, lastReview: NOW - again.secs * 1000 },
+      ctx({ scheduler: 'fsrs', conf: conf({ learnSteps: [] }) }),
+    );
+    expect(next[1].lastIvl).toBe(0);
+  });
+
+  it('clamps an out-of-range step index when recording lastIvl', () => {
+    const learning = nextStates(
+      newCard({ state: CardState.Learning, step: 5, due: NOW, lastReview: NOW - 600_000 }),
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(learning[1].lastIvl).toBe(-600);
+    const negative = nextStates(
+      newCard({ state: CardState.Learning, step: -1, due: NOW, lastReview: NOW - 60_000 }),
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(negative[1].lastIvl).toBe(-60);
   });
 
   it('review intervals follow Anki v3 formulas', () => {

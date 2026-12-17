@@ -68,6 +68,28 @@ the pinned load-balancer snapshot. Events written before version
 pinning are labelled `candidate-1` on migration. Coverage is in
 `tests/scheduler.test.ts`.
 
+## Again while relearning (#173)
+
+Every Again while a card is in relearning recomputes its stored review
+interval, as in Anki (`states/relearning.rs` `answer_again` calls
+`failing_review_interval`). Under SM-2 the lapse formula re-applies to
+the stored interval (`max(interval, 1) * lapse_multiplier`, fuzz, and
+min/max bounds); under FSRS the card stores the fresh, unfuzzed Again
+interval, rounded and at least 1 day. Repeated Again does not add a
+lapse or change ease, since Anki's relearn state keeps the review
+fields it already has. Before this, only the first lapse wrote the
+interval, so repeated Again left a stale value that SM-2 graduation
+and exports then used.
+
+This changes SM-2 outcomes for repeated Again in relearning, so the
+pinned scheduler version moved to `candidate-5` (`SCHED_VERSIONS`).
+`candidate-4` and older events stay replayable
+(`SUPPORTED_SCHED_VERSIONS`) and recompute under the current code,
+converging on updated devices. Older builds receiving `candidate-5`
+events freeze that card's replay until updated, which is the existing
+version-gate behavior. Coverage: the two `#173` cases in
+`tests/scheduler.test.ts`.
+
 ## Sibling burying (#178)
 
 Burying matches Anki's two mechanisms. At queue build
@@ -131,7 +153,8 @@ time, the due-count snapshot is pinned into the review event
 0002. This changed scheduler outcomes, so the pinned version moved to
 `candidate-3`; `candidate-2` and `candidate-1` events carry no
 snapshot and replay with the uniform draw that computed them. Candidate-3
-remains supported after the later candidate-4 learning-interval change.
+remains supported after the later candidate-4 learning-interval and
+candidate-5 relearning-interval changes.
 Coverage:
 `tests/load-balancer.test.ts`, plus easy-days round trips in
 `tests/apkg.test.ts` and `tests/apkg-export.test.ts`.

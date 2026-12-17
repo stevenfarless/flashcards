@@ -54,15 +54,17 @@ export interface LoadBalancerSnapshot {
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-4', sm2: 'sm2/candidate-4' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-5', sm2: 'sm2/candidate-5' } as const;
 
 /**
  * The original scheduler implementation, before learning fuzz was added
  * before the rollover conversion is judged (#87, candidate-2), before the
- * load balancer (#176, candidate-3), and before Anki-compatible learning
- * revlog intervals (#175, candidate-4). Events written before version
- * pinning existed are labelled with these versions when migrated, since
- * they were computed by that implementation.
+ * load balancer (#176, candidate-3), before Anki-compatible learning
+ * revlog intervals (#175, candidate-4), and before Again in relearning
+ * recomputed the stored review interval (#173, candidate-5). Events
+ * written before version pinning existed are labelled with these
+ * versions when migrated, since they were computed by that
+ * implementation.
  */
 export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/candidate-1' } as const;
 
@@ -70,17 +72,22 @@ export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/can
  * Scheduler versions this build can replay. Bump only on an incompatible
  * scheduler change; an event carrying an unknown version freezes replay
  * for its card until the app is updated (see replay.ts). Older versions
- * stay supported: candidate-1 and candidate-2 predate later scheduler
- * behavior, while candidate-3 events include the pinned load-balancer
- * snapshot. Older events are replayed using the current compatible path;
- * candidate-3 retains the snapshot needed for deterministic review fuzz.
+ * stay supported: candidate-1 differs only in the narrow
+ * fuzz-crosses-rollover window, candidate-2 events carry no pinned
+ * load-balancer snapshot, so they replay with the uniform fuzz draw that
+ * computed them, candidate-3 events include the pinned load-balancer
+ * snapshot needed for deterministic review fuzz, and candidate-4
+ * differs only in the stored review interval during relearning.
+ * Updated devices converge on the same outcome either way.
  */
 export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
   ...Object.values(SCHED_VERSIONS),
-  'fsrs-6/candidate-2',
-  'sm2/candidate-2',
+  'fsrs-6/candidate-4',
+  'sm2/candidate-4',
   'fsrs-6/candidate-3',
   'sm2/candidate-3',
+  'fsrs-6/candidate-2',
+  'sm2/candidate-2',
   ...Object.values(LEGACY_SCHED_VERSIONS),
 ]);
 
@@ -694,6 +701,15 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     const c = base(g);
     const res = stepOutcome(steps, card.step, g);
     if (res.kind === 'step') {
+      if (g === 1) {
+        // Anki re-applies `failing_review_interval` on every Again while
+        // relearning and stores it as the card's review interval (#173).
+        // Under SM-2 this re-lapses from the current stored interval;
+        // under FSRS it stores the fresh, unfuzzed Again interval.
+        c.ivl = fsrs
+          ? Math.max(1, Math.round(fsrsIvl(1)))
+          : fit(Math.max(card.ivl, 1) * conf.lapseMult, conf.minIvl);
+      }
       out[g] = learnStep(c, CardState.Relearning, res.step, res.mins, RevlogType.Relearn);
       continue;
     }
@@ -712,6 +728,10 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     let ivl: number;
     if (fsrs) {
       ivl = fit(fsrsIvl(g), res.easy && goodGradIvl ? goodGradIvl + 1 : 1);
+    } else if (g === 1) {
+      // No relearn steps: Again graduates straight to review, so the
+      // re-lapsed interval is the graduation interval (#173).
+      ivl = fit(Math.max(card.ivl, 1) * conf.lapseMult, conf.minIvl);
     } else {
       ivl = Math.max(1, card.ivl) + (res.easy ? 1 : 0);
     }

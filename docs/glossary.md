@@ -60,8 +60,8 @@ work touches terms; scheduler terms first (#87).
   the load balancer away from certain weekdays: normal, reduced, or
   minimum. Anki's `easy_days_percentages`.
 - **Scheduler version (`schedVersion`)**: the pinned scheduler
-  implementation label on a review event (`fsrs-6/candidate-4`,
-  `sm2/candidate-4`). Replay refuses versions it does not support and
+  implementation label on a review event (`fsrs-6/candidate-5`,
+  `sm2/candidate-5`). Replay refuses versions it does not support and
   freezes that card until the app updates. Bump on any change that
   alters scheduler outcomes for the same inputs.
 - **Field**: one named content slot on a note type (e.g. Front, Back);

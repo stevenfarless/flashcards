@@ -24,7 +24,7 @@ import {
 } from '../sync/firestoreState';
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
-import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, currentMemory } from './scheduler';
+import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory } from './scheduler';
 import { blankNotetype, builtinNotetypes } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { compileSearch, type SearchEnv } from './search';
@@ -612,7 +612,12 @@ export class Collection {
     // the fuzz-seed reps from the stored base state's reps.
     if (current.kind === 'review' && current.sched) {
       const sched = current.sched;
-      if (sched.schedVersion === undefined || sched.elapsedDays === undefined || sched.seedReps === undefined) {
+      if (
+        sched.schedVersion === undefined ||
+        sched.elapsedDays === undefined ||
+        sched.dueElapsedDays === undefined ||
+        sched.seedReps === undefined
+      ) {
         current = {
           ...current,
           sched: {
@@ -623,6 +628,9 @@ export class Collection {
             elapsedDays:
               sched.elapsedDays ??
               elapsedDays(current.baseState, { today: sched.today, rolloverHour: sched.rolloverHour }),
+            // Due-based elapsed (#174) reconstructs exactly from the
+            // stored base state's interval and due day.
+            dueElapsedDays: sched.dueElapsedDays ?? dueElapsedDays(current.baseState, sched.today),
             seedReps: sched.seedReps ?? current.baseState.reps,
           },
         };
@@ -1473,6 +1481,9 @@ export class Collection {
           (!event.sched || !Object.prototype.hasOwnProperty.call(event.sched, 'baseMemoryState') || event.rating < 1 || event.rating > 4 || !event.result.revlog)) ||
         (event.kind === 'review' &&
           (!event.sched!.schedVersion || !Number.isFinite(event.sched!.elapsedDays) || !Number.isSafeInteger(event.sched!.seedReps))) ||
+        (event.kind === 'review' &&
+          event.sched!.dueElapsedDays !== undefined &&
+          (!Number.isSafeInteger(event.sched!.dueElapsedDays) || event.sched!.dueElapsedDays < 0)) ||
         (event.kind === 'manual' && (!event.manual || event.rating !== 0 || event.sched !== null)) ||
         (event.kind === 'manual' && !['forget', 'setDueDate', 'patch', 'delete'].includes(event.manual!.action)) ||
         (event.kind === 'review' && !['fsrs', 'sm2'].includes(event.sched!.scheduler)) ||
@@ -2799,6 +2810,7 @@ export class Collection {
         // later replay reproduces it exactly even under concurrency or a
         // config change (§6.4).
         sched.elapsedDays = elapsedDays(card, { today, rolloverHour: sched.rolloverHour });
+        sched.dueElapsedDays = dueElapsedDays(card, today);
         sched.seedReps = card.reps;
         const priorRevlogs = CLONE(this.revlogByCard.get(card.id) ?? []);
         const baseState = CLONE(card);
@@ -2900,6 +2912,7 @@ export class Collection {
             baseMemoryState: baseMemoryState ? CLONE(baseMemoryState) : null,
             schedVersion: SCHED_VERSIONS[sched.scheduler],
             elapsedDays: sched.elapsedDays,
+            dueElapsedDays: sched.dueElapsedDays,
             seedReps: sched.seedReps,
             // The balancer weighed collection state at answer time;
             // pinning the snapshot lets replay make the same pick.

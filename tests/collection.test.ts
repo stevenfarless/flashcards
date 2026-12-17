@@ -4,7 +4,7 @@ import { MemoryPersistence, type StoreName } from '../src/core/db';
 import { isQuotaError } from '../src/core/storage';
 import { DEFAULT_W } from '../src/core/fsrs';
 import { NT_BASIC, NT_REVERSED } from '../src/core/notetypes';
-import { CardState, type Card, type Revlog } from '../src/core/types';
+import { CardState, RevlogType, type Card, type Revlog } from '../src/core/types';
 import { dayStart } from '../src/core/time';
 
 const T0 = new Date(2026, 9, 29, 12, 0, 0).getTime();
@@ -407,6 +407,53 @@ describe('siblings, undo, leeches, filtered decks', () => {
     col.emptyFiltered(f.id);
     expect(col.cards.get(cards[0].id)).toMatchObject({ deckId: deck.id, due: futureDue });
     expect(col.cards.get(cards[0].id)!.odue).toBeUndefined();
+  });
+
+  it('a normal-deck answer before the due day records a Review revlog (#174)', async () => {
+    const { col } = await make(1);
+    const card = [...col.cards.values()][0];
+    col.bulk('setup', (api) => {
+      api.putCard({
+        ...card,
+        state: CardState.Review,
+        ivl: 10,
+        ease: 2.5,
+        due: col.today + 5,
+        lastReview: T0 - 5 * 86_400_000,
+      });
+    });
+    await col.answer(card.id, 3, 1000);
+    const [row] = [...col.revlog.values()];
+    expect(row.type).toBe(RevlogType.Review);
+    const [event] = [...col.events.values()];
+    // Last-review elapsed stays 5 for FSRS memory; due-based elapsed
+    // is capped at the full interval in a normal deck.
+    expect(event.sched?.elapsedDays).toBe(5);
+    expect(event.sched?.dueElapsedDays).toBe(10);
+  });
+
+  it('an early answer in a rescheduling filtered deck records Filtered (#174)', async () => {
+    const { col } = await make(1);
+    const card = [...col.cards.values()][0];
+    col.bulk('setup', (api) => {
+      api.putCard({
+        ...card,
+        state: CardState.Review,
+        ivl: 10,
+        ease: 2.5,
+        due: col.today + 5,
+        lastReview: T0 - 5 * 86_400_000,
+      });
+    });
+    const f = col.createFiltered('Cram', { search: '', limit: 10, order: 'added', reschedule: true });
+    const s = col.startSession(f.id);
+    const n = col.nextCard(s);
+    if (n.kind !== 'card') throw new Error('expected card');
+    await col.answer(n.card.id, 3, 1000, s);
+    const [row] = [...col.revlog.values()];
+    expect(row.type).toBe(RevlogType.Filtered);
+    const [event] = [...col.events.values()];
+    expect(event.sched?.dueElapsedDays).toBe(5);
   });
 
   it('random filtered order presents in the stored position order (#179)', async () => {

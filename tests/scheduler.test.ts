@@ -110,9 +110,9 @@ describe('scheduler versions', () => {
     }
     expect(SCHED_VERSIONS.fsrs).not.toBe(LEGACY_SCHED_VERSIONS.fsrs);
     expect(SCHED_VERSIONS.sm2).not.toBe(LEGACY_SCHED_VERSIONS.sm2);
-    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-5', sm2: 'sm2/candidate-5' });
-    expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-4')).toBe(true);
-    expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-4')).toBe(true);
+    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-6', sm2: 'sm2/candidate-6' });
+    expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-5')).toBe(true);
+    expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-5')).toBe(true);
   });
 });
 
@@ -136,6 +136,14 @@ describe('learning steps', () => {
   it('hard with a single step is 1.5x, capped at one day more', () => {
     expect(stepOutcome([10], 0, 2)).toEqual({ kind: 'step', step: 0, mins: 15 });
     expect(stepOutcome([2880], 0, 2)).toEqual({ kind: 'step', step: 0, mins: 4320 });
+  });
+  it('hard on the first of multi-day steps rounds the average to whole days (#172)', () => {
+    // Anki: maybe_round_in_days((s0 + s1) / 2). A 1.25-day average
+    // rounds down to 1 day, a 2.5-day average up to 3 days; sub-day
+    // averages (5.5 minutes above) are not rounded.
+    expect(stepOutcome([720, 2880], 0, 2)).toEqual({ kind: 'step', step: 0, mins: 1440 });
+    expect(stepOutcome([1440, 4320], 0, 2)).toEqual({ kind: 'step', step: 0, mins: 2880 });
+    expect(stepOutcome([1440, 5760], 0, 2)).toEqual({ kind: 'step', step: 0, mins: 4320 });
   });
   it('hard on a later step repeats it', () => {
     expect(stepOutcome([1, 10, 60], 2, 2)).toEqual({ kind: 'step', step: 2, mins: 60 });
@@ -170,6 +178,23 @@ describe('SM-2', () => {
     expect(s[3].card.state).toBe(CardState.Review);
     expect(s[3].card.ivl).toBe(1);
     expect(s[3].card.due).toBe(TODAY + 1);
+  });
+
+  it('SM-2 learning Easy uses the easy interval, with no Good + 1 minimum (#172)', () => {
+    // Anki only raises the Easy minimum under FSRS. With graduating
+    // interval 10 and easy interval 4, Easy is about 4 days even when
+    // Good graduates in the same pass; the old code forced at least 11.
+    const card = newCard({ state: CardState.Learning, step: 1, reps: 1, due: NOW, lastReview: NOW - 600_000 });
+    const config = conf({ graduatingIvl: 10, easyIvl: 4 });
+    const s = nextStates(card, ctx({ conf: config }));
+    expect(s[3].card.ivl).toBe(10);
+    expect(s[4].card.state).toBe(CardState.Review);
+    expect(s[4].card.ivl).toBe(4);
+    const fuzzed = nextStates(card, ctx({ conf: config, fuzz: true, fuzzSeed: 'sm2-easy-172' }));
+    expect(fuzzed[4].card.ivl).toBeGreaterThanOrEqual(3);
+    expect(fuzzed[4].card.ivl).toBeLessThanOrEqual(5);
+    // From an early step (Good does not graduate) Easy is still 4.
+    expect(nextStates(newCard(), ctx({ conf: config }))[4].card.ivl).toBe(4);
   });
 
   it('truncates fractional learning minutes to whole seconds', () => {
@@ -451,6 +476,95 @@ describe('FSRS', () => {
     const s = nextStates(learning, fctx());
     expect(s[3].card.state).toBe(CardState.Review);
     expect(s[4].card.ivl).toBeGreaterThan(s[3].card.ivl);
+  });
+
+  it('FSRS Easy minimum is the fuzzed Good graduation interval + 1, even from an early step (#172)', () => {
+    // w[16] = 1 removes the Easy stability bonus, so the raw Good and
+    // Easy intervals are identical (~13.05 days at S=10, D=5, elapsed
+    // 1) and the minimum is what separates them: pre-rounded Good is
+    // 13, so Easy is at least 14. Good itself only advances a step in
+    // the first two cases; Anki applies the minimum unconditionally.
+    const params = [...DEFAULT_W];
+    params[16] = 1;
+    const yesterday = dayStart(TODAY - 1, ROLL) + 3_600_000;
+    const learning = newCard({
+      state: CardState.Learning, step: 0, reps: 1, stability: 10, difficulty: 5, lastReview: yesterday,
+    });
+    const s = nextStates(learning, fctx({ conf: conf({ learnSteps: [1, 10], fsrsParams: params }) }));
+    expect(s[3].card.state).toBe(CardState.Learning);
+    expect(s[4].card.state).toBe(CardState.Review);
+    expect(s[4].card.ivl).toBe(14);
+
+    const relearning = reviewCard(20, 2.5, 1, {
+      state: CardState.Relearning, step: 0, reps: 1, stability: 10, difficulty: 5,
+    });
+    const r = nextStates(relearning, fctx({ conf: conf({ relearnSteps: [10, 1440], fsrsParams: params }) }));
+    expect(r[3].card.state).toBe(CardState.Relearning);
+    expect(r[4].card.state).toBe(CardState.Review);
+    expect(r[4].card.ivl).toBe(14);
+
+    // When Good does graduate, Easy is still exactly one day past it.
+    const lastStep = newCard({
+      state: CardState.Learning, step: 1, reps: 1, stability: 10, difficulty: 5, lastReview: yesterday,
+    });
+    const g = nextStates(lastStep, fctx({ conf: conf({ learnSteps: [1, 10], fsrsParams: params }) }));
+    expect(g[3].card.ivl).toBe(13);
+    expect(g[4].card.ivl).toBe(14);
+  });
+
+  it('pre-rounds FSRS (re)learning graduation intervals before fuzz (#172)', () => {
+    // The issue's example: raw 3.37 with a fuzz draw in [0.5, 2/3)
+    // fuzzes over [2, 5] and lands on 4 unrounded, but Anki rounds to
+    // 3 first, fuzzing over [2, 4] and landing on 3. Initial
+    // stabilities pin the raw Again/Hard/Good intervals to 3.37;
+    // zero short-term weights make all three graduate with no steps.
+    const params = [...DEFAULT_W];
+    params[0] = 3.37;
+    params[1] = 3.37;
+    params[2] = 3.37;
+    params[3] = 10;
+    params[17] = 0;
+    params[18] = 0;
+    const rand = seededRandom('pre-round-172', 1);
+    expect(rand).toBeGreaterThanOrEqual(0.5);
+    expect(rand).toBeLessThan(2 / 3);
+    expect(constrainedFuzzBounds(3, 1, 36500)).toEqual([2, 4]);
+    expect(constrainedIvl(3.37, 1, 36500, true, rand)).toBe(4);
+    const s = nextStates(
+      newCard({ reps: 1 }),
+      fctx({ conf: conf({ learnSteps: [], fsrsParams: params }), fuzz: true, fuzzSeed: 'pre-round-172' }),
+    );
+    for (const g of [1, 2, 3] as const) {
+      expect(s[g].card.state).toBe(CardState.Review);
+      expect(s[g].card.ivl).toBe(3);
+    }
+    expect(s[4].card.ivl).toBe(11);
+
+    // Relearning graduation pre-rounds the same way: S=3, D=5,
+    // elapsed 1 gives a raw Good interval of ~6.37 days. Rounded to
+    // 6 it fuzzes over [4, 8]; unrounded over [5, 8]. A draw under
+    // 0.2 separates them (4 versus 5).
+    const relearnRand = seededRandom('pre-round-relearn', 1);
+    expect(relearnRand).toBeLessThan(0.2);
+    const mem = nextMemoryState(DEFAULT_W, { stability: 3, difficulty: 5 }, 1, 3);
+    const rawGood = intervalFor(DEFAULT_W, mem.stability, 0.9);
+    expect(rawGood).toBeCloseTo(6.37, 2);
+    expect(constrainedIvl(rawGood, 1, 36500, true, relearnRand)).toBe(5);
+    const relearning = reviewCard(6, 2.5, 1, {
+      state: CardState.Relearning, step: 0, reps: 1, stability: 3, difficulty: 5,
+    });
+    const r = nextStates(
+      relearning,
+      fctx({ conf: conf({ relearnSteps: [10] }), fuzz: true, fuzzSeed: 'pre-round-relearn' }),
+    );
+    expect(r[3].card.state).toBe(CardState.Review);
+    expect(r[3].card.ivl).toBe(4);
+
+    // Review passing intervals are not pre-rounded on either side:
+    // the same raw Good interval from a review card fuzzes unrounded.
+    const review = reviewCard(3, 2.5, 1, { reps: 1, stability: 3, difficulty: 5 });
+    const v = nextStates(review, fctx({ fuzz: true, fuzzSeed: 'pre-round-relearn' }));
+    expect(v[3].card.ivl).toBe(5);
   });
 
   it('review intervals grow and keep hard <= good < easy', () => {

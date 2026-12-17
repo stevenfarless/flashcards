@@ -62,9 +62,13 @@ work touches terms; scheduler terms first (#87).
 - **Easy days**: per-preset weekday settings (Monday first) steering
   the load balancer away from certain weekdays: normal, reduced, or
   minimum. Anki's `easy_days_percentages`.
+- **Memory state**: a card's stored FSRS stability and difficulty.
+  Only FSRS answers maintain it; under SM-2 it is absent (Anki's
+  `memory_state: None`), and switching to FSRS reconstructs it from
+  the revlog or the SM-2 interval/ease fallback (#182).
 - **Scheduler version (`schedVersion`)**: the pinned scheduler
-  implementation label on a review event (`fsrs-6/candidate-7`,
-  `sm2/candidate-7`). Replay refuses versions it does not support and
+  implementation label on a review event (`fsrs-6/candidate-8`,
+  `sm2/candidate-8`). Replay refuses versions it does not support and
   freezes that card until the app updates. Bump on any change that
   alters scheduler outcomes for the same inputs.
 - **Field**: one named content slot on a note type (e.g. Front, Back);

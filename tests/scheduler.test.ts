@@ -111,7 +111,9 @@ describe('scheduler versions', () => {
     }
     expect(SCHED_VERSIONS.fsrs).not.toBe(LEGACY_SCHED_VERSIONS.fsrs);
     expect(SCHED_VERSIONS.sm2).not.toBe(LEGACY_SCHED_VERSIONS.sm2);
-    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-7', sm2: 'sm2/candidate-7' });
+    expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-8', sm2: 'sm2/candidate-8' });
+    expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-7')).toBe(true);
+    expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-7')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-6')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-6')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-5')).toBe(true);
@@ -523,6 +525,90 @@ describe('SM-2', () => {
   it('respects the maximum interval', () => {
     const s = nextStates(reviewCard(300), ctx({ conf: conf({ maxIvl: 365 }) }));
     expect(s[4].card.ivl).toBe(365);
+  });
+
+  it('SM-2 answers maintain no FSRS memory state (#182)', () => {
+    // Anki stores memory_state as None under SM-2, in every state: a
+    // stored state from an earlier FSRS period is dropped, not updated.
+    const review = nextStates(reviewCard(10, 2.5, 10, { stability: 10, difficulty: 5 }), ctx());
+    const learning = nextStates(
+      newCard({ state: CardState.Learning, step: 1, reps: 1, stability: 2.3, difficulty: 5, lastReview: NOW - 600_000 }),
+      ctx(),
+    );
+    const fresh = nextStates(newCard(), ctx());
+    const relearning = nextStates(
+      newCard({ state: CardState.Relearning, step: 0, ivl: 10, ease: 2.3, reps: 6, lapses: 1, stability: 3, difficulty: 6, lastReview: NOW - 600_000 }),
+      ctx(),
+    );
+    for (const s of [review, learning, fresh, relearning]) {
+      for (const g of [1, 2, 3, 4] as const) {
+        expect(s[g].card.stability).toBeUndefined();
+        expect(s[g].card.difficulty).toBeUndefined();
+        expect('stability' in s[g].card).toBe(false);
+        expect('difficulty' in s[g].card).toBe(false);
+      }
+    }
+  });
+
+  it('switching to FSRS after SM-2 reconstructs memory instead of preferring a stale state (#182)', () => {
+    // Study under SM-2 with a stale FSRS state on the card: the answer
+    // drops it, so the first FSRS answer derives memory from the SM-2
+    // interval/ease fallback, as Anki does with memory_state None.
+    const studied = nextStates(reviewCard(10, 2.5, 10, { stability: 100, difficulty: 5 }), ctx())[3].card;
+    expect(studied.ivl).toBe(25);
+    const fsrs = nextStates(studied, ctx({ scheduler: 'fsrs' }))[3].card;
+    const reconstructed = memoryFromSm2(DEFAULT_W, 25, 2.5, 0.9);
+    const expected = nextMemoryState(DEFAULT_W, reconstructed, 0, 3);
+    expect(fsrs.stability).toBeCloseTo(expected.stability, 6);
+    expect(fsrs.difficulty).toBeCloseTo(expected.difficulty, 6);
+    const stale = nextMemoryState(DEFAULT_W, { stability: 100, difficulty: 5 }, 0, 3);
+    expect(Math.abs(fsrs.stability! - stale.stability)).toBeGreaterThan(10);
+  });
+
+  it('learning graduation resets lapses, relearning graduation keeps them (#182)', () => {
+    const learning = newCard({ state: CardState.Learning, step: 1, reps: 3, lapses: 3, lastReview: NOW - 600_000 });
+    expect(nextStates(learning, ctx())[3].card.lapses).toBe(0);
+    expect(nextStates(learning, ctx())[4].card.lapses).toBe(0);
+    expect(nextStates(learning, ctx({ scheduler: 'fsrs' }))[3].card.lapses).toBe(0);
+    // Still in learning (Again/Hard step outcomes) lapses are untouched.
+    expect(nextStates(learning, ctx())[1].card.lapses).toBe(3);
+    const relearning = newCard({ state: CardState.Relearning, step: 0, ivl: 10, ease: 2.3, reps: 6, lapses: 2, lastReview: NOW - 600_000 });
+    expect(nextStates(relearning, ctx())[3].card.lapses).toBe(2);
+    expect(nextStates(relearning, ctx())[4].card.lapses).toBe(2);
+  });
+
+  it('ease floor applies only to Again/Hard, and stored ease is quantized to thousandths (#182)', () => {
+    // A stored ease below 1.3 (only reachable via import/manual data):
+    // Good preserves it exactly, Easy adds 0.15 with no floor.
+    const low = nextStates(reviewCard(10, 1.2), ctx());
+    expect(low[1].card.ease).toBe(1.3);
+    expect(low[2].card.ease).toBe(1.3);
+    expect(low[3].card.ease).toBe(1.2);
+    expect(low[4].card.ease).toBe(1.35);
+    // Quantization: no float drift in stored ease.
+    const s = nextStates(reviewCard(10, 2.5), ctx());
+    expect(s[2].card.ease).toBe(2.35);
+    expect(s[3].card.ease).toBe(2.5);
+    expect(s[4].card.ease).toBe(2.65);
+    expect(nextStates(reviewCard(10, 2.5004), ctx())[3].card.ease).toBe(2.5);
+    const graduated = nextStates(newCard(), ctx({ conf: conf({ learnSteps: [], startingEase: 2.5004 }) }))[3].card;
+    expect(graduated.ease).toBe(2.5);
+  });
+
+  it('non-early SM-2 intervals base on max(ivl, 1) (#182)', () => {
+    const s = nextStates(reviewCard(0, 2.5, 0), ctx());
+    expect(s[2].card.ivl).toBe(1); // round(1 * 1.2)
+    expect(s[3].card.ivl).toBe(3); // round(1 * 2.5)
+    expect(s[4].card.ivl).toBe(4); // above Good; raw 1 * 2.5 * 1.3 = 3.25
+  });
+
+  it('relearning Easy is ivl + 1, not max(1, ivl) + 1 (#182)', () => {
+    const zero = newCard({ state: CardState.Relearning, step: 0, ivl: 0, ease: 2.3, reps: 6, lapses: 1, lastReview: NOW - 600_000 });
+    expect(nextStates(zero, ctx())[4].card.ivl).toBe(1);
+    expect(nextStates(zero, ctx())[3].card.ivl).toBe(1);
+    const ten = { ...zero, ivl: 10 };
+    expect(nextStates(ten, ctx())[4].card.ivl).toBe(11);
+    expect(nextStates(ten, ctx())[3].card.ivl).toBe(10);
   });
 });
 

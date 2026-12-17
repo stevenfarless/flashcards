@@ -6,7 +6,7 @@ These instructions do not guarantee that every product automatically discovers t
 
 ## 1. Project identity and goals
 
-Flashcards is an independent, open-source, Anki-compatible spaced-repetition application. It is a mobile-first Progressive Web App for iPhone and desktop browsers. Its goals include reliable Anki package compatibility, accurate scheduling, local-first data ownership, useful offline behavior, and a capable interface without requiring a paid subscription.
+Flashcards is an independent, open-source, Anki-compatible spaced-repetition application. It is a Progressive Web App for iPhone and desktop browsers. The mobile and desktop interfaces have equal priority; neither is a reduced version of the other. Its goals include reliable Anki package compatibility, accurate scheduling, local-first data ownership, useful offline behavior, and a capable interface without requiring a paid subscription.
 
 Read `README.md` before making changes. Consult the relevant files under `docs/`, the source code, tests, GitHub issues, and project board when they bear on the task.
 
@@ -119,7 +119,7 @@ Prefer small, well-scoped changes and existing platform capabilities. Avoid unne
 
 ## 8. UI, accessibility, and platform behavior
 
-The app is mobile-first and must remain usable on iPhone Safari as an installed Home Screen web app and in desktop browsers.
+The mobile and desktop interfaces have equal priority. Both must be first-class: fully usable and well designed on iPhone Safari as an installed Home Screen web app and in desktop browsers. Do not treat either layout as an afterthought or a scaled version of the other.
 
 For UI changes:
 

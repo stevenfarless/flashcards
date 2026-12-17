@@ -113,6 +113,8 @@ describe('scheduler versions', () => {
     expect(SCHED_VERSIONS).toEqual({ fsrs: 'fsrs-6/candidate-6', sm2: 'sm2/candidate-6' });
     expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-5')).toBe(true);
     expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-5')).toBe(true);
+    expect(SUPPORTED_SCHED_VERSIONS.has('fsrs-6/candidate-4')).toBe(true);
+    expect(SUPPORTED_SCHED_VERSIONS.has('sm2/candidate-4')).toBe(true);
   });
 });
 

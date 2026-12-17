@@ -2833,8 +2833,6 @@ export class Collection {
           delete next.odue;
           if (next.state === CardState.Review) next = this.returnHome(next);
         }
-        const early =
-          card.state === CardState.Review && this.effectiveDue(card) > today && !!deck?.dyn;
         const revlog = this.addRevlog(
           {
             cardId,
@@ -2844,7 +2842,8 @@ export class Collection {
             lastIvl: outcome.lastIvl,
             factor: this.revlogFactor(next.difficulty, next.ease),
             time: timeMs,
-            type: early ? RevlogType.Filtered : outcome.revlogType,
+            // The scheduler decides the kind from due-based elapsed (#174).
+            type: outcome.revlogType,
             stability: next.stability,
             difficulty: next.difficulty,
           },

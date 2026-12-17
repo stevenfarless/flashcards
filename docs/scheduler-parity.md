@@ -141,6 +141,32 @@ current code, converging on updated devices. Older builds receiving
 Coverage: the `#174` cases in `tests/scheduler.test.ts` and
 `tests/collection.test.ts`.
 
+## SM-2 memory state and state fields (#182)
+
+Anki stores `memory_state` as None under SM-2, so an SM-2 answer
+maintains no FSRS stability/difficulty here either: `nextStates`
+drops any stored state on an SM-2 outcome, in every card state.
+Switching to FSRS afterwards reconstructs memory from the revlog, or
+the SM-2 interval/ease fallback when no usable history exists, as
+Anki does. A state stored by an older build is dropped by the first
+SM-2 answer under this one; switching to FSRS before any such answer
+still prefers the stored state, since it cannot be told apart from
+one FSRS maintained.
+
+The smaller state fields match Anki too: learning graduation resets
+lapses to 0 (a fresh ReviewState; relearning graduation keeps them);
+the 1.3 ease floor applies only to the Again/Hard penalties, Good
+preserves ease exactly and Easy adds 0.15 unfloored; stored ease is
+quantized to thousandths; non-early SM-2 intervals base on
+`max(scheduled_days, 1)`; and relearning Easy is `scheduled_days + 1`.
+These change stored state and, at the edges, intervals, so the pinned
+scheduler version moved to `candidate-8` (`SCHED_VERSIONS`).
+`candidate-7` and older events stay replayable
+(`SUPPORTED_SCHED_VERSIONS`) and recompute under the current code,
+converging on updated devices. Older builds receiving `candidate-8`
+events freeze that card's replay until updated. Coverage: the `#182`
+cases in `tests/scheduler.test.ts`.
+
 ## Sibling burying (#178)
 
 Burying matches Anki's two mechanisms. At queue build
@@ -205,8 +231,9 @@ time, the due-count snapshot is pinned into the review event
 `candidate-3`; `candidate-2` and `candidate-1` events carry no
 snapshot and replay with the uniform draw that computed them. Candidate-3
 remains supported after the later candidate-4 learning-interval,
-candidate-5 relearning-interval, candidate-6 graduation-interval, and
-candidate-7 due-based-elapsed changes.
+candidate-5 relearning-interval, candidate-6 graduation-interval,
+candidate-7 due-based-elapsed, and candidate-8 SM-2 memory-state
+changes.
 Coverage:
 `tests/load-balancer.test.ts`, plus easy-days round trips in
 `tests/apkg.test.ts` and `tests/apkg-export.test.ts`.

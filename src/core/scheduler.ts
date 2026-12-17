@@ -63,7 +63,7 @@ export interface LoadBalancerSnapshot {
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-7', sm2: 'sm2/candidate-7' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-8', sm2: 'sm2/candidate-8' } as const;
 
 /**
  * The original scheduler implementation, before learning fuzz was added
@@ -72,8 +72,12 @@ export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-7', sm2: 'sm2/candidate-
  * revlog intervals (#175, candidate-4), before Again in relearning
  * recomputed the stored review interval (#173, candidate-5), before
  * (re)learning graduation matched Anki's Easy minimum and pre-rounding
- * (#172, candidate-6), and before SM-2 early/late and the revlog kind
- * used due-based elapsed days (#174, candidate-7). Events
+ * (#172, candidate-6), before SM-2 early/late and the revlog kind
+ * used due-based elapsed days (#174, candidate-7), and before SM-2
+ * answers stopped maintaining an FSRS memory state and the smaller
+ * state fields (learning-graduation lapses, ease floor/quantization,
+ * SM-2 interval base, relearning Easy) matched Anki (#182,
+ * candidate-8). Events
  * written before version pinning existed are labelled with these
  * versions when migrated, since they were computed by that
  * implementation.
@@ -90,13 +94,17 @@ export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/can
  * computed them, candidate-3 events include the pinned load-balancer
  * snapshot needed for deterministic review fuzz, candidate-4
  * differs only in the stored review interval during relearning,
- * candidate-5 differs only in (re)learning graduation intervals, and
+ * candidate-5 differs only in (re)learning graduation intervals,
  * candidate-6 differs only in the SM-2 early/late branch and revlog
- * kind when the due date and last review disagree.
+ * kind when the due date and last review disagree, and candidate-7
+ * differs in the memory state SM-2 answers store and the smaller
+ * state fields above.
  * Updated devices converge on the same outcome either way.
  */
 export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
   ...Object.values(SCHED_VERSIONS),
+  'fsrs-6/candidate-7',
+  'sm2/candidate-7',
   'fsrs-6/candidate-6',
   'sm2/candidate-6',
   'fsrs-6/candidate-5',
@@ -502,6 +510,14 @@ export function fsrsAllowShortTerm(scheduler: SchedulerKind, params: readonly nu
   return false;
 }
 
+/**
+ * Anki stores ease factor in thousandths (the card's `factor` column),
+ * so a stored ease is always quantized to 0.001 (#182).
+ */
+function quantizeEase(ease: number): number {
+  return Math.round(ease * 1000) / 1000;
+}
+
 /** Computes what each of the four ratings would do to the card. */
 export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revlog[] = []): Record<Rating, Outcome> {
   const { conf, now, today } = ctx;
@@ -519,14 +535,28 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     RATINGS.map((g) => [g, nextMemoryState(w, card.state === CardState.New ? null : prevMem, elapsed, g)]),
   ) as Record<Rating, MemoryState>;
 
-  const base = (g: Rating): Card => ({
-    ...card,
-    reps: card.reps + 1,
-    lastReview: now,
-    mod: now,
-    stability: mems[g].stability,
-    difficulty: mems[g].difficulty,
-  });
+  const base = (g: Rating): Card => {
+    const c: Card = {
+      ...card,
+      reps: card.reps + 1,
+      lastReview: now,
+      mod: now,
+      ease: quantizeEase(card.ease),
+    };
+    if (fsrs) {
+      c.stability = mems[g].stability;
+      c.difficulty = mems[g].difficulty;
+    } else {
+      // Anki stores memory_state as None under SM-2 (#182): an SM-2
+      // answer maintains no FSRS state, so switching to FSRS later
+      // reconstructs from the revlog or the SM-2 fallback, as Anki
+      // does, instead of preferring a silently maintained state. The
+      // keys must be absent, not present-with-undefined (#149).
+      delete c.stability;
+      delete c.difficulty;
+    }
+    return c;
+  };
   const fsrsIvl = (g: Rating) => intervalFor(w, mems[g].stability, retention);
   const fit = (raw: number, minimum: number, fuzz = ctx.fuzz) => {
     // Review fuzz goes through the load balancer first, as in Anki;
@@ -654,7 +684,10 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
           continue;
         }
       }
-      c.ease = conf.startingEase;
+      c.ease = quantizeEase(conf.startingEase);
+      // Anki's learning graduation builds a fresh ReviewState, whose
+      // lapses default to 0 (#182); relearning graduation keeps them.
+      c.lapses = 0;
       let ivl: number;
       if (fsrs) {
         ivl = graduationFit(fsrsIvl(g), res.easy ? fsrsEasyMinimum() : 1);
@@ -678,7 +711,7 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     {
       const c = base(1);
       c.lapses = card.lapses + 1;
-      c.ease = Math.max(1.3, (card.ease || conf.startingEase) - 0.2);
+      c.ease = quantizeEase(Math.max(1.3, (card.ease || conf.startingEase) - 0.2));
       const rawFsrsAgain = fsrs ? fsrsIvl(1) : 0;
       const lapseIvl = fsrs
         ? Math.max(1, Math.round(rawFsrsAgain))
@@ -723,19 +756,29 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
         good = fit(elapsedEase * mod, 1, false);
         easy = fit(elapsedEase * reducedEasyBonus * mod, 1, false);
       } else {
+        // Anki's non-early formulas base on max(scheduled_days, 1)
+        // (#182), which differs from the raw interval only at ivl 0.
+        const scheduled = Math.max(card.ivl, 1);
         const hardMinimum = conf.hardFactor <= 1 ? 1 : card.ivl + 1;
-        hard = fit(card.ivl * conf.hardFactor * mod, hardMinimum);
+        hard = fit(scheduled * conf.hardFactor * mod, hardMinimum);
         const goodMinimum = conf.hardFactor <= 1 ? card.ivl + 1 : hard + 1;
-        good = fit((card.ivl + daysLate / 2) * ease * mod, goodMinimum);
-        easy = fit((card.ivl + daysLate) * ease * conf.easyBonus * mod, good + 1);
+        good = fit((scheduled + daysLate / 2) * ease * mod, goodMinimum);
+        easy = fit((scheduled + daysLate) * ease * conf.easyBonus * mod, good + 1);
       }
     }
 
     const ivls: Record<2 | 3 | 4, number> = { 2: hard, 3: good, 4: easy };
-    const easeDelta: Record<2 | 3 | 4, number> = { 2: -0.15, 3: 0, 4: 0.15 };
+    // Anki floors only the Hard penalty at 1.3: Good preserves ease
+    // exactly and Easy adds 0.15 with no floor, which differs from a
+    // blanket floor only for a stored ease below 1.3 (#182).
+    const nextEase: Record<2 | 3 | 4, number> = {
+      2: Math.max(1.3, ease - 0.15),
+      3: ease,
+      4: ease + 0.15,
+    };
     for (const g of [2, 3, 4] as const) {
       const c = base(g);
-      c.ease = Math.max(1.3, ease + easeDelta[g]);
+      c.ease = quantizeEase(nextEase[g]);
       out[g] = toReview(c, ivls[g], reviewRevlogType);
     }
     return out;
@@ -777,8 +820,12 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
       // No relearn steps: Again graduates straight to review, so the
       // re-lapsed interval is the graduation interval (#173).
       ivl = fit(Math.max(card.ivl, 1) * conf.lapseMult, conf.minIvl);
+    } else if (res.easy) {
+      // Anki's relearning Easy is scheduled_days + 1 (#182), not
+      // max(1, scheduled_days) + 1; the two differ at ivl 0.
+      ivl = Math.max(1, card.ivl + 1);
     } else {
-      ivl = Math.max(1, card.ivl) + (res.easy ? 1 : 0);
+      ivl = Math.max(1, card.ivl);
     }
     out[g] = toReview(c, ivl, RevlogType.Relearn);
   }

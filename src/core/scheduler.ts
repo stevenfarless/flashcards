@@ -295,7 +295,7 @@ function maybeRoundInDays(secs: number): number {
 /** Anki-compatible learning/relearning step transitions using integer seconds. */
 export function stepOutcome(steps: number[], current: number, g: Rating): StepResult {
   if (steps.length === 0) return { kind: 'graduate', easy: g === 4 };
-  const cur = Math.min(current, steps.length - 1);
+  const cur = Math.max(0, Math.min(current, steps.length - 1));
   const asMins = (secs: number) => secs / 60;
   switch (g) {
     case 1:
@@ -529,9 +529,20 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     c.due = now + dueSecs * 1000;
     return { card: c, revlogType: type, revlogIvl: -rawSecs, lastIvl, secs: rawSecs, leech: false };
   };
+  // Anki reconstructs the current (re)learning state's scheduled seconds
+  // from the configured step for the card's remaining steps
+  // (`answering/current.rs`: `current_delay_secs(remaining_steps)`), not
+  // from the interval the previous answer scheduled. A first-step Hard
+  // delay (330s on [1, 10]) and an FSRS short-term delay with empty steps
+  // are therefore not what the next answer records as `lastIvl`: Anki
+  // records the current step's seconds, or 0 with no steps. Matching that
+  // reconstruction keeps exported revlogs identical to Anki's for the same
+  // answers, and needs no history, so replay derives it from the same
+  // pinned card and config on every device.
   const currentStepLastIvl = (steps: readonly number[]): number => {
-    const mins = steps[card.step];
-    if (mins === undefined) return 0;
+    if (steps.length === 0) return 0;
+    const step = Math.max(0, Math.min(card.step, steps.length - 1));
+    const mins = steps[step];
     const secs = stepSecs(mins);
     return secs >= secsUntilRollover
       ? Math.floor((secs - secsUntilRollover) / DAY_SECS) + 1

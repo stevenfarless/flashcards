@@ -49,7 +49,16 @@ For `lastIvl`, New cards record 0, Review cards record their review
 interval in days, and Learning/Relearning cards record the current step
 interval as negative seconds or positive days when that step crosses
 rollover. Relearning uses its current relearning step, not the retained
-review interval in `card.ivl`.
+review interval in `card.ivl`. This matches how Anki reconstructs the
+current state when a card is answered: `answering/current.rs` derives
+the learning state's scheduled seconds from the configured step for the
+card's remaining steps (`current_delay_secs`), so a first-step Hard
+delay (330 seconds on `[1, 10]`, recorded as that answer's revlog
+interval) is not carried into the next answer's `lastIvl`, which records
+the first step's 60 seconds; likewise a single relearn step's 900-second
+Hard delay is followed by a 600-second `lastIvl`, and FSRS short-term
+learning with empty step lists records 0. The step index is clamped to
+the configured list, as Anki clamps its remaining-steps index.
 
 The rollover behavior changes the due timestamp in the narrow case
 where fuzz alone crosses the barrier. The pinned scheduler version

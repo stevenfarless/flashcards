@@ -264,6 +264,65 @@ describe('SM-2', () => {
     expect(learning[1].lastIvl).toBe(1);
   });
 
+  it('records the current step, not the prior Hard delay, as lastIvl', () => {
+    // Anki reconstructs the current learning state from the configured
+    // step for the remaining steps (answering/current.rs
+    // current_delay_secs), so the 330-second first-step Hard delay is the
+    // Hard answer's revlog interval but not the next answer's lastIvl.
+    const hard = nextStates(newCard(), ctx({ conf: conf({ learnSteps: [1, 10] }) }))[2];
+    expect(hard.revlogIvl).toBe(-330);
+    expect(hard.card.state).toBe(CardState.Learning);
+    expect(hard.card.step).toBe(0);
+    const next = nextStates(
+      { ...hard.card, due: NOW, lastReview: NOW - 330_000 },
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(next[1].lastIvl).toBe(-60);
+
+    // Single relearn step: Hard schedules 900 seconds, the next answer
+    // records the step's 600 seconds.
+    const relearnHard = nextStates(
+      reviewCard(20, 2.5, 0, { state: CardState.Relearning, step: 0, due: NOW, lastReview: NOW - 600_000 }),
+      ctx({ conf: conf({ relearnSteps: [10] }) }),
+    )[2];
+    expect(relearnHard.revlogIvl).toBe(-900);
+    expect(relearnHard.card.step).toBe(0);
+    const relearnNext = nextStates(
+      { ...relearnHard.card, due: NOW, lastReview: NOW - 900_000 },
+      ctx({ conf: conf({ relearnSteps: [10] }) }),
+    );
+    expect(relearnNext[1].lastIvl).toBe(-600);
+  });
+
+  it('records 0 as lastIvl for FSRS short-term learning with empty steps', () => {
+    // With no configured steps, Anki's current_delay_secs yields 0, so the
+    // FSRS short-term delay is not the next answer's lastIvl.
+    const again = nextStates(
+      newCard(),
+      ctx({ scheduler: 'fsrs', conf: conf({ learnSteps: [] }) }),
+    )[1];
+    expect(again.card.state).toBe(CardState.Learning);
+    expect(again.revlogIvl).toBeLessThan(0);
+    const next = nextStates(
+      { ...again.card, due: NOW, lastReview: NOW - again.secs * 1000 },
+      ctx({ scheduler: 'fsrs', conf: conf({ learnSteps: [] }) }),
+    );
+    expect(next[1].lastIvl).toBe(0);
+  });
+
+  it('clamps an out-of-range step index when recording lastIvl', () => {
+    const learning = nextStates(
+      newCard({ state: CardState.Learning, step: 5, due: NOW, lastReview: NOW - 600_000 }),
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(learning[1].lastIvl).toBe(-600);
+    const negative = nextStates(
+      newCard({ state: CardState.Learning, step: -1, due: NOW, lastReview: NOW - 60_000 }),
+      ctx({ conf: conf({ learnSteps: [1, 10] }) }),
+    );
+    expect(negative[1].lastIvl).toBe(-60);
+  });
+
   it('review intervals follow Anki v3 formulas', () => {
     const s = nextStates(reviewCard(10, 2.5), ctx());
     expect(s[2].card.ivl).toBe(12); // 10 * 1.2

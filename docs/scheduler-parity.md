@@ -90,6 +90,31 @@ events freeze that card's replay until updated, which is the existing
 version-gate behavior. Coverage: the two `#173` cases in
 `tests/scheduler.test.ts`.
 
+## (Re)learning graduation intervals (#172)
+
+FSRS graduation from (re)learning matches Anki's `learning.rs` /
+`relearning.rs` in two ways. The interval is pre-rounded before fuzz
+(`interval.round().max(1.0)`), so a raw 3.37-day interval fuzzes over
+the bounds for 3, not for 3.37; review passing intervals are not
+pre-rounded on either side. And the Easy minimum is the fuzzed Good
+graduation interval + 1 unconditionally, even when Good itself only
+advances a learning step. SM-2 learning Easy has no such minimum: it
+uses the configured easy interval as-is, so graduating interval 10
+with easy interval 4 gives Easy about 4 days, not at least 11. (SM-2
+relearning Easy still adds a day to the stored review interval, as in
+Anki.) First-step Hard with a following step rounds the average of
+the first two steps to whole days when it exceeds a day
+(`maybe_round_in_days` in `stepOutcome`); that part already matched
+and is now covered by multi-day step tests.
+
+This changes (re)learning graduation outcomes under both schedulers,
+so the pinned scheduler version moved to `candidate-6`
+(`SCHED_VERSIONS`). `candidate-5` and older events stay replayable
+(`SUPPORTED_SCHED_VERSIONS`) and recompute under the current code,
+converging on updated devices. Older builds receiving `candidate-6`
+events freeze that card's replay until updated. Coverage: the `#172`
+cases in `tests/scheduler.test.ts`.
+
 ## Sibling burying (#178)
 
 Burying matches Anki's two mechanisms. At queue build
@@ -153,8 +178,9 @@ time, the due-count snapshot is pinned into the review event
 0002. This changed scheduler outcomes, so the pinned version moved to
 `candidate-3`; `candidate-2` and `candidate-1` events carry no
 snapshot and replay with the uniform draw that computed them. Candidate-3
-remains supported after the later candidate-4 learning-interval and
-candidate-5 relearning-interval changes.
+remains supported after the later candidate-4 learning-interval,
+candidate-5 relearning-interval, and candidate-6 graduation-interval
+changes.
 Coverage:
 `tests/load-balancer.test.ts`, plus easy-days round trips in
 `tests/apkg.test.ts` and `tests/apkg-export.test.ts`.

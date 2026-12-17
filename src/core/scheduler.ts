@@ -54,14 +54,16 @@ export interface LoadBalancerSnapshot {
  * Scheduler implementations that have written review events, per
  * FIREBASE_SYNC_DESIGN.md §6.4. Format is `{algorithm}-{major}/{implementation}`.
  */
-export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-5', sm2: 'sm2/candidate-5' } as const;
+export const SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-6', sm2: 'sm2/candidate-6' } as const;
 
 /**
  * The original scheduler implementation, before learning fuzz was added
  * before the rollover conversion is judged (#87, candidate-2), before the
  * load balancer (#176, candidate-3), before Anki-compatible learning
- * revlog intervals (#175, candidate-4), and before Again in relearning
- * recomputed the stored review interval (#173, candidate-5). Events
+ * revlog intervals (#175, candidate-4), before Again in relearning
+ * recomputed the stored review interval (#173, candidate-5), and before
+ * (re)learning graduation matched Anki's Easy minimum and pre-rounding
+ * (#172, candidate-6). Events
  * written before version pinning existed are labelled with these
  * versions when migrated, since they were computed by that
  * implementation.
@@ -76,12 +78,15 @@ export const LEGACY_SCHED_VERSIONS = { fsrs: 'fsrs-6/candidate-1', sm2: 'sm2/can
  * fuzz-crosses-rollover window, candidate-2 events carry no pinned
  * load-balancer snapshot, so they replay with the uniform fuzz draw that
  * computed them, candidate-3 events include the pinned load-balancer
- * snapshot needed for deterministic review fuzz, and candidate-4
- * differs only in the stored review interval during relearning.
+ * snapshot needed for deterministic review fuzz, candidate-4
+ * differs only in the stored review interval during relearning, and
+ * candidate-5 differs only in (re)learning graduation intervals.
  * Updated devices converge on the same outcome either way.
  */
 export const SUPPORTED_SCHED_VERSIONS: ReadonlySet<string> = new Set([
   ...Object.values(SCHED_VERSIONS),
+  'fsrs-6/candidate-5',
+  'sm2/candidate-5',
   'fsrs-6/candidate-4',
   'sm2/candidate-4',
   'fsrs-6/candidate-3',
@@ -510,6 +515,16 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     }
     return constrainedIvl(raw, minimum, conf.maxIvl, fuzz, rand);
   };
+  // FSRS (re)learning graduation pre-rounds the interval before fuzz,
+  // as Anki does (`interval.round().max(1.0)` in `learning.rs` /
+  // `relearning.rs`, #172). Review passing intervals are not
+  // pre-rounded on either side, so they keep using `fit` directly.
+  const graduationFit = (raw: number, minimum = 1) => fit(Math.max(1, Math.round(raw)), minimum);
+  // Anki's FSRS Easy minimum is the fuzzed Good graduation interval + 1,
+  // unconditionally: even when Good itself only advances a learning
+  // step, and in relearning as in learning (#172). SM-2 learning Easy
+  // has no such minimum; it uses the configured easy interval as-is.
+  const fsrsEasyMinimum = () => graduationFit(fsrsIvl(3)) + 1;
   const secsUntilRollover = Math.max(
     0,
     Math.floor((dayStart(today + 1, ctx.rolloverHour) - now) / 1000),
@@ -588,7 +603,6 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
   if (card.state === CardState.New || card.state === CardState.Learning) {
     const steps = conf.learnSteps;
     const cur = card.state === CardState.New ? 0 : card.step;
-    let goodGradIvl = 0;
     for (const g of RATINGS) {
       const c = base(g);
       const res = stepOutcome(steps, cur, g);
@@ -599,12 +613,11 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
       // Steps exhausted: with FSRS short-term scheduling and no steps
       // configured, a sub-day FSRS interval stays in learning, due in hours,
       // instead of graduating to a 1-day review (Anki `learning.rs`).
-      // Easy always graduates. A short-term Good still sets the graduation
-      // interval Easy is measured against, as Anki's `answer_easy` does.
+      // Easy always graduates, measured against the Good graduation
+      // interval whether or not Good itself graduates.
       if (fsrs && g !== 4 && shortTermAllowed && steps.length === 0) {
         const raw = fsrsIvl(g);
         if (raw < 0.5) {
-          if (g === 3) goodGradIvl = fit(raw, 1);
           out[g] = shortTermLearn(c, CardState.Learning, 0, raw, RevlogType.Learn);
           continue;
         }
@@ -612,12 +625,11 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
       c.ease = conf.startingEase;
       let ivl: number;
       if (fsrs) {
-        ivl = fit(fsrsIvl(g), res.easy && goodGradIvl ? goodGradIvl + 1 : 1);
+        ivl = graduationFit(fsrsIvl(g), res.easy ? fsrsEasyMinimum() : 1);
       } else {
         const raw = res.easy ? conf.easyIvl : conf.graduatingIvl;
-        ivl = fit(raw, res.easy && goodGradIvl ? goodGradIvl + 1 : 1);
+        ivl = fit(raw, 1);
       }
-      if (g === 3) goodGradIvl = ivl;
       out[g] = toReview(c, ivl, RevlogType.Learn);
     }
     return out;
@@ -696,7 +708,6 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
 
   // Relearning
   const steps = conf.relearnSteps;
-  let goodGradIvl = 0;
   for (const g of RATINGS) {
     const c = base(g);
     const res = stepOutcome(steps, card.step, g);
@@ -719,7 +730,6 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     if (fsrs && g !== 4 && shortTermAllowed && steps.length === 0) {
       const raw = fsrsIvl(g);
       if (raw < 0.5) {
-        if (g === 3) goodGradIvl = fit(raw, 1);
         c.ivl = fit(raw, 1);
         out[g] = shortTermLearn(c, CardState.Relearning, 0, raw, RevlogType.Relearn);
         continue;
@@ -727,7 +737,7 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     }
     let ivl: number;
     if (fsrs) {
-      ivl = fit(fsrsIvl(g), res.easy && goodGradIvl ? goodGradIvl + 1 : 1);
+      ivl = graduationFit(fsrsIvl(g), res.easy ? fsrsEasyMinimum() : 1);
     } else if (g === 1) {
       // No relearn steps: Again graduates straight to review, so the
       // re-lapsed interval is the graduation interval (#173).
@@ -735,7 +745,6 @@ export function nextStates(card: Card, ctx: SchedContext, revlogs: readonly Revl
     } else {
       ivl = Math.max(1, card.ivl) + (res.easy ? 1 : 0);
     }
-    if (g === 3) goodGradIvl = ivl;
     out[g] = toReview(c, ivl, RevlogType.Relearn);
   }
   return out;

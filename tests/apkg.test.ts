@@ -70,7 +70,8 @@ CREATE TABLE graves (usn integer, oid integer, type integer);`);
   const decks = {
     '1': { id: 1, name: 'Default', conf: 1, dyn: 0 },
     [PARENT]: { id: PARENT, name: 'Parent', conf: 7, dyn: 0 },
-    [CHILD]: { id: CHILD, name: 'Parent::Child', conf: 7, dyn: 0 },
+    // Schema-11 desiredRetention is an integer percent (#183).
+    [CHILD]: { id: CHILD, name: 'Parent::Child', conf: 7, dyn: 0, desiredRetention: 80 },
     [FILTERED]: {
       id: FILTERED,
       name: 'Filtered',
@@ -363,6 +364,11 @@ describe('importApkg (legacy schema)', () => {
     const child = col.deckByName('Parent::Child');
     expect(parent).toBeDefined();
     expect(child).toBeDefined();
+    // The deck's desired-retention override imports as a fraction and
+    // wins over the preset's 0.85; the parent inherits (#183).
+    expect(child!.desiredRetention).toBe(0.8);
+    expect(parent!.desiredRetention).toBeUndefined();
+    expect(col.effectiveDesiredRetention(child!.id)).toBe(0.8);
     expect(col.cards.get(1800000000001)!.deckId).toBe(parent!.id);
     expect(col.cards.get(1800000000002)!.deckId).toBe(child!.id);
 
@@ -845,7 +851,8 @@ CREATE TABLE graves (usn integer, oid integer, type integer);`);
     MODERN_CHILD,
     'Modern Parent\x1fModern Child',
     empty,
-    deckKind(MODERN_CFG_ID),
+    // Normal.config_id (1) plus Normal.desired_retention (10, #183).
+    new Uint8Array(pfieldBytes(1, [...pfieldVarint(1, MODERN_CFG_ID), ...pfieldFloat(10, 0.8)])),
   ]);
   db.run('INSERT INTO decks VALUES (?, ?, 0, 0, ?, ?)', [MODERN_FIVE_DECK, 'Modern Five', empty, deckKind(MODERN_CFG5_ID)]);
   db.run('INSERT INTO decks VALUES (?, ?, 0, 0, ?, ?)', [ORPHAN_DECK, 'Orphan', empty, deckKind(9999999999999)]);
@@ -916,6 +923,10 @@ describe('importApkg (modern schema)', () => {
     const child = col.deckByName('Modern Parent::Modern Child');
     expect(child).toBeDefined();
     expect(child!.configId).toBe(MODERN_CFG_ID);
+    // Deck override (Normal field 10) imports and wins over the
+    // preset's 0.85 (#183).
+    expect(child!.desiredRetention).toBeCloseTo(0.8);
+    expect(col.effectiveDesiredRetention(child!.id)).toBeCloseTo(0.8);
     const cfg = col.configs.get(child!.configId)!;
     expect(cfg.name).toBe('Modern Custom');
     expect(cfg).toMatchObject({

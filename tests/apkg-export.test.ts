@@ -133,7 +133,8 @@ async function seedSource() {
       id: PARENT, uid: testUid(), rev: 1, v: 1, name: 'Parent', configId: CFG21, mod: 1700000000000,
     });
     api.putDeck({
-      id: CHILD, uid: testUid(), rev: 1, v: 1, name: 'Parent::Child', configId: CFG17, mod: 1700000000000,
+      id: CHILD, uid: testUid(), rev: 1, v: 1, name: 'Parent::Child', configId: CFG17,
+      desiredRetention: 0.8, mod: 1700000000000,
     });
     api.putDeck({
       id: FILTERED, uid: testUid(), rev: 1, v: 1, name: 'Filtered', configId: CFG21,
@@ -351,6 +352,11 @@ describe('exportApkg round-trip', () => {
     const child = target.deckByName('Parent::Child')!;
     const filtered = target.deckByName('Filtered')!;
     expect(filtered.dyn).toEqual({ search: 'deck:Parent', limit: 25, order: 'due', reschedule: true });
+    // The deck's desired-retention override round-trips through the
+    // schema-11 integer percent; decks without one stay inherit (#183).
+    expect(child.desiredRetention).toBe(0.8);
+    expect(parent.desiredRetention).toBeUndefined();
+    expect(filtered.desiredRetention).toBeUndefined();
 
     const card = (id: number) => target.cards.get(id)!;
     expect(card(1800000000001)).toMatchObject({ state: CardState.New, due: 3, deckId: parent.id });

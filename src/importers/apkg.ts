@@ -212,6 +212,12 @@ interface AnkiDeck {
   /** Deck-config id, if known (legacy `dconf` id or modern `Normal.config_id`). */
   conf?: number;
   /**
+   * Deck-specific desired-retention override as a fraction, when the
+   * package carries one (modern `Normal.desired_retention` field 10;
+   * schema-11 `desiredRetention` as an integer percent) (#183).
+   */
+  desiredRetention?: number;
+  /**
    * The filtered-deck spec, when one could be read (modern `Filtered`
    * message or legacy schema-11 `terms`). Absent for filtered decks whose
    * spec could not be read; those decks are left out and reported.
@@ -301,6 +307,13 @@ function readLegacy(db: Database): { notetypes: AnkiNotetype[]; decks: AnkiDeck[
       name: deckNameFromAnki(String(d.name ?? '')),
       filtered,
       conf: d.conf !== undefined ? Number(d.conf) : undefined,
+      // Schema-11 stores the override as an integer percent
+      // (`NormalDeckSchema11.desired_retention: Option<u32>`, converted
+      // with `v as f32 / 100.0` in rslib/src/decks/schema11.rs).
+      desiredRetention:
+        !filtered && typeof d.desiredRetention === 'number' && d.desiredRetention > 0 && d.desiredRetention < 100
+          ? d.desiredRetention / 100
+          : undefined,
       filteredSpec,
       specNotes,
     };
@@ -350,9 +363,13 @@ function readModern(
     // limit = 2, order = 3); see proto/anki/decks.proto.
     const kind = d.kind ? readProtoStrict(d.kind, `The kind of deck "${d.name}"`) : [];
     const normal = kind.find((f) => f.field === 1 && f.wire === 2);
-    const conf = normal
-      ? protoVarint(readProtoStrict(normal.value as Uint8Array, `The kind of deck "${d.name}"`), 1)
+    const normalFields = normal
+      ? readProtoStrict(normal.value as Uint8Array, `The kind of deck "${d.name}"`)
       : undefined;
+    const conf = normalFields ? protoVarint(normalFields, 1) : undefined;
+    // Normal.desired_retention (field 10, optional float): the deck's
+    // override of its preset's retention (#183).
+    const retentionOverride = normalFields ? protoFloat(normalFields, 10) : undefined;
     const filteredMsg = kind.find((f) => f.field === 2 && f.wire === 2);
     let filteredSpec: FilteredSpec | undefined;
     let specNotes: string[] | undefined;
@@ -373,6 +390,10 @@ function readModern(
       name: deckNameFromAnki(d.name),
       filtered: !!filteredMsg,
       conf,
+      desiredRetention:
+        retentionOverride !== undefined && retentionOverride > 0 && retentionOverride < 1
+          ? retentionOverride
+          : undefined,
       filteredSpec,
       specNotes,
     };
@@ -581,8 +602,8 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
  * multipliers, retention), which fall back to our defaults. Fields with no
  * home in our DeckConfig (new_per_day_minimum,
  * autoplay/timer options, ignore_revlogs_before_date) are not
- * carried over, and neither is a deck-level desired-retention override
- * (Deck.Normal field 10).
+ * carried over. The deck-level desired-retention override
+ * (Deck.Normal field 10) is read with the deck itself, not here (#183).
  */
 function mapModernConfig(c: ModernDeckConfig, now: number): DeckConfig {
   const D = DEFAULT_CONFIG;
@@ -1097,6 +1118,21 @@ export async function importApkg(
         // exists keeps the spec it has (re-import does not overwrite it).
         if (d.filteredSpec && newDeckIds.has(deck.id) && !updated.dyn) {
           updated = { ...updated, dyn: d.filteredSpec, mod: now };
+        }
+        // The deck's desired-retention override travels with the deck
+        // (#183), under the same rule as its preset assignment: a new
+        // deck takes the package's value, an existing deck keeps its
+        // own and the difference is reported, not silently dropped.
+        if (d.desiredRetention !== undefined && newDeckIds.has(deck.id)) {
+          updated = { ...updated, desiredRetention: d.desiredRetention, mod: now };
+        } else if (
+          d.desiredRetention !== undefined &&
+          deck.desiredRetention !== d.desiredRetention
+        ) {
+          addNotice(
+            d.name || `deck ${d.id}`,
+            'kept its current desired-retention override instead of the one in this package',
+          );
         }
         if (updated !== deck) {
           api.putDeck(updated);

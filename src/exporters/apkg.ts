@@ -547,7 +547,20 @@ function deckJson(d: Deck): Record<string, unknown> {
       previewGoodSecs: 0,
     };
   }
-  return { ...common, conf: d.configId, extendNew: 0, extendRev: 0 };
+  return {
+    ...common,
+    conf: d.configId,
+    extendNew: 0,
+    extendRev: 0,
+    // Schema-11 carries the deck's desired-retention override as an
+    // integer percent (`NormalDeckSchema11.desired_retention`, #183);
+    // Anki's own downgrade truncates `(v * 100.0) as u32`, so a
+    // sub-percent override loses its fraction here, as it does in
+    // Anki. Absent means inherit the preset, so the key is omitted.
+    ...(d.desiredRetention !== undefined
+      ? { desiredRetention: Math.round(d.desiredRetention * 100) }
+      : {}),
+  };
 }
 
 /**

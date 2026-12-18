@@ -768,9 +768,10 @@ const MODERN_CFG_FIELDS = [
   ...pfieldVarint(28, 0), // bury_reviews
   ...pfieldVarint(29, 1), // bury_interday_learning
   ...pfieldVarint(30, 1), // new_mix: after reviews
-  ...pfieldVarint(32, 0), // new_card_sort_order: template
-  ...pfieldVarint(33, 8), // review_order: random
-  ...pfieldVarint(34, 4), // new_card_gather_priority: random cards
+  ...pfieldVarint(31, 2), // interday_learning_mix: before reviews
+  ...pfieldVarint(32, 3), // new_card_sort_order: random note, then template
+  ...pfieldVarint(33, 12), // review_order: relative overdueness
+  ...pfieldVarint(34, 5), // new_card_gather_priority: deck, then random notes
   ...pfieldFloat(37, 0.85), // desired_retention
   ...pfieldFloat(40, 0.88), // historical_retention
 ];
@@ -933,8 +934,10 @@ describe('importApkg (modern schema)', () => {
       buryInterday: true,
       newOrder: 'random',
       newMix: 'after',
-      newGather: 'random',
-      reviewSort: 'random',
+      newGather: 'deckRandomNotes',
+      newSort: 'randomNoteTemplate',
+      interdayMix: 'before',
+      reviewSort: 'relativeOverdueness',
     });
     expect(cfg.startingEase).toBeCloseTo(2.3);
     expect(cfg.easyBonus).toBeCloseTo(1.4);

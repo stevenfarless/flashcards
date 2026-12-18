@@ -14,8 +14,12 @@ import {
   type DeckConfig,
   type FilteredOrder,
   type FilteredSpec,
+  NEW_GATHER_BY_ANKI,
+  NEW_MIX_BY_ANKI,
+  NEW_SORT_BY_ANKI,
   type Note,
   type Notetype,
+  REVIEW_SORT_BY_ANKI,
   type Revlog,
   type RevlogType,
   SCHEMA_VERSION,
@@ -541,13 +545,14 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
     buryReview: c.rev?.bury === undefined ? D.buryReview : !!c.rev.bury,
     buryInterday: c.buryInterdayLearning === undefined ? D.buryInterday : !!c.buryInterdayLearning,
     newOrder: c.new?.order === 0 ? 'random' : 'due',
-    // Gather priorities 3 (random notes) and 4 (random cards) shuffle the
-    // pool; the rest (deck, position) take cards in order. Review order 8
-    // is random; the rest (day, deck, interval, ease, ...) are ordered.
-    // Same mapping as mapModernConfig.
-    newGather: gather === 3 || gather === 4 ? 'random' : 'deck',
-    reviewSort: num(c.reviewOrder, 0) === 8 ? 'random' : 'due',
-    newMix: mix === 1 ? 'after' : mix === 2 ? 'before' : 'mix',
+    // Queue-order options carry over in full (#181); unknown enum
+    // values fall back to the Anki defaults. Same mapping as
+    // mapModernConfig.
+    newGather: NEW_GATHER_BY_ANKI[gather] ?? 'deck',
+    newSort: NEW_SORT_BY_ANKI[num(c.newSortOrder, 0)] ?? 'template',
+    reviewSort: REVIEW_SORT_BY_ANKI[num(c.reviewOrder, 0)] ?? 'due',
+    newMix: NEW_MIX_BY_ANKI[mix] ?? 'mix',
+    interdayMix: NEW_MIX_BY_ANKI[num(c.interdayLearningMix, 0)] ?? 'mix',
     desiredRetention: num(c.desiredRetention, D.desiredRetention),
     historicalRetention: num(c.historicalRetention, D.historicalRetention),
     easyDays: easyDaysOf({ easyDays: c.easyDaysPercentages }),
@@ -574,7 +579,7 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
  * per-day limit of 0 or an empty step list is preserved as such. The only
  * exceptions are fields where 0 is not a usable value (intervals, ease,
  * multipliers, retention), which fall back to our defaults. Fields with no
- * home in our DeckConfig (interday_learning_mix, new_per_day_minimum,
+ * home in our DeckConfig (new_per_day_minimum,
  * autoplay/timer options, ignore_revlogs_before_date) are not
  * carried over, and neither is a deck-level desired-retention override
  * (Deck.Normal field 10).
@@ -615,12 +620,13 @@ function mapModernConfig(c: ModernDeckConfig, now: number): DeckConfig {
     buryReview: protoVarint(f, 28) !== 0,
     buryInterday: protoVarint(f, 29) !== 0,
     newOrder: protoVarint(f, 20) === 1 ? 'random' : 'due',
-    // Gather priorities 3 (random notes) and 4 (random cards) shuffle the
-    // pool; the rest (deck, position) take cards in order. Review order 8
-    // is random; the rest (day, deck, interval, ease, ...) are ordered.
-    newGather: gather === 3 || gather === 4 ? 'random' : 'deck',
-    reviewSort: protoVarint(f, 33) === 8 ? 'random' : 'due',
-    newMix: mix === 1 ? 'after' : mix === 2 ? 'before' : 'mix',
+    // Queue-order options carry over in full (#181); unknown enum
+    // values fall back to the Anki defaults.
+    newGather: NEW_GATHER_BY_ANKI[gather] ?? 'deck',
+    newSort: NEW_SORT_BY_ANKI[protoVarint(f, 32)] ?? 'template',
+    reviewSort: REVIEW_SORT_BY_ANKI[protoVarint(f, 33)] ?? 'due',
+    newMix: NEW_MIX_BY_ANKI[mix] ?? 'mix',
+    interdayMix: NEW_MIX_BY_ANKI[protoVarint(f, 31)] ?? 'mix',
     desiredRetention: posFloat(protoFloat(f, 37), D.desiredRetention),
     historicalRetention: posFloat(protoFloat(f, 40), D.historicalRetention),
     easyDays: easyDaysOf({ easyDays: protoFloatList(f, 4) }),

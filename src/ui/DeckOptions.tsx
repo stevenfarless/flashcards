@@ -151,20 +151,55 @@ export function DeckOptions({ deckId }: { deckId: number }) {
           />
           <SelectRow
             label="New card gather order"
-            sub="When studying this deck: take subdecks one at a time, or shuffle all subdecks together"
-            value={conf.newGather ?? 'deck'}
+            sub="When studying this deck: how new cards are picked from it and its subdecks"
+            value={conf.newGather === 'random' ? 'randomCards' : (conf.newGather ?? 'deck')}
             options={[
               { label: 'Deck', value: 'deck' },
-              { label: 'Random cards', value: 'random' },
+              { label: 'Deck, then random notes', value: 'deckRandomNotes' },
+              { label: 'Position: lowest first', value: 'lowestPosition' },
+              { label: 'Position: highest first', value: 'highestPosition' },
+              { label: 'Random notes', value: 'randomNotes' },
+              { label: 'Random cards', value: 'randomCards' },
             ]}
             onChange={(newGather) => set({ newGather })}
+          />
+          <SelectRow
+            label="New card sort order"
+            sub="How gathered new cards are ordered: card template first puts every first-template card before second-template cards"
+            value={conf.newSort ?? 'template'}
+            options={[
+              { label: 'Card template, then gather order', value: 'template' },
+              { label: 'Gather order', value: 'none' },
+              { label: 'Card template, then random', value: 'templateRandom' },
+              { label: 'Random note, then card template', value: 'randomNoteTemplate' },
+              { label: 'Random', value: 'randomCard' },
+            ]}
+            onChange={(newSort) => set({ newSort })}
           />
           <SelectRow
             label="Review sort order"
             value={conf.reviewSort ?? 'due'}
             options={[
-              { label: 'Due date', value: 'due' },
-              { label: 'Random (across subdecks)', value: 'random' },
+              { label: 'Due date, then random', value: 'due' },
+              { label: 'Due date, then deck', value: 'dayDeck' },
+              { label: 'Deck, then due date', value: 'deckDay' },
+              { label: 'Ascending intervals', value: 'ivlAsc' },
+              { label: 'Descending intervals', value: 'ivlDesc' },
+              ...(fsrs
+                ? [
+                    { label: 'Ascending difficulty', value: 'easeDesc' as const },
+                    { label: 'Descending difficulty', value: 'easeAsc' as const },
+                    { label: 'Ascending retrievability', value: 'retrievabilityAsc' as const },
+                    { label: 'Descending retrievability', value: 'retrievabilityDesc' as const },
+                  ]
+                : [
+                    { label: 'Ascending ease', value: 'easeAsc' as const },
+                    { label: 'Descending ease', value: 'easeDesc' as const },
+                  ]),
+              { label: 'Relative overdueness', value: 'relativeOverdueness' },
+              { label: 'Random', value: 'random' },
+              { label: 'Order added', value: 'added' },
+              { label: 'Latest added first', value: 'reverseAdded' },
             ]}
             onChange={(reviewSort) => set({ reviewSort })}
           />
@@ -177,6 +212,16 @@ export function DeckOptions({ deckId }: { deckId: number }) {
               { label: 'Show before reviews', value: 'before' },
             ]}
             onChange={(newMix) => set({ newMix })}
+          />
+          <SelectRow
+            label="Interday learning/review order"
+            value={conf.interdayMix ?? 'mix'}
+            options={[
+              { label: 'Mix with reviews', value: 'mix' },
+              { label: 'Show after reviews', value: 'after' },
+              { label: 'Show before reviews', value: 'before' },
+            ]}
+            onChange={(interdayMix) => set({ interdayMix })}
           />
         </div>
 

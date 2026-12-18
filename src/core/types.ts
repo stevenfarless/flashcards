@@ -147,6 +147,66 @@ export interface Deck {
 }
 
 export type NewMix = 'mix' | 'after' | 'before';
+/** Anki ReviewMix enum values: mix 0, after 1, before 2. */
+export const NEW_MIX_BY_ANKI: readonly NewMix[] = ['mix', 'after', 'before'];
+/** Anki `NewCardSortOrder` (#181): how gathered new cards are ordered for presentation. */
+export type NewSort = 'template' | 'none' | 'templateRandom' | 'randomNoteTemplate' | 'randomCard';
+/** Anki `NewCardGatherPriority` (#181): how new cards are gathered across decks. */
+export type NewGather =
+  | 'deck'
+  | 'deckRandomNotes'
+  | 'lowestPosition'
+  | 'highestPosition'
+  | 'randomNotes'
+  | 'randomCards';
+/** Anki `ReviewCardOrder` (#181); 'due' is Anki's Day order, the default. */
+export type ReviewSort =
+  | 'due'
+  | 'dayDeck'
+  | 'deckDay'
+  | 'ivlAsc'
+  | 'ivlDesc'
+  | 'easeAsc'
+  | 'easeDesc'
+  | 'retrievabilityAsc'
+  | 'retrievabilityDesc'
+  | 'relativeOverdueness'
+  | 'random'
+  | 'added'
+  | 'reverseAdded';
+/** Anki NewCardSortOrder enum values, by number (#181). */
+export const NEW_SORT_BY_ANKI: readonly NewSort[] = [
+  'template',
+  'none',
+  'templateRandom',
+  'randomNoteTemplate',
+  'randomCard',
+];
+/** Anki NewCardGatherPriority enum values, by number (#181). */
+export const NEW_GATHER_BY_ANKI: readonly NewGather[] = [
+  'deck',
+  'lowestPosition',
+  'highestPosition',
+  'randomNotes',
+  'randomCards',
+  'deckRandomNotes',
+];
+/** Anki ReviewCardOrder enum values, by number (#181). */
+export const REVIEW_SORT_BY_ANKI: readonly ReviewSort[] = [
+  'due',
+  'dayDeck',
+  'deckDay',
+  'ivlAsc',
+  'ivlDesc',
+  'easeAsc',
+  'easeDesc',
+  'retrievabilityAsc',
+  'random',
+  'added',
+  'reverseAdded',
+  'retrievabilityDesc',
+  'relativeOverdueness',
+];
 export type LeechAction = 'suspend' | 'tag';
 
 export interface DeckConfig {
@@ -178,15 +238,27 @@ export interface DeckConfig {
   buryNew: boolean;
   buryReview: boolean;
   buryInterday: boolean;
+  /** Anki new-card insertion order: sequential positions, or a random position per note. */
   newOrder: 'due' | 'random';
   /**
-   * How new cards from the deck and its subdecks are combined when this deck is studied:
-   * 'deck' takes them subdeck by subdeck, 'random' shuffles the whole pool.
+   * How new cards are gathered across this deck and its subdecks when this
+   * deck is studied (Anki gather priority). Absent reads as 'deck', the
+   * Anki default; the legacy stored value 'random' reads as 'randomCards',
+   * which is what the exporter always wrote for it.
    */
-  newGather?: 'deck' | 'random';
-  /** Review order when this deck is studied: by due date, or shuffled across subdecks. */
-  reviewSort?: 'due' | 'random';
+  newGather?: NewGather | 'random';
+  /**
+   * How gathered new cards are sorted for presentation (Anki sort order).
+   * Absent reads as 'template', the Anki default (#181): all first-template
+   * cards before second-template cards, gather order preserved within a
+   * template. Stored presets are not rewritten; the default applies at read.
+   */
+  newSort?: NewSort;
+  /** Review order when this deck is studied (Anki review order). Absent reads as 'due'. */
+  reviewSort?: ReviewSort;
   newMix: NewMix;
+  /** How day-learning mixes with reviews. Absent reads as 'mix', the Anki default. */
+  interdayMix?: NewMix;
   desiredRetention: number;
   /**
    * Retention Anki assumes for the card's history when deriving an FSRS memory state from

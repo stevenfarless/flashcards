@@ -346,6 +346,38 @@ export function NumberRow(props: {
   max?: number;
   step?: number;
 }) {
+  // While editing, the field holds local text and nothing is clamped or
+  // committed: typing a replacement value passes through intermediate
+  // states (clearing 90, typing 8, then 85) that a controlled clamped
+  // value rewrites mid-typing (#204). Commit happens on blur or Enter;
+  // the stepper arrows commit immediately. Null text means not editing,
+  // so external value changes show through.
+  const [text, setText] = useState<string | null>(null);
+  const editing = useRef(false);
+  const step = props.step ?? 1;
+  const clamp = (v: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, v));
+  const commitValue = (v: number) => {
+    const clamped = clamp(v);
+    if (clamped !== props.value) props.onChange(clamped);
+  };
+  const commit = (raw: string) => {
+    if (!editing.current) return;
+    editing.current = false;
+    setText(null);
+    // Empty or invalid text reverts to the current value.
+    if (raw.trim() === '') return;
+    const v = Number(raw);
+    if (Number.isFinite(v)) commitValue(v);
+  };
+  const stepBy = (dir: 1 | -1) => {
+    const parsed = text === null || text.trim() === '' ? NaN : Number(text);
+    const base = Number.isFinite(parsed) ? parsed : props.value;
+    // Round away binary float noise from decimal steps (0.05 etc.).
+    const next = clamp(Math.round((base + dir * step) * 1e10) / 1e10);
+    editing.current = true;
+    setText(String(next));
+    if (next !== props.value) props.onChange(next);
+  };
   return (
     <div class="row static">
       <div class="grow">
@@ -355,13 +387,49 @@ export function NumberRow(props: {
       <input
         type="number"
         inputMode="decimal"
-        value={props.value}
+        value={text ?? String(props.value)}
         min={props.min}
         max={props.max}
-        step={props.step ?? 1}
-        onChange={(e) => {
-          const v = Number((e.target as HTMLInputElement).value);
-          if (Number.isFinite(v)) props.onChange(Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, v)));
+        step={step}
+        onFocus={() => {
+          editing.current = true;
+          setText(String(props.value));
+        }}
+        onInput={(e) => {
+          const input = e.target as HTMLInputElement;
+          const prev = text;
+          editing.current = true;
+          setText(input.value);
+          // The native spinner arrows fire input with no inputType and
+          // change the value by exactly one step; commit those at once.
+          // Typed input always carries an inputType, and the step-size
+          // check keeps a stray event from committing mid-typing.
+          if (!(e as InputEvent).inputType && prev !== null && prev.trim() !== '') {
+            const before = Number(prev);
+            const after = Number(input.value);
+            if (
+              Number.isFinite(before) &&
+              Number.isFinite(after) &&
+              Math.abs(Math.abs(after - before) - step) < 1e-9
+            ) {
+              commitValue(after);
+            }
+          }
+        }}
+        onBlur={(e) => commit((e.target as HTMLInputElement).value)}
+        onKeyDown={(e) => {
+          const input = e.target as HTMLInputElement;
+          if (e.key === 'Enter') {
+            commit(input.value);
+            input.blur();
+          } else if (e.key === 'Escape') {
+            editing.current = false;
+            setText(null);
+            input.blur();
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            stepBy(e.key === 'ArrowUp' ? 1 : -1);
+          }
         }}
       />
     </div>

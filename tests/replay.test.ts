@@ -607,3 +607,68 @@ describe('leech tag after undo (SYNC_TEST_PLAN §6)', () => {
     expect(replay.compensatedLeechEventIds).toEqual([]);
   });
 });
+
+describe('replay snapshot key absence (#199)', () => {
+  function forgetEvent(base: Card, result: Card): ReviewEvent {
+    return {
+      v: 3,
+      eventId: 'event-forget-199',
+      kind: 'manual',
+      cardUid: base.uid,
+      deckUid: 'home-deck-uid',
+      deviceId: 'device-a',
+      deviceSequence: 1,
+      lamport: 1,
+      occurredAt: NOW + 1_000,
+      baseRev: base.rev,
+      baseState: { ...base },
+      rating: 0,
+      timeMs: 0,
+      sched: null,
+      manual: { action: 'forget', resetCounts: true, newPosition: 88 },
+      result: { card: result },
+      delivery: 'pending',
+    };
+  }
+
+  function forgotten(base: Card): Card {
+    const result: Card = {
+      ...base,
+      state: CardState.New,
+      due: 88,
+      ivl: 0,
+      ease: 0,
+      reps: 0,
+      lapses: 0,
+      buried: 0,
+      rev: base.rev + 1,
+      mod: NOW + 1_000,
+    };
+    delete result.stability;
+    delete result.difficulty;
+    delete result.lastReview;
+    delete result.buriedDay;
+    return result;
+  }
+
+  it('applying a forget result leaves optional scheduling keys absent, not present-with-undefined', () => {
+    const base = card({ buried: 1, buriedDay: dayOf(NOW, ROLLOVER) });
+    const replay = replayReviewEvents(base, [forgetEvent(base, forgotten(base))], 20);
+    expect('stability' in replay.card).toBe(false);
+    expect('difficulty' in replay.card).toBe(false);
+    expect('lastReview' in replay.card).toBe(false);
+    expect('buriedDay' in replay.card).toBe(false);
+  });
+
+  it('a baseline snapshot without optional keys clears them from the local card', () => {
+    const local = card({ buried: 1, buriedDay: dayOf(NOW, ROLLOVER) });
+    const base = forgotten(local);
+    base.state = CardState.Review;
+    base.rev = local.rev;
+    const replay = replayReviewEvents(local, [forgetEvent(base, forgotten(base))], 20);
+    expect('stability' in replay.card).toBe(false);
+    expect('difficulty' in replay.card).toBe(false);
+    expect('lastReview' in replay.card).toBe(false);
+    expect('buriedDay' in replay.card).toBe(false);
+  });
+});

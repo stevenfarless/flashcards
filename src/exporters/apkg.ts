@@ -547,25 +547,27 @@ function deckJson(d: Deck): Record<string, unknown> {
       previewGoodSecs: 0,
     };
   }
+  // Schema-11 carries the deck's desired-retention override as an
+  // integer percent (`NormalDeckSchema11.desired_retention`, #183).
+  // Anki's own downgrade truncates `(v * 100.0) as u32` in f32, so
+  // this truncates the f32 product too: a sub-percent override loses
+  // its fraction, as it does in Anki, a value just under 1 exports
+  // as 99 (never the 100 the importer would reject), and exact
+  // percents like 0.29 survive (float64 0.29 * 100 is 28.999...).
+  // An unusable stored value, or one under a whole percent, reads
+  // as inherit everywhere else, so it exports as inherit: key
+  // omitted, like an absent override.
+  const override = d.desiredRetention;
+  const overridePercent =
+    override !== undefined && Number.isFinite(override) && override > 0 && override < 1
+      ? Math.trunc(Math.fround(override * 100))
+      : 0;
   return {
     ...common,
     conf: d.configId,
     extendNew: 0,
     extendRev: 0,
-    // Schema-11 carries the deck's desired-retention override as an
-    // integer percent (`NormalDeckSchema11.desired_retention`, #183).
-    // Anki's own downgrade truncates `(v * 100.0) as u32`, so this
-    // truncates too: a sub-percent override loses its fraction, as it
-    // does in Anki, and a value just under 1 exports as 99, never the
-    // 100 the importer would reject. An unusable stored value reads
-    // as inherit everywhere else, so it exports as inherit: key
-    // omitted, like an absent override.
-    ...(d.desiredRetention !== undefined &&
-    Number.isFinite(d.desiredRetention) &&
-    d.desiredRetention > 0 &&
-    d.desiredRetention < 1
-      ? { desiredRetention: Math.trunc(d.desiredRetention * 100) }
-      : {}),
+    ...(overridePercent > 0 ? { desiredRetention: overridePercent } : {}),
   };
 }
 

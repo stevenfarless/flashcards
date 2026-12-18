@@ -131,12 +131,14 @@ async function seedSource() {
     );
     api.putDeck({
       id: PARENT, uid: testUid(), rev: 1, v: 1, name: 'Parent', configId: CFG21,
-      // Sub-percent override: schema-11 truncates it to 85, as Anki does.
-      desiredRetention: 0.855, mod: 1700000000000,
+      // Exact percent whose float64 product is 28.999...: the f32
+      // truncation Anki uses keeps it at 29.
+      desiredRetention: 0.29, mod: 1700000000000,
     });
     api.putDeck({
       id: CHILD, uid: testUid(), rev: 1, v: 1, name: 'Parent::Child', configId: CFG17,
-      desiredRetention: 0.8, mod: 1700000000000,
+      // Sub-percent override: schema-11 truncates it to 85, as Anki does.
+      desiredRetention: 0.855, mod: 1700000000000,
     });
     api.putDeck({
       id: FILTERED, uid: testUid(), rev: 1, v: 1, name: 'Filtered', configId: CFG21,
@@ -356,9 +358,9 @@ describe('exportApkg round-trip', () => {
     expect(filtered.dyn).toEqual({ search: 'deck:Parent', limit: 25, order: 'due', reschedule: true });
     // The deck's desired-retention override round-trips through the
     // schema-11 integer percent; decks without one stay inherit (#183).
-    expect(child.desiredRetention).toBe(0.8);
     // 0.855 truncates to 85 in schema-11, matching Anki's downgrade.
-    expect(parent.desiredRetention).toBe(0.85);
+    expect(child.desiredRetention).toBe(0.85);
+    expect(parent.desiredRetention).toBe(0.29);
     expect(filtered.desiredRetention).toBeUndefined();
 
     const card = (id: number) => target.cards.get(id)!;

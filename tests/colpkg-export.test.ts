@@ -132,8 +132,10 @@ async function seedSource() {
         newPerDay: 20,
         buryInterday: false,
         newMix: 'before',
-        newGather: 'deck',
-        reviewSort: 'due',
+        newGather: 'deckRandomNotes',
+        newSort: 'randomNoteTemplate',
+        interdayMix: 'before',
+        reviewSort: 'relativeOverdueness',
         desiredRetention: 0.92,
         fsrsParams: FSRS19,
       }),
@@ -312,7 +314,7 @@ describe('exportColpkg round-trip', () => {
       graduatingIvl: 2, easyIvl: 6, maxIvl: 1000, minIvl: 2, leechThreshold: 4, leechAction: 'suspend',
       desiredRetention: 0.85, historicalRetention: 0.88,
       buryNew: true, buryReview: false, buryInterday: true,
-      newOrder: 'random', newMix: 'after', newGather: 'random', reviewSort: 'random',
+      newOrder: 'random', newMix: 'after', newGather: 'randomCards', newSort: 'template', interdayMix: 'mix', reviewSort: 'random',
     });
     expect(cfg.startingEase).toBeCloseTo(2.3);
     expect(cfg.easyBonus).toBeCloseTo(1.4);
@@ -325,7 +327,8 @@ describe('exportColpkg round-trip', () => {
     const secondCfg = target.configs.get(second.configId)!;
     expect(secondCfg).toMatchObject({
       name: 'FSRS5', newPerDay: 20, desiredRetention: 0.92,
-      buryInterday: false, newMix: 'before', newGather: 'deck', reviewSort: 'due',
+      buryInterday: false, newMix: 'before', newGather: 'deckRandomNotes',
+      newSort: 'randomNoteTemplate', interdayMix: 'before', reviewSort: 'relativeOverdueness',
     });
     expect(secondCfg.fsrsParams).toEqual(FSRS19);
     const childCfg = target.configs.get(child.configId)!;

@@ -53,6 +53,21 @@ work touches terms; scheduler terms first (#87).
   as (re)learning due in hours instead of graduating to a 1-day
   review. Applies only with empty step lists, matching Anki's
   default; see `docs/scheduler-parity.md`.
+- **Gather order / sort order**: gathering picks which new cards
+  enter today's queue (deck by deck by position by default, against
+  the daily limit and sibling burying); the sort order then arranges
+  the survivors for presentation (card template by default, so all
+  first-template cards come before second-template cards). The two
+  are separate preset options, as in Anki (#181).
+- **Intersperser**: Anki's even mix of two queues with the ratio
+  fixed at queue build, `(reviews + 1) / (other + 1)`. It spaces new
+  cards among reviews and day-learning among reviews; 10 reviews + 1
+  new card puts the new card after 5 reviews (#181).
+- **Cached main queue**: the study session's main queue, built once
+  and served in order. Answered or buried entries drop out and
+  replacement cards do not enter mid-session; non-answer operations
+  (custom study, unbury, undo, sync) and day rollover rebuild it.
+  Intraday learning is served fresh when due, outside the cache.
 - **Load balancer**: Anki's weighted review-fuzz pick (#176): within
   the fuzz bounds, for intervals up to 90 days, candidate days weigh
   by the preset's due counts that day, an earlier-day bias, easy-day

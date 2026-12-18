@@ -4,6 +4,8 @@ import {
   type Deck,
   type DeckConfig,
   type FilteredSpec,
+  type NewGather,
+  type NewMix,
   type Note,
   type Notetype,
   type Rating,
@@ -113,6 +115,8 @@ export interface DeckNode {
   total: number;
 }
 
+export type QueueKind = 'new' | 'learn' | 'review';
+
 export interface StudySession {
   deckId: number;
   answered: number;
@@ -123,6 +127,25 @@ export interface StudySession {
   /** Preview-mode (non-rescheduling filtered deck) cards held back until the timestamp. */
   previewHold: Map<number, number>;
   startedAt: number;
+  /**
+   * The cached main queue (#181), built once from the gathered new,
+   * review, and day-learning lists with Anki's intersperser spacing
+   * fixed at build time, then served in order. Entries are peeked, not
+   * popped: an entry leaves the head only when its card is answered or
+   * stops being eligible (buried, suspended, deleted), so replacement
+   * cards freed by answer-time sibling burying do not enter mid-session,
+   * as in Anki. Rebuilt when the day rolls over or a non-answer
+   * operation bumps the collection's queue generation (custom study,
+   * unbury, filtered rebuild, undo, a remote sync apply, ...).
+   * Intraday (re)learning is not in here; it is served fresh when due,
+   * which is how answered learning cards re-enter.
+   */
+  queue?: {
+    generation: number;
+    day: number;
+    entries: { id: number; queue: QueueKind }[];
+    index: number;
+  };
 }
 
 export type NextCard =
@@ -131,15 +154,24 @@ export type NextCard =
   | { kind: 'done' };
 
 interface Gathered {
+  /** New cards in presentation order (the preset's new-card sort, #181). */
   news: Card[];
   /**
-   * The main queue: due reviews mixed with day-learning (Anki's default
-   * interday-learning mix), gathered against the review limit.
+   * The same new cards in gather order. Daily-limit selection and
+   * sibling-bury registration run in gather order, as in Anki, where
+   * gathering applies limits before `sort_new` orders the survivors;
+   * a parent deck likewise selects from its children's gather order.
    */
+  newsGather: Card[];
+  /** Due reviews in the preset's review order, gathered against the review limit. */
   reviews: Card[];
   /** Intraday (re)learning due before day-end; served when due. */
   learn: Card[];
-  /** The day-learning subset of `reviews` that survived the review limit. */
+  /**
+   * Day-learning that survived the review limit, in review order. In a
+   * filtered deck these cards sit inside `reviews` instead (one queue in
+   * rebuild position order, #179) and this is that subset.
+   */
   dayLearn: Card[];
 }
 
@@ -157,6 +189,72 @@ type Listener = () => void;
 
 const CLONE = <T>(v: T): T => structuredClone(v);
 
+/**
+ * FNV-1a 64-bit over the little-endian bytes of each value, as Anki's
+ * `FnvHasher` writes i64s (queue/builder/sorting.rs, storage fnvhash).
+ * Returned as an unsigned BigInt; Anki's SQL `fnvhash` casts the same
+ * bits to a signed i64, which orders differently, so callers pick.
+ */
+export function fnvHash(values: readonly number[]): bigint {
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (const value of values) {
+    let v = BigInt(Math.trunc(value)) & mask;
+    for (let i = 0; i < 8; i++) {
+      hash = ((hash ^ (v & 0xffn)) * prime) & mask;
+      v >>= 8n;
+    }
+  }
+  return hash;
+}
+
+/** `fnvHash` read as Anki's signed SQL result, for ORDER BY parity. */
+function fnvHashSigned(values: readonly number[]): bigint {
+  const h = fnvHash(values);
+  return h >= 0x8000000000000000n ? h - 0x10000000000000000n : h;
+}
+
+function cmpBigInt(a: bigint, b: bigint): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Anki's intersperser (queue/builder/intersperser.rs): evenly mixes two
+ * lists with the ratio fixed at build time, `(one + 1) / (two + 1)` in
+ * float32. The longer list leads; spacing is distributed between the
+ * shorter list's elements and both ends, so 10 reviews + 1 new puts the
+ * new card after 5 reviews, not last (#181; the issue's "about 6").
+ */
+export function intersperse<T>(one: readonly T[], two: readonly T[]): T[] {
+  const ratio = Math.fround((one.length + 1) / (two.length + 1));
+  const out: T[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < one.length || j < two.length) {
+    if (i < one.length && j < two.length) {
+      const relative = Math.fround((j + 1) * ratio);
+      if (relative < i + 1) out.push(two[j++]);
+      else out.push(one[i++]);
+    } else if (i < one.length) out.push(one[i++]);
+    else out.push(two[j++]);
+  }
+  return out;
+}
+
+/** Merges two main-queue lists under a mix mode (Anki `ReviewMix`). */
+function mergeMix<T>(reviews: readonly T[], other: readonly T[], mode: NewMix): T[] {
+  if (mode === 'before') return [...other, ...reviews];
+  if (mode === 'after') return [...reviews, ...other];
+  return intersperse(reviews, other);
+}
+
+/** The gather priority a stored preset reads as (#181); legacy 'random' was exported as random cards. */
+function newGatherOf(conf: DeckConfig): NewGather {
+  const g = conf.newGather ?? 'deck';
+  return g === 'random' ? 'randomCards' : g;
+}
+
 export class Collection {
   cards = new Map<number, Card>();
   notes = new Map<number, Note>();
@@ -173,6 +271,14 @@ export class Collection {
   private cardsByNote = new Map<number, number[]>();
   private cardsByDeck: Map<number, Card[]> | null = null;
   /** Load-balancer due counts by preset and sibling days by note (#176); rebuilt lazily, dropped on card/deck changes. */
+  /**
+   * Bumped by operations that should rebuild a study session's cached
+   * main queue (#181): every transaction except answering a card (and
+   * mark/flag/collapse, which do not change queue membership), plus
+   * undo and remote applies. Anki likewise clears its study queues on
+   * operations other than card answers.
+   */
+  private queueGeneration = 0;
   private loadBalancerCache: {
     today: number;
     countsByConfig: Map<number, number[]>;
@@ -251,6 +357,7 @@ export class Collection {
   // ---------- lifecycle ----------
 
   async load() {
+    this.queueGeneration++;
     const all = await this.persistence.loadAll();
     this.cards.clear();
     this.notes.clear();
@@ -897,6 +1004,9 @@ export class Collection {
     this.op = op;
     try {
       const result = fn();
+      if (op.before.size && !['Answer', 'Mark', 'Unmark', 'Flag', 'Collapse'].includes(label)) {
+        this.queueGeneration++;
+      }
       if (opts.undoable !== false && op.before.size) {
         this.undoStack.push(op);
         if (this.undoStack.length > 30) this.undoStack.shift();
@@ -933,6 +1043,7 @@ export class Collection {
   undo(): UndoEntry | undefined {
     const entry = this.undoStack.pop();
     if (!entry) return undefined;
+    this.queueGeneration++;
     if (entry.intentKey) this.answeredIntents.delete(entry.intentKey);
 
     const createdEvents = [...(entry.before.get('events') ?? [])]
@@ -1034,6 +1145,16 @@ export class Collection {
   }
 
   saveSettings(patch: Partial<Settings>) {
+    // Queue-affecting settings rebuild a study session's cached queue;
+    // cosmetic ones (theme, tutorial flag) do not.
+    if (
+      patch.scheduler !== undefined ||
+      patch.learnAheadMins !== undefined ||
+      patch.newIgnoresReviewLimit !== undefined ||
+      patch.rolloverHour !== undefined
+    ) {
+      this.queueGeneration++;
+    }
     this.settings = { ...this.settings, ...patch };
     this.queuePut('meta', 'settings', { key: 'settings', value: this.settings });
     this.journal('settings', 'settings');
@@ -1185,6 +1306,7 @@ export class Collection {
 
   endRemoteApply() {
     this.applyingRemote = false;
+    this.queueGeneration++;
   }
 
   /**
@@ -1437,7 +1559,10 @@ export class Collection {
     if (applied) {
       // Only a genuine entity change invalidates undo entries; a
       // settings pull, echo or remote, leaves them valid (#154).
-      if (changedEntities) this.undoStack = [];
+      if (changedEntities) {
+        this.undoStack = [];
+        this.queueGeneration++;
+      }
       this.emit();
     }
     return applied;
@@ -2389,16 +2514,164 @@ export class Collection {
     return due === dayStart(dayOf(due, this.settings.rolloverHour), this.settings.rolloverHour);
   }
 
+  /**
+   * Orders gathered new cards for presentation (Anki `sort_new`,
+   * queue/builder/sorting.rs). Input is gather order; 'template' is a
+   * stable sort by template index, so all first-template cards come
+   * before second-template cards with gather order kept inside each
+   * template (#181). Random modes hash by card or note id with the day
+   * as salt, so a rebuilt queue keeps the same approximate order.
+   */
+  private sortNewCards(cards: Card[], conf: DeckConfig): Card[] {
+    const mode = conf.newSort ?? 'template';
+    const today = this.today;
+    switch (mode) {
+      case 'none':
+        return [...cards];
+      case 'template':
+        return [...cards].sort((a, b) => a.ord - b.ord);
+      case 'templateRandom':
+        return [...cards].sort(
+          (a, b) => a.ord - b.ord || cmpBigInt(fnvHash([a.id, today]), fnvHash([b.id, today])),
+        );
+      case 'randomNoteTemplate':
+        return [...cards].sort(
+          (a, b) =>
+            cmpBigInt(fnvHash([a.noteId, today]), fnvHash([b.noteId, today])) || a.ord - b.ord,
+        );
+      case 'randomCard':
+        return [...cards].sort((a, b) => cmpBigInt(fnvHash([a.id, today]), fnvHash([b.id, today])));
+    }
+  }
+
+  /**
+   * Retrievability from the stored FSRS memory state only, as Anki's
+   * `extract_fsrs_retrievability` sees it: no stored state reads as
+   * null (SQLite NULL ordering), and elapsed time runs from the last
+   * review, or from due minus interval when that is not stored.
+   */
+  private storedRetrievability(card: Card): number | null {
+    if (card.stability === undefined) return null;
+    const conf = this.configForCard(card);
+    const w = normalizeWeights(conf.fsrsParams);
+    const elapsedDays = card.lastReview
+      ? Math.max(0, (this.clock() - card.lastReview) / 86_400_000)
+      : Math.max(0, this.today - ((this.dueDay(card) ?? this.today) - card.ivl));
+    return retrievability(w, elapsedDays, card.stability);
+  }
+
+  /**
+   * Review-order comparator (Anki `review_order_sql`,
+   * storage/card/mod.rs): the chosen key, then `fnvhash(id, mod)` as
+   * the universal tie-break, so equal keys come in a stable shuffled
+   * order rather than storage order. Null keys (no stored FSRS state)
+   * sort as SQLite NULLs: first ascending, last descending.
+   */
+  private reviewComparator(deck: Deck, conf: DeckConfig): (a: Card, b: Card) => number {
+    const order = conf.reviewSort ?? 'due';
+    const fsrs = this.settings.scheduler === 'fsrs';
+    const deckOrder = new Map(this.deckAndChildren(deck.id).map((d, i) => [d.id, i]));
+    const dueDay = (c: Card) => this.dueDay(c) ?? 0;
+    const deckIdx = (c: Card) => deckOrder.get(c.odid ?? c.deckId) ?? Number.MAX_SAFE_INTEGER;
+    const nullsFirst = (x: number | null, y: number | null, dir: 1 | -1) => {
+      if (x === null && y === null) return 0;
+      if (x === null) return dir === 1 ? -1 : 1;
+      if (y === null) return dir === 1 ? 1 : -1;
+      return dir * (x - y);
+    };
+    const retrievabilityCache = new Map<number, number | null>();
+    const storedR = (c: Card): number | null => {
+      if (!retrievabilityCache.has(c.id)) retrievabilityCache.set(c.id, this.storedRetrievability(c));
+      return retrievabilityCache.get(c.id)!;
+    };
+    const relativeOverdueness = (c: Card): number | null => {
+      if (fsrs) {
+        const r = storedR(c);
+        if (r !== null) {
+          const conf2 = this.configForCard(c);
+          const decay = normalizeWeights(conf2.fsrsParams)[20];
+          const desired = Math.max(0.0001, conf2.desiredRetention);
+          return -(Math.pow(Math.max(0.0001, r), -1 / decay) - 1) / (Math.pow(desired, -1 / decay) - 1);
+        }
+        // FSRS data missing: Anki falls back to the SM-2 form below,
+        // with elapsed days from due minus interval.
+        const elapsed = Math.max(0, this.today - (dueDay(c) - c.ivl));
+        return -(elapsed + 0.001) / Math.max(1, c.ivl);
+      }
+      return c.ivl === 0 ? null : -(1 + (this.today - dueDay(c) + 0.001) / c.ivl);
+    };
+    const tieCache = new Map<number, bigint>();
+    const tie = (c: Card): bigint => {
+      if (!tieCache.has(c.id)) tieCache.set(c.id, fnvHashSigned([c.id, Math.floor(c.mod / 1000)]));
+      return tieCache.get(c.id)!;
+    };
+    return (a, b) => {
+      let d = 0;
+      switch (order) {
+        case 'due':
+          d = dueDay(a) - dueDay(b);
+          break;
+        case 'dayDeck':
+          d = dueDay(a) - dueDay(b) || deckIdx(a) - deckIdx(b);
+          break;
+        case 'deckDay':
+          d = deckIdx(a) - deckIdx(b) || dueDay(a) - dueDay(b);
+          break;
+        case 'ivlAsc':
+          d = a.ivl - b.ivl;
+          break;
+        case 'ivlDesc':
+          d = b.ivl - a.ivl;
+          break;
+        case 'easeAsc':
+          // Lowest ease first; under FSRS that is highest difficulty.
+          d = fsrs
+            ? nullsFirst(a.difficulty ?? null, b.difficulty ?? null, -1)
+            : a.ease - b.ease;
+          break;
+        case 'easeDesc':
+          d = fsrs
+            ? nullsFirst(a.difficulty ?? null, b.difficulty ?? null, 1)
+            : b.ease - a.ease;
+          break;
+        case 'retrievabilityAsc':
+          d = fsrs
+            ? nullsFirst(storedR(a), storedR(b), 1)
+            : dueDay(a) - dueDay(b);
+          break;
+        case 'retrievabilityDesc':
+          d = fsrs
+            ? nullsFirst(storedR(a), storedR(b), -1)
+            : dueDay(a) - dueDay(b);
+          break;
+        case 'relativeOverdueness':
+          d = nullsFirst(relativeOverdueness(a), relativeOverdueness(b), 1);
+          break;
+        case 'added':
+          d = a.noteId - b.noteId || a.ord - b.ord;
+          break;
+        case 'reverseAdded':
+          d = b.noteId - a.noteId || a.ord - b.ord;
+          break;
+        case 'random':
+          d = 0;
+          break;
+      }
+      if (d !== 0 && Number.isFinite(d)) return d;
+      return cmpBigInt(tie(a), tie(b));
+    };
+  }
+
   private gather(deck: Deck, memo: Map<number, Gathered>, session?: StudySession): Gathered {
     const cached = memo.get(deck.id);
     if (cached) return cached;
     const today = this.today;
-    const now = this.clock();
     const dayEnd = this.dayStart(today + 1);
     const conf = this.configFor(deck.id);
     const own = this.deckCardIndex().get(deck.id) ?? [];
     let news: Card[] = [];
     let reviews: Card[] = [];
+    let dayLearn: Card[] = [];
     let learn: Card[] = [];
 
     if (deck.dyn && !deck.dyn.reschedule) {
@@ -2415,7 +2688,13 @@ export class Collection {
       // position in `due` (#179).
       news.sort((a, b) => a.due - b.due);
       reviews.sort((a, b) => a.due - b.due);
-      const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isGatheredLearning(c)) };
+      const r = {
+        news,
+        newsGather: news,
+        reviews,
+        learn,
+        dayLearn: reviews.filter((c) => this.isGatheredLearning(c)),
+      };
       memo.set(deck.id, r);
       return r;
     }
@@ -2435,101 +2714,146 @@ export class Collection {
       } else if (this.isDayLearning(c)) {
         // Day-learning joins the main queue when due today or overdue
         // (in a filtered deck, whenever it was gathered into it).
-        if (dayOf(this.effectiveDue(c), this.settings.rolloverHour) <= today || (deck.dyn && c.odid !== undefined)) reviews.push(c);
+        if (dayOf(this.effectiveDue(c), this.settings.rolloverHour) <= today || (deck.dyn && c.odid !== undefined)) {
+          if (deck.dyn) reviews.push(c);
+          else dayLearn.push(c);
+        }
       } else if (c.due < dayEnd) learn.push(c);
     }
-    const hash = (id: number) => ((Math.imul(id | 0, 2654435761) ^ today) >>> 0) % 1000003;
-    if (conf.newOrder === 'random' && !deck.dyn) news.sort((a, b) => hash(a.id) - hash(b.id));
-    else if (!deck.dyn) news.sort((a, b) => a.due - b.due || a.ord - b.ord);
+
+    // New-card gather order within this deck (Anki gathering.rs): by
+    // position, except the random-notes priorities, which shuffle notes
+    // within the deck with siblings consecutive. Random-cards and the
+    // position priorities order the whole pool below.
+    const gatherMode = newGatherOf(conf);
+    const salt = Math.imul(today, 2654435761) >>> 0;
+    if (!deck.dyn && (gatherMode === 'deckRandomNotes' || gatherMode === 'randomNotes')) {
+      news.sort(
+        (a, b) => cmpBigInt(fnvHashSigned([a.noteId, salt]), fnvHashSigned([b.noteId, salt])) || a.ord - b.ord,
+      );
+    } else if (!deck.dyn) {
+      news.sort((a, b) => a.due - b.due || a.ord - b.ord);
+    }
 
     for (const child of this.childDecks(deck)) {
       const g = this.gather(child, memo, session);
-      news = news.concat(g.news);
-      reviews = reviews.concat(g.reviews);
+      news = news.concat(g.newsGather);
+      // A filtered child's day-learning sits inside its reviews list;
+      // split it back out so it is not counted or served twice.
+      const childDay = new Set(g.dayLearn.map((c) => c.id));
+      reviews = reviews.concat(child.dyn ? g.reviews.filter((c) => !childDay.has(c.id)) : g.reviews);
+      dayLearn = dayLearn.concat(g.dayLearn);
       learn = learn.concat(g.learn);
     }
-    if (!deck.dyn) {
-      // Shuffles are keyed by card id and day, so the order is stable within a day.
-      if (conf.newGather === 'random') news.sort((a, b) => hash(a.id) - hash(b.id));
-      // Reviews carry a due day; day-learning a day-start timestamp.
-      // Compare both by due day so the two mix in due order.
-      const dueDay = (c: Card) => this.dueDay(c) ?? 0;
-      if (conf.reviewSort === 'random') reviews.sort((a, b) => hash(a.id) - hash(b.id));
-      else reviews.sort((a, b) => dueDay(a) - dueDay(b) || hash(a.id) - hash(b.id));
-    }
-    learn.sort((a, b) => a.due - b.due);
+
     if (deck.dyn) {
       // Presentation follows the order chosen at rebuild, stored as the
-      // position in `due` (#179); nextCard/upNext merge the two lists
-      // by that position.
+      // position in `due` (#179); the main queue merges the two lists
+      // by that position. Day-learning from a normal subdeck joins the
+      // reviews list, where filtered day-learning already sits.
+      reviews = reviews.concat(dayLearn);
       news.sort((a, b) => a.due - b.due);
       reviews.sort((a, b) => a.due - b.due);
+      learn.sort((a, b) => a.due - b.due);
+      const r = {
+        news,
+        newsGather: news,
+        reviews,
+        learn,
+        dayLearn: reviews.filter((c) => this.isDayLearning(c) || this.isGatheredLearning(c)),
+      };
+      memo.set(deck.id, r);
+      return r;
     }
 
-    if (!deck.dyn) {
-      const t = this.deckToday(deck);
-      const revLeft = Math.max(0, conf.revPerDay - t.revDone + t.revExtra);
-      // Sibling burying at queue build, as in Anki: gathering runs
-      // intraday learning, day-learning, review, then new. The first
-      // sibling gathered registers its deck's bury mode (later siblings
-      // OR theirs in); a later sibling is excluded when the mode
-      // registered before it buries its queue, and excluded siblings do
-      // not consume the daily limits, so replacements enter in their
-      // place. Cards past a limit are not gathered and register nothing.
-      // Selection follows gathering order (day-learning before reviews
-      // against the review limit); the lists keep their sorted order
-      // for presentation.
-      const seen = new Map<number, { buryNew: boolean; buryReview: boolean; buryInterday: boolean }>();
-      const register = (c: Card) => {
-        const prev = seen.get(c.noteId);
-        // Snapshot before OR-ing this card's own mode in: a card buries
-        // future siblings, never itself. Anki's
-        // get_and_update_bury_mode_for_note likewise returns a copy
-        // made before updating the entry.
-        const before = prev ? { ...prev } : undefined;
-        const mode = this.configForCard(c);
-        if (prev) {
-          prev.buryNew ||= mode.buryNew;
-          prev.buryReview ||= mode.buryReview;
-          prev.buryInterday ||= mode.buryInterday;
-        } else {
-          seen.set(c.noteId, { buryNew: mode.buryNew, buryReview: mode.buryReview, buryInterday: mode.buryInterday });
-        }
-        return before;
-      };
-      for (const c of learn) register(c);
-      const selected = new Set<number>();
-      let revCount = 0;
-      const dueInGatherOrder = [
-        ...reviews.filter((c) => this.isDayLearning(c)),
-        ...reviews.filter((c) => !this.isDayLearning(c)),
-      ];
-      for (const c of dueInGatherOrder) {
-        if (revCount >= revLeft) break;
-        const prev = register(c);
-        const bury = prev && (this.isDayLearning(c) ? prev.buryInterday : prev.buryReview);
-        if (!bury) {
-          selected.add(c.id);
-          revCount++;
-        }
-      }
-      reviews = reviews.filter((c) => selected.has(c.id));
-      let newLeft = Math.max(0, conf.newPerDay - t.newDone + t.newExtra);
-      if (!this.settings.newIgnoresReviewLimit) newLeft = Math.min(newLeft, Math.max(0, revLeft - reviews.length));
-      selected.clear();
-      let newCount = 0;
-      for (const c of news) {
-        if (newCount >= newLeft) break;
-        const prev = register(c);
-        if (!prev?.buryNew) {
-          selected.add(c.id);
-          newCount++;
-        }
-      }
-      news = news.filter((c) => selected.has(c.id));
+    // Pool-wide gather priorities reorder across subdecks; 'deck' and
+    // 'deckRandomNotes' keep the deck-by-deck concatenation above
+    // (preorder: this deck, then each subdeck subtree in name order).
+    switch (gatherMode) {
+      case 'lowestPosition':
+        news.sort((a, b) => a.due - b.due || a.ord - b.ord);
+        break;
+      case 'highestPosition':
+        news.sort((a, b) => b.due - a.due || a.ord - b.ord);
+        break;
+      case 'randomNotes':
+        news.sort(
+          (a, b) => cmpBigInt(fnvHashSigned([a.noteId, salt]), fnvHashSigned([b.noteId, salt])) || a.ord - b.ord,
+        );
+        break;
+      case 'randomCards':
+        news.sort((a, b) => cmpBigInt(fnvHashSigned([a.id, salt]), fnvHashSigned([b.id, salt])));
+        break;
+      default:
+        break;
     }
-    void now;
-    const r = { news, reviews, learn, dayLearn: reviews.filter((c) => this.isDayLearning(c) || this.isGatheredLearning(c)) };
+    const cmpReview = this.reviewComparator(deck, conf);
+    reviews.sort(cmpReview);
+    dayLearn.sort(cmpReview);
+    // Intraday learning: previously-attempted cards first, then due
+    // time (Anki LearningQueueEntry::cmp_by_reps_then_due).
+    learn.sort((a, b) => Number(a.reps === 0) - Number(b.reps === 0) || a.due - b.due);
+
+    const t = this.deckToday(deck);
+    const revLeft = Math.max(0, conf.revPerDay - t.revDone + t.revExtra);
+    // Sibling burying at queue build, as in Anki: gathering runs
+    // intraday learning, day-learning, review, then new. The first
+    // sibling gathered registers its deck's bury mode (later siblings
+    // OR theirs in); a later sibling is excluded when the mode
+    // registered before it buries its queue, and excluded siblings do
+    // not consume the daily limits, so replacements enter in their
+    // place. Cards past a limit are not gathered and register nothing.
+    // Selection follows gathering order (day-learning before reviews
+    // against the review limit, new cards in gather order); the lists
+    // keep their sorted order for presentation.
+    const seen = new Map<number, { buryNew: boolean; buryReview: boolean; buryInterday: boolean }>();
+    const register = (c: Card) => {
+      const prev = seen.get(c.noteId);
+      // Snapshot before OR-ing this card's own mode in: a card buries
+      // future siblings, never itself. Anki's
+      // get_and_update_bury_mode_for_note likewise returns a copy
+      // made before updating the entry.
+      const before = prev ? { ...prev } : undefined;
+      const mode = this.configForCard(c);
+      if (prev) {
+        prev.buryNew ||= mode.buryNew;
+        prev.buryReview ||= mode.buryReview;
+        prev.buryInterday ||= mode.buryInterday;
+      } else {
+        seen.set(c.noteId, { buryNew: mode.buryNew, buryReview: mode.buryReview, buryInterday: mode.buryInterday });
+      }
+      return before;
+    };
+    for (const c of learn) register(c);
+    const selected = new Set<number>();
+    let revCount = 0;
+    for (const c of [...dayLearn, ...reviews]) {
+      if (revCount >= revLeft) break;
+      const prev = register(c);
+      const bury = prev && (this.isDayLearning(c) ? prev.buryInterday : prev.buryReview);
+      if (!bury) {
+        selected.add(c.id);
+        revCount++;
+      }
+    }
+    reviews = reviews.filter((c) => selected.has(c.id));
+    dayLearn = dayLearn.filter((c) => selected.has(c.id));
+    let newLeft = Math.max(0, conf.newPerDay - t.newDone + t.newExtra);
+    if (!this.settings.newIgnoresReviewLimit) {
+      newLeft = Math.min(newLeft, Math.max(0, revLeft - reviews.length - dayLearn.length));
+    }
+    selected.clear();
+    let newCount = 0;
+    for (const c of news) {
+      if (newCount >= newLeft) break;
+      const prev = register(c);
+      if (!prev?.buryNew) {
+        selected.add(c.id);
+        newCount++;
+      }
+    }
+    const newsGather = news.filter((c) => selected.has(c.id));
+    const r = { news: this.sortNewCards(newsGather, conf), newsGather, reviews, learn, dayLearn };
     memo.set(deck.id, r);
     return r;
   }
@@ -2547,14 +2871,109 @@ export class Collection {
     return {
       new: g.news.length,
       learn: intraday + g.dayLearn.length,
-      review: g.reviews.length - g.dayLearn.length,
+      // In a filtered deck day-learning sits inside `reviews`; in a
+      // normal deck it is its own list.
+      review: deck.dyn ? g.reviews.length - g.dayLearn.length : g.reviews.length,
     };
+  }
+
+  /**
+   * Builds the session's cached main queue from a fresh gather (#181):
+   * day-learning merges with reviews under the interday mix, then new
+   * cards merge under the new/review mix, both with Anki's intersperser
+   * spacing fixed at build time. A filtered deck is one queue in
+   * rebuild position order instead (#179).
+   */
+  private buildMainQueue(deck: Deck, g: Gathered): { id: number; queue: QueueKind }[] {
+    if (deck.dyn) {
+      const entries = [
+        ...g.news.map((c) => ({ id: c.id, queue: 'new' as QueueKind, due: c.due })),
+        ...g.reviews.map((c) => ({
+          id: c.id,
+          queue: (this.isDayLearning(c) || this.isGatheredLearning(c) ? 'learn' : 'review') as QueueKind,
+          due: c.due,
+        })),
+      ];
+      entries.sort((a, b) => a.due - b.due);
+      return entries.map(({ id, queue }) => ({ id, queue }));
+    }
+    const conf = this.configFor(deck.id);
+    const withDay = mergeMix(
+      g.reviews.map((c) => ({ id: c.id, queue: 'review' as QueueKind })),
+      g.dayLearn.map((c) => ({ id: c.id, queue: 'learn' as QueueKind })),
+      conf.interdayMix ?? 'mix',
+    );
+    return mergeMix(
+      withDay,
+      g.news.map((c) => ({ id: c.id, queue: 'new' as QueueKind })),
+      conf.newMix,
+    );
+  }
+
+  /** The session queue, rebuilt when stale (day rollover or a queue-affecting operation). */
+  private ensureQueue(session: StudySession, deck: Deck, g: Gathered): NonNullable<StudySession['queue']> {
+    const q = session.queue;
+    if (!q || q.generation !== this.queueGeneration || q.day !== this.today) {
+      session.queue = {
+        generation: this.queueGeneration,
+        day: this.today,
+        entries: this.buildMainQueue(deck, g),
+        index: 0,
+      };
+    }
+    return session.queue!;
+  }
+
+  /**
+   * Whether a cached main-queue entry can still be served. Answered,
+   * buried, suspended, deleted, or moved cards drop out permanently;
+   * replacements do not enter until the queue is rebuilt (#181).
+   */
+  private queueEntryEligible(deck: Deck, subtree: Set<number>, entry: { id: number; queue: QueueKind }): boolean {
+    const card = this.cards.get(entry.id);
+    if (!card || card.suspended || card.buried) return false;
+    if (deck.dyn) {
+      if (card.deckId !== deck.id) return false;
+    } else if (!subtree.has(card.deckId) || card.odid !== undefined) return false;
+    switch (entry.queue) {
+      case 'new':
+        return card.state === CardState.New;
+      case 'review':
+        return (
+          card.state === CardState.Review &&
+          (deck.dyn ? card.odid !== undefined || !deck.dyn.reschedule : this.effectiveDue(card) <= this.today)
+        );
+      case 'learn':
+        // A day-learning card answered Again into a future day must
+        // drop out, not re-serve from the cached queue.
+        return (
+          this.isGatheredLearning(card) ||
+          (this.isDayLearning(card) &&
+            dayOf(this.effectiveDue(card), this.settings.rolloverHour) <= this.today)
+        );
+    }
   }
 
   counts(deckId: number, session?: StudySession): Counts {
     const deck = this.decks.get(deckId);
     if (!deck) return { new: 0, learn: 0, review: 0 };
-    return this.countsOf(deck, this.gather(deck, new Map(), session));
+    const g = this.gather(deck, new Map(), session);
+    if (!session || session.deckId !== deckId) return this.countsOf(deck, g);
+    // In a study session the shown counts come from the cached queue,
+    // as in Anki, so a replacement card that will not be served this
+    // session is not counted either (#181). Intraday learning is fresh.
+    const q = this.ensureQueue(session, deck, g);
+    const subtree = new Set(this.deckAndChildren(deckId).map((d) => d.id));
+    const out: Counts = { new: 0, learn: 0, review: 0 };
+    for (let i = q.index; i < q.entries.length; i++) {
+      const entry = q.entries[i];
+      if (session.previewHold.has(entry.id)) continue;
+      if (this.queueEntryEligible(deck, subtree, entry)) out[entry.queue]++;
+    }
+    const aheadUntil = this.clock() + this.settings.learnAheadMins * 60_000;
+    out.learn +=
+      deck.dyn && !deck.dyn.reschedule ? g.learn.length : g.learn.filter((c) => c.due <= aheadUntil).length;
+    return out;
   }
 
   deckTree(): DeckNode[] {
@@ -2588,32 +3007,34 @@ export class Collection {
   nextCard(session: StudySession): NextCard {
     const deck = this.decks.get(session.deckId);
     if (!deck) return { kind: 'done' };
+    if (session.queue && session.queue.day !== this.today) this.checkDayRollover();
     const now = this.clock();
-    const { news, reviews, learn } = this.gather(deck, new Map(), session);
+    const g = this.gather(deck, new Map(), session);
+    const { learn } = g;
     const notLast = (list: Card[]) =>
       list.length > 1 && list[0].id === session.lastCardId ? list[1] : list[0];
 
     const dueLearn = learn.filter((c) => c.due <= now);
     if (dueLearn.length) return { kind: 'card', card: this.cards.get(notLast(dueLearn).id)!, queue: 'learn' };
 
-    const conf = this.configFor(deck.id);
-    if (news.length || reviews.length) {
-      let pickNew: boolean;
-      if (!reviews.length) pickNew = true;
-      else if (!news.length) pickNew = false;
-      else if (deck.dyn) {
-        // One queue in rebuild position order (#179), not the home
-        // deck's new/review mix.
-        pickNew = news[0].due < reviews[0].due;
-      } else if (conf.newMix === 'before') pickNew = true;
-      else if (conf.newMix === 'after') pickNew = false;
-      else {
-        const every = (reviews.length + news.length) / news.length;
-        pickNew = session.sinceNew + 1 >= every;
-      }
-      const card = pickNew ? news[0] : reviews[0];
-      const queue = pickNew ? 'new' : this.isDayLearning(card) || this.isGatheredLearning(card) ? 'learn' : 'review';
-      return { kind: 'card', card: this.cards.get(card.id)!, queue };
+    // Serve the cached main queue in build order (#181). Permanently
+    // ineligible head entries (answered, buried, suspended, deleted)
+    // are dropped; a preview card held back after Again is skipped
+    // for now and served from the learn list when its hold expires.
+    const q = this.ensureQueue(session, deck, g);
+    const subtree = new Set(this.deckAndChildren(deck.id).map((d) => d.id));
+    while (
+      q.index < q.entries.length &&
+      !session.previewHold.has(q.entries[q.index].id) &&
+      !this.queueEntryEligible(deck, subtree, q.entries[q.index])
+    ) {
+      q.index++;
+    }
+    for (let i = q.index; i < q.entries.length; i++) {
+      const entry = q.entries[i];
+      if (session.previewHold.has(entry.id)) continue;
+      if (!this.queueEntryEligible(deck, subtree, entry)) continue;
+      return { kind: 'card', card: this.cards.get(entry.id)!, queue: entry.queue };
     }
 
     const ahead = learn.filter((c) => c.due <= now + this.settings.learnAheadMins * 60_000);
@@ -2679,57 +3100,33 @@ export class Collection {
   }
 
   /**
-   * First `limit` cards in the order the study session would serve them,
-   * for the deck detail "Up next" list. Replays nextCard's pick order over
-   * copies of the gathered queues (due intraday learning first, then
-   * new/main queue by the deck's new-mix setting, then learn-ahead),
-   * without starting a
-   * session or answering anything, so the preview never disturbs the
-   * real queue.
+   * First `limit` cards in the order a study session would serve them,
+   * for the deck detail "Up next" list: due intraday learning first,
+   * then the main queue as it would be built (#181: template-sorted
+   * new cards interspersed with reviews and day-learning), then
+   * learn-ahead. Builds the queue order without starting a session or
+   * answering anything, so the preview never disturbs the real queue.
    */
-  upNext(deckId: number, limit: number): { card: Card; queue: 'new' | 'learn' | 'review' }[] {
+  upNext(deckId: number, limit: number): { card: Card; queue: QueueKind }[] {
     const deck = this.decks.get(deckId);
     if (!deck) return [];
     const now = this.clock();
-    const { news, reviews, learn } = this.gather(deck, new Map());
-    const newQ = [...news];
-    const revQ = [...reviews];
-    const learnQ = learn.filter((c) => c.due <= now);
-    const aheadQ = learn.filter((c) => c.due > now && c.due <= now + this.settings.learnAheadMins * 60_000);
-    const conf = this.configFor(deck.id);
-    const out: { card: Card; queue: 'new' | 'learn' | 'review' }[] = [];
-    let sinceNew = 0;
-    while (out.length < limit) {
-      if (learnQ.length) {
-        out.push({ card: learnQ.shift()!, queue: 'learn' });
-        continue;
+    const g = this.gather(deck, new Map());
+    const out: { card: Card; queue: QueueKind }[] = [];
+    for (const c of g.learn) {
+      if (out.length >= limit) return out;
+      if (c.due <= now) out.push({ card: c, queue: 'learn' });
+    }
+    for (const entry of this.buildMainQueue(deck, g)) {
+      if (out.length >= limit) return out;
+      const card = this.cards.get(entry.id);
+      if (card) out.push({ card, queue: entry.queue });
+    }
+    for (const c of g.learn) {
+      if (out.length >= limit) return out;
+      if (c.due > now && c.due <= now + this.settings.learnAheadMins * 60_000) {
+        out.push({ card: c, queue: 'learn' });
       }
-      if (newQ.length || revQ.length) {
-        let pickNew: boolean;
-        if (!revQ.length) pickNew = true;
-        else if (!newQ.length) pickNew = false;
-        else if (deck.dyn) pickNew = newQ[0].due < revQ[0].due;
-        else if (conf.newMix === 'before') pickNew = true;
-        else if (conf.newMix === 'after') pickNew = false;
-        else {
-          const every = (revQ.length + newQ.length) / newQ.length;
-          pickNew = sinceNew + 1 >= every;
-        }
-        if (pickNew) {
-          sinceNew = 0;
-          out.push({ card: newQ.shift()!, queue: 'new' });
-        } else {
-          sinceNew++;
-          const card = revQ.shift()!;
-          out.push({ card, queue: this.isDayLearning(card) || this.isGatheredLearning(card) ? 'learn' : 'review' });
-        }
-        continue;
-      }
-      if (aheadQ.length) {
-        out.push({ card: aheadQ.shift()!, queue: 'learn' });
-        continue;
-      }
-      break;
     }
     return out;
   }
@@ -3247,6 +3644,21 @@ export class Collection {
     });
   }
 
+  /**
+   * Position for a newly generated note's cards (#181): the next
+   * sequential position, or, under the preset's random insertion order,
+   * a deterministic random position in Anki's range
+   * `1..max(1000, nextPosition)` (notetype/cardgen.rs
+   * `random_position`, seeded by the next position). Siblings share
+   * the position, as in Anki.
+   */
+  private insertPosition(deckId: number): number {
+    const next = this.nextNewPosition();
+    if (this.configFor(deckId).newOrder !== 'random') return next;
+    const range = Math.max(1000, next) - 1;
+    return 1 + Number(fnvHash([next]) % BigInt(range));
+  }
+
   nextNewPosition(): number {
     let max = 0;
     for (const c of this.cards.values()) {
@@ -3352,7 +3764,7 @@ export class Collection {
         mod: now,
       };
       this.put('notes', note);
-      const pos = this.nextNewPosition();
+      const pos = this.insertPosition(deckId);
       for (const ord of ords) this.put('cards', this.newCard(note.id, deckId, ord, pos));
       return note;
     });
@@ -3399,7 +3811,7 @@ export class Collection {
     let pos = 0;
     for (const ord of cardOrdinals(nt, note.fields)) {
       if (have.has(ord)) continue;
-      if (!pos) pos = this.nextNewPosition();
+      if (!pos) pos = this.insertPosition(target);
       this.put('cards', this.newCard(note.id, target, ord, pos));
     }
   }

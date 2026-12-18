@@ -181,7 +181,7 @@ subdecks has already consumed a slot in its own deck's limit and no
 replacement is pulled up from that deck, where Anki's single gather
 would fill the slot. Selection follows gathering order, so
 day-learning takes review-limit slots before reviews; presentation
-still mixes day-learning with reviews by due day. Filtered decks do
+intersperses day-learning with reviews (#181). Filtered decks do
 not apply queue-build burying. At answer time
 (`Collection.burySiblings`), queues gathered earlier than the answered
 card's queue are excluded: answering a new card buries only new
@@ -193,6 +193,55 @@ siblings never are. The bury defaults are all off, as in Anki; that
 only seeds new profiles and presets, so stored presets keep their
 values. Coverage: the `sibling burying (#178)` block in
 `tests/collection.test.ts`.
+
+## Queue order and mix spacing (#181)
+
+New-card order, mix spacing, and the review-order options match
+Anki's defaults and option sets (deckconfig defaults gather=Deck,
+sort=Template, review order=Day, new and interday mix=MixWithReviews;
+`queue/builder/gathering.rs`, `sorting.rs`, `intersperser.rs`;
+`storage/card/mod.rs` `review_order_sql`). Gathering runs deck by
+deck in preorder, by position within a deck, and daily limits and
+sibling-bury registration apply in gather order; only then does the
+new-card sort order the survivors for presentation, so the default
+template sort puts every first-template card before second-template
+cards without changing which cards the limit selected. All five
+new-card sort orders, all six gather priorities, all thirteen review
+orders, and the interday-learning mix are exposed per preset,
+imported and exported in both the legacy JSON and modern protobuf
+deck-config forms. Review-order tie-breaks use Anki's
+`fnvhash(id, mod)`; retrievability orders read the stored FSRS memory
+state only and fall back to due order under SM-2, as in Anki. Random
+insertion order assigns a shared random position per note in Anki's
+`1..max(1000, next)` range instead of shuffling the queue.
+
+Mix spacing is Anki's intersperser with the ratio
+`(reviews + 1) / (other + 1)` fixed when the main queue is built:
+10 reviews + 1 new card serves the new card after 5 reviews. The
+main queue is cached in the study session and served in build
+order; answered, buried, suspended, or deleted entries drop out and
+replacement cards freed by answer-time sibling burying do not enter
+mid-session. Intraday (re)learning is still served fresh when due.
+The queue rebuilds on day rollover and on non-answer operations
+(custom study, unbury, filtered rebuild, undo, remote sync applies),
+mirroring Anki clearing its study queues outside card answers;
+session counts come from the cached queue. Stored presets predating
+these fields are not rewritten: absent fields read as the Anki
+defaults, and the legacy stored gather value `random` reads as
+random cards, which is what the exporter always wrote for it.
+
+Two approximations remain. Gathering is recursive per deck, so each
+deck's order options apply to its subtree pool, where Anki reads the
+sort options from the studied root deck only; with one preset across
+the tree the orders agree. And the random orders hash local numeric
+IDs with the day number as salt, where Anki hashes its own IDs with
+days since collection creation, so the exact shuffle differs while
+staying stable within a day and across queue rebuilds. Queue order
+is presentation only: it changes no scheduler outcome for a given
+card, rating, and pinned inputs, so the pinned scheduler version
+does not move and review-event replay is unaffected. Coverage:
+`tests/queue-order.test.ts`, plus order-option round trips in
+`tests/apkg.test.ts` and `tests/colpkg-export.test.ts`.
 
 ## Load balancer and easy days (#176)
 

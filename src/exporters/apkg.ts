@@ -27,8 +27,12 @@ import {
   type Deck,
   type DeckConfig,
   type FilteredOrder,
+  NEW_GATHER_BY_ANKI,
+  NEW_MIX_BY_ANKI,
+  NEW_SORT_BY_ANKI,
   type Note,
   type Notetype,
+  REVIEW_SORT_BY_ANKI,
   type Revlog,
 } from '../core/types';
 import { getSql } from '../importers/sqljs';
@@ -597,12 +601,15 @@ function dconfJson(c: DeckConfig): Record<string, unknown> {
       mult: c.lapseMult,
     },
     dyn: false,
-    newMix: c.newMix === 'after' ? 1 : c.newMix === 'before' ? 2 : 0,
+    newMix: NEW_MIX_BY_ANKI.indexOf(c.newMix),
     newPerDayMinimum: 0,
-    interdayLearningMix: 0,
-    reviewOrder: c.reviewSort === 'random' ? 8 : 0,
-    newSortOrder: 0,
-    newGatherPriority: c.newGather === 'random' ? 4 : 0,
+    interdayLearningMix: NEW_MIX_BY_ANKI.indexOf(c.interdayMix ?? 'mix'),
+    reviewOrder: REVIEW_SORT_BY_ANKI.indexOf(c.reviewSort ?? 'due'),
+    newSortOrder: NEW_SORT_BY_ANKI.indexOf(c.newSort ?? 'template'),
+    // Legacy stored 'random' was always exported as random cards (4).
+    newGatherPriority: NEW_GATHER_BY_ANKI.indexOf(
+      c.newGather === 'random' ? 'randomCards' : (c.newGather ?? 'deck'),
+    ),
     buryInterdayLearning: !!c.buryInterday,
     desiredRetention: c.desiredRetention,
     // Anki writes the historical retention as `sm2Retention`; the app's

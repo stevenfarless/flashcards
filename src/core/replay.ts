@@ -54,7 +54,11 @@ function sameSchedulingState(a: Card, b: Card): boolean {
 function applySnapshot(local: Card, snapshot: Card, homeDeckId: number): Card {
   const next = { ...local, deckId: homeDeckId, mod: snapshot.mod };
   for (const field of SCHEDULING_FIELDS) {
-    (next as unknown as Record<string, unknown>)[field] = snapshot[field];
+    // Optional fields (stability, difficulty, lastReview, buriedDay) must
+    // be absent, not present-with-undefined, when the snapshot has no
+    // value for them (#149, #199).
+    if (snapshot[field] === undefined) delete (next as unknown as Record<string, unknown>)[field];
+    else (next as unknown as Record<string, unknown>)[field] = snapshot[field];
   }
   delete next.odid;
   delete next.odue;

@@ -29,6 +29,7 @@ const T0 = new Date(2026, 9, 29, 12, 0, 0).getTime();
 let root: HTMLElement;
 let now = T0;
 let toasts: string[] = [];
+let spyRoot: HTMLElement;
 
 function ToastSpy() {
   const [state] = useToast();
@@ -46,7 +47,7 @@ beforeEach(async () => {
   root = document.createElement('div');
   document.body.appendChild(root);
   // ToastSpy needs a live mount; attach it to the body instead.
-  const spyRoot = document.createElement('div');
+  spyRoot = document.createElement('div');
   spyRoot.id = 'toast-spy';
   document.body.appendChild(spyRoot);
   render(h(ToastSpy, {}), spyRoot);
@@ -55,7 +56,11 @@ beforeEach(async () => {
 afterEach(() => {
   render(null, root);
   root.remove();
-  document.querySelector('#toast-spy')?.remove();
+  // Unmount, not just remove: ToastSpy's useToast effect subscribes to
+  // the toast bus, and a leaked mount keeps receiving toasts (and
+  // scheduling effect flushes) after the test ends (issue #201).
+  render(null, spyRoot);
+  spyRoot.remove();
   document.body.querySelectorAll('.backdrop').forEach((el) => el.remove());
   document.body.querySelectorAll('.tour-bubble, .tour-spotlight, .tour-blocker').forEach((el) => el.remove());
   stubCardHeight = null;

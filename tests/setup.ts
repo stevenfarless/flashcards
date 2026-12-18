@@ -12,9 +12,12 @@ import { afterAll, vi } from 'vitest';
 // Drain pending effect flushes once per file, in afterAll, while the
 // environment is still alive. The wait must outlast the 35ms fallback
 // plus the flush macrotask; an effect that setStates can schedule a
-// further render/effect cycle, so allow several cycles. Timers fire
-// in expiry order, so a flush scheduled before this wait starts runs
-// before the wait ends, regardless of CI load.
+// further render/effect cycle, so allow several cycles. This is a
+// wide margin over one cycle, not a proof: the flush is a second
+// timer hop armed when the first fires, so an event-loop stall
+// longer than the whole wait could still let the drain resolve
+// first. The pending queue is not observable, so a bounded wait is
+// the available mechanism; it removes the race at any plausible load.
 //
 // Node-environment files have no window and nothing to drain. Files
 // that end with fake timers installed cannot drain by waiting; none

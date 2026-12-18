@@ -139,6 +139,15 @@ export interface Deck {
   /** Deck colour, one of the new-deck sheet swatches. Unset decks use the
    * colour derived from the id (deckColor), so old decks keep their look. */
   color?: string;
+  /**
+   * Deck-specific desired-retention override as a fraction (Anki
+   * `Deck.Normal.desired_retention`, proto field 10; schema-11 JSON
+   * carries it as an integer percent). Absent inherits the preset's
+   * `desiredRetention`; answering uses the home deck's override first,
+   * as Anki's `effective_desired_retention` does (#183). Filtered decks
+   * never carry one: their cards schedule by the home deck.
+   */
+  desiredRetention?: number;
   description?: string;
   collapsed?: boolean;
   dyn?: FilteredSpec;

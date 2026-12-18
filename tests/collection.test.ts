@@ -1358,3 +1358,86 @@ describe('learnAhead migration sync journaling (#130)', () => {
     expect(col.syncJournal.has('settings:settings')).toBe(false);
   });
 });
+
+describe('per-deck desired-retention override (#183)', () => {
+  async function reviewCard() {
+    const { col, deck, parent } = await make(1);
+    const card = [...col.cards.values()][0];
+    col.bulk('seed review card', (api) =>
+      api.putCard({
+        ...card,
+        state: CardState.Review,
+        ivl: 30,
+        ease: 2.5,
+        reps: 5,
+        due: col.today,
+        stability: 30,
+        difficulty: 5,
+        lastReview: T0 - 30 * 86_400_000,
+      }),
+    );
+    return { col, deck, parent, card: col.cards.get(card.id)! };
+  }
+
+  it('inherits the preset by default and ignores ancestor overrides', async () => {
+    const { col, deck, parent } = await reviewCard();
+    expect(col.effectiveDesiredRetention(deck.id)).toBe(0.9);
+    col.setDeckDesiredRetention(parent.id, 0.8);
+    // Only the home deck itself is consulted, never an ancestor.
+    expect(col.effectiveDesiredRetention(deck.id)).toBe(0.9);
+    expect(col.effectiveDesiredRetention(parent.id)).toBe(0.8);
+  });
+
+  it('override wins in previews and answering, and is pinned in the event', async () => {
+    const { col, deck, card } = await reviewCard();
+    const inheritIvl = col.previews(card)![3].card.ivl;
+    col.setDeckDesiredRetention(deck.id, 0.8);
+    expect(col.effectiveDesiredRetention(deck.id)).toBe(0.8);
+    // The preset itself is untouched.
+    expect(col.configFor(deck.id).desiredRetention).toBe(0.9);
+    // Lower retention schedules further out.
+    const overrideIvl = col.previews(card)![3].card.ivl;
+    expect(overrideIvl).toBeGreaterThan(inheritIvl);
+    await col.answer(card.id, 3, 1000);
+    expect(col.cards.get(card.id)!.ivl).toBe(overrideIvl);
+    // Replay pins the effective value in the event conf, so a later
+    // override change cannot rewrite this answer.
+    const event = [...col.events.values()].find((e) => e.cardUid === card.uid)!;
+    expect(event.sched!.conf.desiredRetention).toBe(0.8);
+  });
+
+  it('clearing restores inherit and removes the key', async () => {
+    const { col, deck, card } = await reviewCard();
+    const inheritIvl = col.previews(card)![3].card.ivl;
+    col.setDeckDesiredRetention(deck.id, 0.8);
+    col.setDeckDesiredRetention(deck.id, undefined);
+    expect('desiredRetention' in col.decks.get(deck.id)!).toBe(false);
+    expect(col.effectiveDesiredRetention(deck.id)).toBe(0.9);
+    expect(col.previews(card)![3].card.ivl).toBe(inheritIvl);
+  });
+
+  it('a card in a filtered deck schedules by its home deck override', async () => {
+    const { col, deck, card } = await reviewCard();
+    col.setDeckDesiredRetention(deck.id, 0.8);
+    const homeIvl = col.previews(card)![3].card.ivl;
+    const filtered = col.createFiltered('Cram', {
+      search: 'deck:Lang::Words',
+      limit: 10,
+      order: 'due',
+      reschedule: true,
+    });
+    const gathered = col.cards.get(card.id)!;
+    expect(gathered.deckId).toBe(filtered.id);
+    expect(gathered.odid).toBe(deck.id);
+    expect(col.previews(gathered)![3].card.ivl).toBe(homeIvl);
+    // Filtered decks themselves never take an override.
+    col.setDeckDesiredRetention(filtered.id, 0.95);
+    expect(col.decks.get(filtered.id)!.desiredRetention).toBeUndefined();
+  });
+
+  it('an unusable stored override reads as inherit', async () => {
+    const { col, deck } = await reviewCard();
+    col.saveDeck({ ...col.decks.get(deck.id)!, desiredRetention: 1.5 });
+    expect(col.effectiveDesiredRetention(deck.id)).toBe(0.9);
+  });
+});

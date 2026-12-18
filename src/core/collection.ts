@@ -2418,6 +2418,36 @@ export class Collection {
     return this.configFor(card.odid ?? card.deckId);
   }
 
+  /**
+   * The desired retention that schedules a deck's cards (#183): the
+   * deck's own override when set, otherwise its preset's value, as
+   * Anki's `effective_desired_retention`. Only the deck itself is
+   * consulted, never an ancestor. A stored override outside (0, 1)
+   * is not a usable retention and reads as inherit.
+   */
+  effectiveDesiredRetention(deckId: number): number {
+    const deck = this.decks.get(deckId);
+    const override = deck?.desiredRetention;
+    if (override !== undefined && Number.isFinite(override) && override > 0 && override < 1) {
+      return override;
+    }
+    return this.configFor(deckId).desiredRetention;
+  }
+
+  /** Sets or clears (undefined) a deck's desired-retention override. */
+  setDeckDesiredRetention(deckId: number, retention: number | undefined) {
+    const deck = this.decks.get(deckId);
+    if (!deck || deck.dyn) return;
+    this.transact('Deck options', () => {
+      const next = { ...deck, mod: this.clock() };
+      // Clearing removes the key, so sync's wholesale deck replace and
+      // the exporters see inherit, not a stale value (#149).
+      if (retention === undefined) delete next.desiredRetention;
+      else next.desiredRetention = retention;
+      this.put('decks', next);
+    });
+  }
+
   saveConfig(conf: DeckConfig) {
     this.transact('Deck options', () => this.put('configs', { ...conf, mod: this.clock() }));
   }
@@ -2601,7 +2631,9 @@ export class Collection {
         if (r !== null) {
           const conf2 = this.configForCard(c);
           const decay = normalizeWeights(conf2.fsrsParams)[20];
-          const desired = Math.max(0.0001, conf2.desiredRetention);
+          // Relative overdueness is measured against the retention the
+          // card actually schedules at: home deck override first (#183).
+          const desired = Math.max(0.0001, this.effectiveDesiredRetention(c.odid ?? c.deckId));
           return -(Math.pow(Math.max(0.0001, r), -1 / decay) - 1) / (Math.pow(desired, -1 / decay) - 1);
         }
         // FSRS data missing: Anki falls back to the SM-2 form below,
@@ -3093,7 +3125,14 @@ export class Collection {
   }
 
   schedContext(card: Card): SchedContext {
-    const conf = this.configForCard(card);
+    const preset = this.configForCard(card);
+    // The home deck's desired-retention override wins over the preset
+    // (#183), including while the card sits in a filtered deck, as in
+    // Anki. Folding it into the conf here means previews, answering,
+    // and the review event's pinned conf all carry the effective
+    // value, so replay reproduces the interval exactly.
+    const retention = this.effectiveDesiredRetention(card.odid ?? card.deckId);
+    const conf = retention === preset.desiredRetention ? preset : { ...preset, desiredRetention: retention };
     return {
       now: this.clock(),
       today: this.today,

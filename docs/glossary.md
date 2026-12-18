@@ -77,6 +77,12 @@ work touches terms; scheduler terms first (#87).
 - **Easy days**: per-preset weekday settings (Monday first) steering
   the load balancer away from certain weekdays: normal, reduced, or
   minimum. Anki's `easy_days_percentages`.
+- **Desired-retention override**: a deck's own desired retention
+  (`Deck.desiredRetention`, Anki `Deck.Normal.desired_retention`),
+  which wins over its preset's value when its cards are answered or
+  previewed, including from a filtered deck (the home deck decides).
+  Absent means inherit the preset; ancestors are never consulted
+  (#183).
 - **Memory state**: a card's stored FSRS stability and difficulty.
   Only FSRS answers maintain it; under SM-2 it is absent (Anki's
   `memory_state: None`), and switching to FSRS reconstructs it from

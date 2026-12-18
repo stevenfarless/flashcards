@@ -280,13 +280,52 @@ export function DeckOptions({ deckId }: { deckId: number }) {
             <div class="group">
               <NumberRow
                 label="Desired retention (%)"
-                sub="Lower = fewer reviews, more forgetting."
+                sub="Preset value. Lower = fewer reviews, more forgetting."
                 value={Math.round(conf.desiredRetention * 100)}
                 min={70}
                 max={99}
                 step={1}
                 onChange={(percent) => set({ desiredRetention: percent / 100 })}
               />
+              {!deck.dyn && (
+                <>
+                  {/* An unusable stored override schedules as inherit
+                      (effectiveDesiredRetention), so it displays as
+                      inherit too. */}
+                  <SelectRow
+                    label="This deck's retention"
+                    sub="Overrides the preset for this deck only; subdecks keep their own setting."
+                    value={
+                      deck.desiredRetention !== undefined &&
+                      Number.isFinite(deck.desiredRetention) &&
+                      deck.desiredRetention > 0 &&
+                      deck.desiredRetention < 1
+                        ? 'custom'
+                        : 'inherit'
+                    }
+                    options={[
+                      { label: `Inherit preset (${Math.round(conf.desiredRetention * 100)}%)`, value: 'inherit' },
+                      { label: 'Custom for this deck', value: 'custom' },
+                    ]}
+                    onChange={(mode) =>
+                      col.setDeckDesiredRetention(deckId, mode === 'custom' ? conf.desiredRetention : undefined)
+                    }
+                  />
+                  {deck.desiredRetention !== undefined &&
+                    Number.isFinite(deck.desiredRetention) &&
+                    deck.desiredRetention > 0 &&
+                    deck.desiredRetention < 1 && (
+                    <NumberRow
+                      label="Deck desired retention (%)"
+                      value={Math.round(deck.desiredRetention * 100)}
+                      min={70}
+                      max={99}
+                      step={1}
+                      onChange={(percent) => col.setDeckDesiredRetention(deckId, percent / 100)}
+                    />
+                  )}
+                </>
+              )}
               <NumberRow label="Maximum interval (days)" value={conf.maxIvl} min={1} max={36500} onChange={(maxIvl) => set({ maxIvl })} />
               <div class="row static" style="display:block">
                 <div class="sub" style="margin-bottom:6px">Parameters {conf.fsrsParams.length ? '' : '(defaults)'}</div>

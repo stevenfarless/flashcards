@@ -289,10 +289,20 @@ export function DeckOptions({ deckId }: { deckId: number }) {
               />
               {!deck.dyn && (
                 <>
+                  {/* An unusable stored override schedules as inherit
+                      (effectiveDesiredRetention), so it displays as
+                      inherit too. */}
                   <SelectRow
                     label="This deck's retention"
                     sub="Overrides the preset for this deck only; subdecks keep their own setting."
-                    value={deck.desiredRetention === undefined ? 'inherit' : 'custom'}
+                    value={
+                      deck.desiredRetention !== undefined &&
+                      Number.isFinite(deck.desiredRetention) &&
+                      deck.desiredRetention > 0 &&
+                      deck.desiredRetention < 1
+                        ? 'custom'
+                        : 'inherit'
+                    }
                     options={[
                       { label: `Inherit preset (${Math.round(conf.desiredRetention * 100)}%)`, value: 'inherit' },
                       { label: 'Custom for this deck', value: 'custom' },
@@ -301,7 +311,10 @@ export function DeckOptions({ deckId }: { deckId: number }) {
                       col.setDeckDesiredRetention(deckId, mode === 'custom' ? conf.desiredRetention : undefined)
                     }
                   />
-                  {deck.desiredRetention !== undefined && (
+                  {deck.desiredRetention !== undefined &&
+                    Number.isFinite(deck.desiredRetention) &&
+                    deck.desiredRetention > 0 &&
+                    deck.desiredRetention < 1 && (
                     <NumberRow
                       label="Deck desired retention (%)"
                       value={Math.round(deck.desiredRetention * 100)}

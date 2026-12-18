@@ -1127,7 +1127,11 @@ export async function importApkg(
           updated = { ...updated, desiredRetention: d.desiredRetention, mod: now };
         } else if (
           d.desiredRetention !== undefined &&
-          deck.desiredRetention !== d.desiredRetention
+          // A modern package carries the override as float32, so the
+          // same 0.8 set here or imported from schema-11 differs in
+          // the last bits; that is not a different override.
+          (deck.desiredRetention === undefined ||
+            Math.abs(deck.desiredRetention - d.desiredRetention) > 1e-6)
         ) {
           addNotice(
             d.name || `deck ${d.id}`,

@@ -27,7 +27,7 @@ import {
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
 import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory } from './scheduler';
-import { blankNotetype, builtinNotetypes } from './notetypes';
+import { blankNotetype, builtinNotetypes, isBuiltinNotetype } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { compileSearch, type SearchEnv } from './search';
 import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
@@ -4169,6 +4169,47 @@ export class Collection {
     // whose ordinals no longer align with the templates. Drop them, as
     // remote apply and import do.
     this.undoStack = [];
+  }
+
+  /**
+   * Deletes a note type and, as in Anki, every note of the type with its
+   * cards. The notes and cards go through deleteNotes, so each card
+   * records a delete event and each note/card removal journals with a
+   * deleted-uid tombstone; the note type record itself is removed the
+   * same journaled way, so the push writes its tombstone and a second
+   * device converges (applyTombstone covers notetypes). Destructive and
+   * final like field/card-type removal: not undoable, and earlier undo
+   * history is cleared, because stale before-images would restore notes
+   * whose type no longer exists.
+   *
+   * Two refusals. The last remaining note type cannot be deleted: the
+   * note editor and import flows assume at least one exists. Built-in
+   * types cannot be deleted either: they are seeded defaults that
+   * ensureDefaults re-adds on load when missing (and the editor and
+   * quick-add fall back to Basic), so a deletion would resurrect on the
+   * next load and re-push instead of converging. Making built-ins
+   * deletable needs seed-once defaults first. Returns the counts
+   * deleted, for the confirmation/toast UI.
+   */
+  deleteNotetype(notetypeId: number): { notes: number; cards: number } {
+    const nt = this.notetypes.get(notetypeId);
+    if (!nt) throw new Error('Unknown note type');
+    if (this.notetypes.size === 1) throw new Error('The last note type cannot be deleted');
+    if (isBuiltinNotetype(nt)) throw new Error('Built-in note types cannot be deleted');
+    const noteIds = [...this.notes.values()].filter((n) => n.notetypeId === notetypeId).map((n) => n.id);
+    const cards = noteIds.reduce((sum, nid) => sum + (this.cardsByNote.get(nid)?.length ?? 0), 0);
+    this.transact(
+      'Delete note type',
+      () => {
+        this.deleteNotes(noteIds);
+        this.remove('notetypes', notetypeId);
+      },
+      { undoable: false },
+    );
+    // Earlier undo entries hold before-images of the deleted notes and
+    // cards. Drop them, as field/card-type removal does.
+    this.undoStack = [];
+    return { notes: noteIds.length, cards };
   }
 
   // ---------- tags ----------

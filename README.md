@@ -221,8 +221,7 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 - Image occlusion, type-in-the-answer comparison, TTS, LaTeX/MathJax rendering, and card
   JavaScript (scripts are stripped for safety).
 - Nested cloze deletions.
-- Removing fields or card types from note types, and changing the note type of existing notes
-  from the UI.
+- Converting notes between cloze and standard note types.
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
 - Some advanced FSRS features: the retention simulator, rescheduling all cards when

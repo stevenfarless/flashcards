@@ -125,6 +125,18 @@ export interface StudySession {
   lastCardId?: number;
   /** Preview-mode (non-rescheduling filtered deck) cards held back until the timestamp. */
   previewHold: Map<number, number>;
+  /**
+   * Preview-descendant cards already served in this session and
+   * returned home unrescheduled (#181). Gathering recurses into a
+   * filtered subdeck, so such a card is in the parent queue; once its
+   * preview answer returns it home due today (or still new, or
+   * day-learning due today), eligibility re-derived from the card
+   * alone would serve it again, that time rescheduling. The preview
+   * serve is the one serve for this cached queue, as Anki's queue
+   * entries are consumed when answered; the set clears when the
+   * queue is rebuilt, when the home card is gathered afresh.
+   */
+  previewReturned: Set<number>;
   startedAt: number;
   /**
    * The cached main queue (#181), built once from the gathered new,
@@ -2913,6 +2925,9 @@ export class Collection {
   private ensureQueue(session: StudySession, deck: Deck, g: Gathered): NonNullable<StudySession['queue']> {
     const q = session.queue;
     if (!q || q.generation !== this.queueGeneration || q.day !== this.today) {
+      // A rebuilt queue gathers preview-returned home cards afresh;
+      // their serve-once suppression belonged to the old queue.
+      if (q) session.previewReturned.clear();
       session.queue = {
         generation: this.queueGeneration,
         day: this.today,
@@ -2928,7 +2943,15 @@ export class Collection {
    * buried, suspended, deleted, or moved cards drop out permanently;
    * replacements do not enter until the queue is rebuilt (#181).
    */
-  private queueEntryEligible(deck: Deck, subtree: Set<number>, entry: { id: number; queue: QueueKind }): boolean {
+  private queueEntryEligible(
+    deck: Deck,
+    subtree: Set<number>,
+    entry: { id: number; queue: QueueKind },
+    session?: StudySession,
+  ): boolean {
+    // Served once as preview and returned home unrescheduled: the
+    // entry is consumed even though the card itself is due again.
+    if (session?.previewReturned.has(entry.id)) return false;
     const card = this.cards.get(entry.id);
     if (!card || card.suspended || card.buried) return false;
     // A card's current deck decides, not `odid` alone (#181): gathering
@@ -2978,11 +3001,14 @@ export class Collection {
     for (let i = q.index; i < q.entries.length; i++) {
       const entry = q.entries[i];
       if (session.previewHold.has(entry.id)) continue;
-      if (this.queueEntryEligible(deck, subtree, entry)) out[entry.queue]++;
+      if (this.queueEntryEligible(deck, subtree, entry, session)) out[entry.queue]++;
     }
     const aheadUntil = this.clock() + this.settings.learnAheadMins * 60_000;
+    // A preview-returned intraday-learning card is back home due now;
+    // it is not counted again through the fresh learn list either.
+    const learn = g.learn.filter((c) => !session.previewReturned.has(c.id));
     out.learn +=
-      deck.dyn && !deck.dyn.reschedule ? g.learn.length : g.learn.filter((c) => c.due <= aheadUntil).length;
+      deck.dyn && !deck.dyn.reschedule ? learn.length : learn.filter((c) => c.due <= aheadUntil).length;
     return out;
   }
 
@@ -3011,7 +3037,14 @@ export class Collection {
   startSession(deckId: number): StudySession {
     this.checkDayRollover();
     this.saveSettings({ currentDeckId: deckId });
-    return { deckId, answered: 0, recalled: 0, previewHold: new Map(), startedAt: this.clock() };
+    return {
+      deckId,
+      answered: 0,
+      recalled: 0,
+      previewHold: new Map(),
+      previewReturned: new Set(),
+      startedAt: this.clock(),
+    };
   }
 
   nextCard(session: StudySession): NextCard {
@@ -3020,7 +3053,13 @@ export class Collection {
     if (session.queue && session.queue.day !== this.today) this.checkDayRollover();
     const now = this.clock();
     const g = this.gather(deck, new Map(), session);
-    const { learn } = g;
+    // Ensure the queue before serving fresh learning: a rebuild clears
+    // preview-returned suppression, and that must take effect for the
+    // learn list in this same call, not the next one.
+    const q = this.ensureQueue(session, deck, g);
+    // A preview-returned intraday-learning card is back home due now;
+    // it does not re-enter through the fresh learn list.
+    const learn = g.learn.filter((c) => !session.previewReturned.has(c.id));
     const notLast = (list: Card[]) =>
       list.length > 1 && list[0].id === session.lastCardId ? list[1] : list[0];
 
@@ -3028,22 +3067,22 @@ export class Collection {
     if (dueLearn.length) return { kind: 'card', card: this.cards.get(notLast(dueLearn).id)!, queue: 'learn' };
 
     // Serve the cached main queue in build order (#181). Permanently
-    // ineligible head entries (answered, buried, suspended, deleted)
-    // are dropped; a preview card held back after Again is skipped
-    // for now and served from the learn list when its hold expires.
-    const q = this.ensureQueue(session, deck, g);
+    // ineligible head entries (answered, buried, suspended, deleted,
+    // preview-returned) are dropped; a preview card held back after
+    // Again is skipped for now and served from the learn list when
+    // its hold expires.
     const subtree = new Set(this.deckAndChildren(deck.id).map((d) => d.id));
     while (
       q.index < q.entries.length &&
       !session.previewHold.has(q.entries[q.index].id) &&
-      !this.queueEntryEligible(deck, subtree, q.entries[q.index])
+      !this.queueEntryEligible(deck, subtree, q.entries[q.index], session)
     ) {
       q.index++;
     }
     for (let i = q.index; i < q.entries.length; i++) {
       const entry = q.entries[i];
       if (session.previewHold.has(entry.id)) continue;
-      if (!this.queueEntryEligible(deck, subtree, entry)) continue;
+      if (!this.queueEntryEligible(deck, subtree, entry, session)) continue;
       return { kind: 'card', card: this.cards.get(entry.id)!, queue: entry.queue };
     }
 
@@ -3204,7 +3243,16 @@ export class Collection {
           if (rating === 1) session?.previewHold.set(card.id, now + 60_000);
           else {
             session?.previewHold.delete(card.id);
-            this.put('cards', this.returnHome({ ...card, mod: now }));
+            const returned = this.returnHome({ ...card, mod: now });
+            this.put('cards', returned);
+            // Served from a preview descendant of the studied deck:
+            // the card is home again unrescheduled and due, but this
+            // session's queue entry is consumed. Studying the preview
+            // deck itself needs no mark; its entries already drop out
+            // when the card leaves the deck.
+            if (session && session.deckId !== card.deckId && returned.deckId !== card.deckId) {
+              session.previewReturned.add(card.id);
+            }
           }
           return;
         }

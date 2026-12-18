@@ -224,6 +224,10 @@ main queue is cached in the study session and served in build
 order; answered, buried, suspended, or deleted entries drop out and
 replacement cards freed by answer-time sibling burying do not enter
 mid-session. Intraday (re)learning is still served fresh when due.
+Gathering recurses into a filtered subdeck, so its cards are counted
+and served in a parent session; a preview (non-rescheduling)
+descendant's card serves once there, because its answer returns it
+home unrescheduled and due, and a second serve would reschedule it.
 The queue rebuilds on day rollover and on non-answer operations
 (custom study, unbury, filtered rebuild, undo, remote sync applies),
 mirroring Anki clearing its study queues outside card answers;

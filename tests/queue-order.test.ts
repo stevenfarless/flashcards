@@ -414,6 +414,179 @@ describe('filtered subdeck in a parent queue (#181)', () => {
     expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
   });
 
+  // A preview (non-rescheduling) descendant's card returns home
+  // unchanged when answered in a parent session, so eligibility
+  // re-derived from the card alone would serve it a second time, that
+  // time rescheduling. It must serve once per cached queue: the
+  // preview answer is the serve, and session counts drop to zero.
+  async function previewInParent(patch?: Partial<Card>) {
+    const { col } = await make();
+    const parent = col.getOrCreateDeck('P');
+    col.addNote(NT_BASIC, ['c', 'x'], ['x'], parent.id);
+    if (patch) patchCards(col, [patch]);
+    const before = { ...[...col.cards.values()][0] };
+    const filtered = col.createFiltered('P::F', {
+      search: 'tag:x',
+      limit: 10,
+      order: 'due',
+      reschedule: false,
+    });
+    return { col, parent, filtered, before };
+  }
+
+  it('preview new card in a filtered subdeck serves once in a parent session', async () => {
+    const { col, parent, before } = await previewInParent();
+    expect(col.counts(parent.id)).toEqual({ new: 1, learn: 0, review: 0 });
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 1, learn: 0, review: 0 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('new');
+    await col.answer(first.card.id, 3, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    // Returned home unrescheduled: still new at its original position.
+    const after = col.cards.get(before.id)!;
+    expect(after).toMatchObject({ deckId: parent.id, state: CardState.New, due: before.due, reps: 0 });
+    expect(after.odid).toBeUndefined();
+    expect(after.odue).toBeUndefined();
+  });
+
+  it('preview review card in a filtered subdeck serves once in a parent session', async () => {
+    const probe = await make();
+    const { col, parent, before } = await previewInParent({
+      state: CardState.Review,
+      ivl: 5,
+      ease: 2.5,
+      due: probe.col.today,
+      reps: 3,
+    });
+    expect(col.counts(parent.id)).toEqual({ new: 0, learn: 0, review: 1 });
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 1 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('review');
+    await col.answer(first.card.id, 3, 1000, s);
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.nextCard(s).kind).toBe('done');
+    const after = col.cards.get(before.id)!;
+    expect(after).toMatchObject({
+      deckId: parent.id,
+      state: CardState.Review,
+      due: before.due,
+      ivl: 5,
+      reps: 3,
+    });
+    expect(after.odid).toBeUndefined();
+    expect(after.odue).toBeUndefined();
+    // The one answer recorded is the preview row, factor 0.
+    const rows = [...col.revlog.values()];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].factor).toBe(0);
+  });
+
+  it('preview review held back by Again still serves only as preview in a parent session', async () => {
+    const probe = await make();
+    const { col, parent, before } = await previewInParent({
+      state: CardState.Review,
+      ivl: 5,
+      ease: 2.5,
+      due: probe.col.today,
+      reps: 3,
+    });
+    const s = col.startSession(parent.id);
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    await col.answer(first.card.id, 1, 1000, s);
+    // Held back in the preview deck for 60 seconds, then counted and
+    // served once as learn, still as preview.
+    expect(col.nextCard(s).kind).toBe('wait');
+    col.clock = () => T0 + 61_000;
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 1, review: 0 });
+    const second = col.nextCard(s);
+    if (second.kind !== 'card') throw new Error('expected card');
+    expect(second.card.id).toBe(before.id);
+    expect(col.cards.get(before.id)!.deckId).not.toBe(parent.id);
+    await col.answer(second.card.id, 3, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.cards.get(before.id)).toMatchObject({ deckId: parent.id, due: before.due, reps: 3 });
+  });
+
+  it('preview day-learning in a filtered subdeck serves once in a parent session', async () => {
+    const probe = await make();
+    const { col, parent, before } = await previewInParent({
+      state: CardState.Relearning,
+      step: 0,
+      ivl: 5,
+      ease: 2.5,
+      due: dayStart(probe.col.today, 4),
+      reps: 3,
+    });
+    expect(col.counts(parent.id)).toEqual({ new: 0, learn: 1, review: 0 });
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 1, review: 0 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('learn');
+    await col.answer(first.card.id, 3, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.cards.get(before.id)).toMatchObject({
+      deckId: parent.id,
+      state: CardState.Relearning,
+      due: before.due,
+      reps: 3,
+    });
+  });
+
+  it('preview intraday learning in a filtered subdeck serves once in a parent session', async () => {
+    const { col, parent, before } = await previewInParent({
+      state: CardState.Relearning,
+      step: 0,
+      ivl: 5,
+      ease: 2.5,
+      due: T0,
+      reps: 3,
+    });
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 1, review: 0 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('learn');
+    await col.answer(first.card.id, 3, 1000, s);
+    // Back home due now, it must not re-enter through the fresh
+    // intraday-learning list either.
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.cards.get(before.id)).toMatchObject({
+      deckId: parent.id,
+      state: CardState.Relearning,
+      due: T0,
+      reps: 3,
+    });
+  });
+
+  it('preview deck studied directly still serves its cards once, unrescheduled', async () => {
+    const probe = await make();
+    const { col, parent, filtered, before } = await previewInParent({
+      state: CardState.Review,
+      ivl: 5,
+      ease: 2.5,
+      due: probe.col.today,
+      reps: 3,
+    });
+    const s = col.startSession(filtered.id);
+    expect(col.counts(filtered.id, s)).toEqual({ new: 0, learn: 0, review: 1 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    await col.answer(first.card.id, 3, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(filtered.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.cards.get(before.id)).toMatchObject({ deckId: parent.id, due: before.due, reps: 3 });
+  });
+
   it('card pulled out of the studied subtree into a filtered deck elsewhere is not served', async () => {
     const { col } = await make();
     const parent = col.getOrCreateDeck('P');

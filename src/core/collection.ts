@@ -122,7 +122,6 @@ export interface StudySession {
   answered: number;
   /** Graded Good or Easy: recalled, for the finished-state stats. */
   recalled: number;
-  sinceNew: number;
   lastCardId?: number;
   /** Preview-mode (non-rescheduling filtered deck) cards held back until the timestamp. */
   previewHold: Map<number, number>;
@@ -2932,16 +2931,27 @@ export class Collection {
   private queueEntryEligible(deck: Deck, subtree: Set<number>, entry: { id: number; queue: QueueKind }): boolean {
     const card = this.cards.get(entry.id);
     if (!card || card.suspended || card.buried) return false;
+    // A card's current deck decides, not `odid` alone (#181): gathering
+    // recurses into a filtered subdeck, so a card gathered into one
+    // inside the studied subtree is counted and must be served, while a
+    // card pulled out of the subtree into a filtered deck elsewhere has
+    // its `deckId` outside the subtree and drops out.
+    const inFilteredDescendant =
+      !deck.dyn && subtree.has(card.deckId) && card.odid !== undefined && !!this.decks.get(card.deckId)?.dyn;
     if (deck.dyn) {
       if (card.deckId !== deck.id) return false;
-    } else if (!subtree.has(card.deckId) || card.odid !== undefined) return false;
+    } else if (!subtree.has(card.deckId)) return false;
     switch (entry.queue) {
       case 'new':
         return card.state === CardState.New;
       case 'review':
         return (
           card.state === CardState.Review &&
-          (deck.dyn ? card.odid !== undefined || !deck.dyn.reschedule : this.effectiveDue(card) <= this.today)
+          (deck.dyn
+            ? card.odid !== undefined || !deck.dyn.reschedule
+            : // Gathered into a filtered descendant: included whatever
+              // its original due, as in that deck's own queue.
+              inFilteredDescendant || this.effectiveDue(card) <= this.today)
         );
       case 'learn':
         // A day-learning card answered Again into a future day must
@@ -3001,7 +3011,7 @@ export class Collection {
   startSession(deckId: number): StudySession {
     this.checkDayRollover();
     this.saveSettings({ currentDeckId: deckId });
-    return { deckId, answered: 0, recalled: 0, sinceNew: 0, previewHold: new Map(), startedAt: this.clock() };
+    return { deckId, answered: 0, recalled: 0, previewHold: new Map(), startedAt: this.clock() };
   }
 
   nextCard(session: StudySession): NextCard {
@@ -3172,7 +3182,6 @@ export class Collection {
         if (session) {
           session.answered++;
           if (rating >= 3) session.recalled++;
-          session.sinceNew = card.state === CardState.New ? 0 : session.sinceNew + 1;
           session.lastCardId = card.id;
         }
         if (deck?.dyn && !deck.dyn.reschedule) {

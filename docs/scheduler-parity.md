@@ -208,8 +208,10 @@ template sort puts every first-template card before second-template
 cards without changing which cards the limit selected. All five
 new-card sort orders, all six gather priorities, all thirteen review
 orders, and the interday-learning mix are exposed per preset,
-imported and exported in both the legacy JSON and modern protobuf
-deck-config forms. Review-order tie-breaks use Anki's
+imported from both the legacy JSON and modern protobuf deck-config
+forms and exported in the legacy JSON form (the exporter writes
+schema-11 `dconf` JSON; there is no modern protobuf writer).
+Review-order tie-breaks use Anki's
 `fnvhash(id, mod)`; retrievability orders read the stored FSRS memory
 state only and fall back to due order under SM-2, as in Anki. Random
 insertion order assigns a shared random position per note in Anki's
@@ -230,15 +232,18 @@ these fields are not rewritten: absent fields read as the Anki
 defaults, and the legacy stored gather value `random` reads as
 random cards, which is what the exporter always wrote for it.
 
-Two approximations remain. Gathering is recursive per deck, so each
+A few approximations remain. Gathering is recursive per deck, so each
 deck's order options apply to its subtree pool, where Anki reads the
 sort options from the studied root deck only; with one preset across
-the tree the orders agree. And the random orders hash local numeric
-IDs with the day number as salt, where Anki hashes its own IDs with
-days since collection creation, so the exact shuffle differs while
-staying stable within a day and across queue rebuilds. Queue order
-is presentation only: it changes no scheduler outcome for a given
-card, rating, and pinned inputs, so the pinned scheduler version
+the tree the orders agree. The deck-then-due and due-then-deck review
+orders rank decks in name preorder, where Anki orders by deck ID.
+Random insertion positions can collide, as a draw from Anki's range
+can; tied positions keep gather order. And the random orders hash
+local numeric IDs with the day number as salt, where Anki hashes its
+own IDs with days since collection creation, so the exact shuffle
+differs while staying stable within a day and across queue rebuilds.
+Queue order is presentation only: it changes no scheduler outcome
+for a given card, rating, and pinned inputs, so the pinned scheduler version
 does not move and review-event replay is unaffected. Coverage:
 `tests/queue-order.test.ts`, plus order-option round trips in
 `tests/apkg.test.ts` and `tests/colpkg-export.test.ts`.

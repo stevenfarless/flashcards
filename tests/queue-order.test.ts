@@ -363,6 +363,71 @@ describe('filtered subdeck in a parent queue (#181)', () => {
     const up = col.upNext(parent.id, 5);
     expect(up).toHaveLength(1);
     expect(up[0].queue).toBe('learn');
+    // The session must serve what the counts and up-next list promise:
+    // gathering recurses into the filtered subdeck, so its cards are in
+    // the parent queue even though they carry an `odid`.
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 1, review: 0 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('learn');
+    expect(label(col, first.card)).toBe('d:0');
+    await col.answer(first.card.id, 4, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+  });
+
+  it('review in a filtered subdeck is counted and served once, even before its original due', async () => {
+    const { col } = await make();
+    const parent = col.getOrCreateDeck('P');
+    col.addNote(NT_BASIC, ['r', 'x'], ['x'], parent.id);
+    patchCards(col, [{ state: CardState.Review, ivl: 5, ease: 2.5, due: col.today + 5 }]);
+    col.createFiltered('P::F', { search: 'tag:x', limit: 10, order: 'due', reschedule: true });
+    expect(col.counts(parent.id)).toEqual({ new: 0, learn: 0, review: 1 });
+    expect(upNextLabels(col, parent.id)).toEqual(['r:0']);
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 1 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('review');
+    expect(label(col, first.card)).toBe('r:0');
+    await col.answer(first.card.id, 4, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+  });
+
+  it('new card in a filtered subdeck is counted and served once', async () => {
+    const { col } = await make();
+    const parent = col.getOrCreateDeck('P');
+    col.addNote(NT_BASIC, ['n', 'x'], ['x'], parent.id);
+    col.createFiltered('P::F', { search: 'tag:x', limit: 10, order: 'due', reschedule: true });
+    expect(col.counts(parent.id)).toEqual({ new: 1, learn: 0, review: 0 });
+    expect(upNextLabels(col, parent.id)).toEqual(['n:0']);
+    const s = col.startSession(parent.id);
+    expect(col.counts(parent.id, s)).toEqual({ new: 1, learn: 0, review: 0 });
+    const first = col.nextCard(s);
+    if (first.kind !== 'card') throw new Error('expected card');
+    expect(first.queue).toBe('new');
+    expect(label(col, first.card)).toBe('n:0');
+    await col.answer(first.card.id, 4, 1000, s);
+    expect(col.nextCard(s).kind).toBe('done');
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+  });
+
+  it('card pulled out of the studied subtree into a filtered deck elsewhere is not served', async () => {
+    const { col } = await make();
+    const parent = col.getOrCreateDeck('P');
+    col.getOrCreateDeck('Q');
+    col.addNote(NT_BASIC, ['r', 'x'], ['x'], parent.id);
+    patchCards(col, [{ state: CardState.Review, ivl: 5, ease: 2.5, due: col.today }]);
+    const s = col.startSession(parent.id);
+    const peeked = col.nextCard(s);
+    if (peeked.kind !== 'card') throw new Error('expected card');
+    expect(label(col, peeked.card)).toBe('r:0');
+    col.createFiltered('Q::F', { search: 'tag:x', limit: 10, order: 'due', reschedule: true });
+    expect(col.counts(parent.id)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.counts(parent.id, s)).toEqual({ new: 0, learn: 0, review: 0 });
+    expect(col.nextCard(s).kind).toBe('done');
   });
 });
 

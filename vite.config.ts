@@ -60,5 +60,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // Drains pending Preact passive-effect flushes before jsdom
+    // teardown (issue #201); see tests/setup.ts.
+    setupFiles: ['tests/setup.ts'],
   },
 });

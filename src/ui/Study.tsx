@@ -277,8 +277,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       const cardId = cur()?.id;
       const go = () => {
         cancelPendingTts();
-        // Only speak if this face is still the one showing.
-        if (cur()?.id === cardId && showRef.current === (face === 1)) speakTts(specs);
+        // Only speak if this face is still the one showing. The
+        // isConnected check covers leaving the study screen, where
+        // effect cleanups may not have run yet when `ended` fires.
+        if (audio.isConnected && cur()?.id === cardId && showRef.current === (face === 1)) speakTts(specs);
       };
       pendingTtsRef.current = { audio, go };
       audio.addEventListener('ended', go);

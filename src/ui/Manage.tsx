@@ -2,6 +2,7 @@ import { col, navigate, toast, useCol } from './state';
 import { NavBar, Row, actionSheet, confirm, prompt } from './components';
 import type { Notetype } from '../core/types';
 import { newUuid } from '../core/types';
+import { isBuiltinNotetype } from '../core/notetypes';
 import { renameFieldReferences } from '../core/template';
 
 export function TagsScreen() {
@@ -233,6 +234,34 @@ export function NotetypeEditor({ id }: { id: number }) {
             }}
           >
             Clone
+          </Row>
+          <Row
+            onClick={async () => {
+              if (col.notetypes.size === 1) return toast('The last note type cannot be deleted');
+              if (isBuiltinNotetype(nt)) return toast('Built-in note types cannot be deleted');
+              // Core counts include notes held only in a pending deck
+              // delete's Undo snapshot, so the confirmation cannot
+              // undercount what the deletion destroys.
+              const counts = col.notetypeDeletionCounts(id);
+              const ok = await confirm(
+                `Delete “${nt.name}”?`,
+                counts.notes === 0
+                  ? 'This note type is not used by any notes. It will be permanently deleted. This cannot be undone.'
+                  : `${counts.notes} note(s) and ${counts.cards} card(s) using this note type will be permanently deleted, including their scheduling. To keep the notes, change their note type first. This cannot be undone.`,
+                'Delete',
+                true,
+              );
+              if (!ok) return;
+              try {
+                col.deleteNotetype(id);
+              } catch (e) {
+                return toast(e instanceof Error ? e.message : 'Could not delete note type');
+              }
+              navigate('notetypes');
+              toast('Note type deleted');
+            }}
+          >
+            <span style="color:var(--danger)">Delete note type</span>
           </Row>
         </div>
         {inUse && <p class="hint-text">Template changes apply to all notes of this type.</p>}

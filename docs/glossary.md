@@ -103,6 +103,21 @@ work touches terms; scheduler terms first (#87).
   the card's `ord` is the template's index. Removing a card type deletes
   the cards it generated and renumbers later ordinals down. Cloze note
   types have a single template; their cards differ by cloze number.
+- **Note-type deletion**: deleting a note type deletes every note of
+  the type and their cards, as in Anki; the confirmation states the
+  exact counts, including notes held only in a pending deck delete's
+  Undo snapshot, which are purged from that snapshot so Undo cannot
+  resurrect them. Cards record delete events and the notes, cards, and
+  note type record journal as tombstoned removals, so a second device
+  converges. A note created on another device while the type was being
+  deleted is deleted by cascade when that device pulls the note-type
+  tombstone, with journaled cleanup that removes its server docs on
+  the next push; convergence is eventual, so a device that pulls the
+  concurrently created note before that cleanup can briefly hold the
+  orphan. Built-in types (Basic, Cloze, and friends) cannot be
+  deleted: they are seeded defaults re-added on load when missing.
+  The last remaining note type cannot be deleted either. Not undoable;
+  earlier undo history is cleared.
 - **Field mapping / card mapping**: when notes change note type, the
   field mapping says which source field each new field takes (or
   blank; unmapped source fields are dropped), and the card mapping

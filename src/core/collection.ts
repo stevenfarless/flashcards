@@ -27,7 +27,7 @@ import {
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
 import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory } from './scheduler';
-import { blankNotetype, builtinNotetypes } from './notetypes';
+import { blankNotetype, builtinNotetypes, isBuiltinNotetype } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { compileSearch, type SearchEnv } from './search';
 import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
@@ -1453,6 +1453,14 @@ export class Collection {
    * locally and its journal entry is dropped, so a stale local copy is
    * never re-pushed. The delete event in the log remains the history;
    * when it arrives later, replay materialises the revlog rows.
+   *
+   * A note-type tombstone also cascades to any notes of the type still
+   * held locally (#45): a note created on this device while another
+   * device deleted the type was never seen by the deleting device, so
+   * no note/card tombstones for it exist yet. Those orphans are deleted
+   * with journaled cleanup (delete events plus tombstoned removals), so
+   * the next push removes their server docs and every device converges
+   * instead of keeping notes whose type no longer exists.
    */
   applyTombstone(tombstone: { store: string; uid: string; deletedAt: number }): boolean {
     const store = tombstone.store as StoreName;
@@ -1475,16 +1483,22 @@ export class Collection {
         }
       }
     }
+    if (store === 'notetypes') this.cascadeDeleteNotetypeNotes(local.id);
     return true;
   }
 
   /**
    * Full snapshot guard (§7): after a >90-day offline stretch, any local
    * entity absent from the live snapshot and absent from the tombstone set
-   * is treated as deleted. Removed locally, never re-pushed.
+   * is treated as deleted. Removed locally, never re-pushed. The one
+   * exception is the note-type cascade (#45): notes of a guard-removed
+   * type that are still in the live snapshot (created concurrently with
+   * the type's deletion) are deleted with journaled cleanup, exactly as
+   * for a pulled note-type tombstone, or they would stay orphaned.
    */
   applySnapshotGuard(live: Map<string, Set<string>>, tombstoned: Set<string>): number {
     let removed = 0;
+    const removedNotetypeIds: number[] = [];
     for (const store of ['cards', 'notes', 'notetypes', 'decks', 'configs'] as const) {
       const liveUids = live.get(store);
       if (!liveUids) continue;
@@ -1496,8 +1510,13 @@ export class Collection {
         this.remove(store, id);
         this.dropJournalEntry(store, id);
         this.dropDeletedUid(store, id);
+        if (store === 'notetypes') removedNotetypeIds.push(id);
         removed++;
       }
+    }
+    for (const id of removedNotetypeIds) {
+      const counts = this.cascadeDeleteNotetypeNotes(id);
+      removed += counts.notes + counts.cards;
     }
     return removed;
   }
@@ -2208,6 +2227,13 @@ export class Collection {
         // resurrect a card that already has a delete event.
         for (const card of pending.cards) {
           if (!this.cards.has(card.id) && this.hasManualDeleteEvent(card.uid)) continue;
+          // A card whose note's type was deleted during the window must
+          // not come back: the restored note would point at a type that
+          // no longer exists (#45). Note-type deletion purges these
+          // records from the snapshot itself; this is the last-resort
+          // guard for any other path that removed the type.
+          const note = this.notes.get(card.noteId) ?? pending.notes.find((n) => n.id === card.noteId);
+          if (note && !this.notetypes.has(note.notetypeId)) continue;
           this.restoreRecord('cards', card);
         }
         // Claimed cards (#135) stayed live during the window, so unlike
@@ -2243,6 +2269,7 @@ export class Collection {
         // delete that finalized first; restoring it would bring back a
         // note with no cards.
         for (const note of pending.notes) {
+          if (!this.notetypes.has(note.notetypeId)) continue;
           if (!this.notes.has(note.id) && this.cardsByNote.get(note.id)?.length) this.restoreRecord('notes', note);
         }
       },
@@ -4169,6 +4196,209 @@ export class Collection {
     // whose ordinals no longer align with the templates. Drop them, as
     // remote apply and import do.
     this.undoStack = [];
+  }
+
+  /**
+   * Everything deleting a note type would destroy: the live notes of
+   * the type and their cards, plus the copies held only in pending
+   * deck-delete snapshots (#125). A note inside a deck delete's Undo
+   * window is out of the live maps but not deleted yet; scanning live
+   * notes alone would miss it, undercount the confirmation, and let
+   * cancelDeckDelete restore it pointing at the deleted type (#45).
+   * A snapshot note that is also live counts by its live type, so a
+   * note changed to another type during the window survives.
+   */
+  private notetypeDeletionPlan(notetypeId: number) {
+    const liveNotes = [...this.notes.values()].filter((n) => n.notetypeId === notetypeId);
+    const liveNoteIds = new Set(liveNotes.map((n) => n.id));
+    const snapshotOnlyNotes = new Map<number, Note>();
+    for (const pending of this.pendingDeckDeletes.values()) {
+      for (const note of pending.notes) {
+        if (note.notetypeId === notetypeId && !this.notes.has(note.id)) {
+          snapshotOnlyNotes.set(note.id, note);
+        }
+      }
+    }
+    const noteIds = new Set([...liveNoteIds, ...snapshotOnlyNotes.keys()]);
+    const cardsById = new Map<number, Card>();
+    for (const pending of this.pendingDeckDeletes.values()) {
+      for (const card of [...pending.cards, ...(pending.claimedCards ?? [])]) {
+        if (noteIds.has(card.noteId)) cardsById.set(card.id, card);
+      }
+    }
+    const liveCardIds = new Set<number>();
+    for (const card of this.cards.values()) {
+      if (!noteIds.has(card.noteId)) continue;
+      liveCardIds.add(card.id);
+      cardsById.set(card.id, card);
+    }
+    return {
+      noteIds,
+      liveNoteIds,
+      snapshotOnlyNotes,
+      cards: [...cardsById.values()],
+      liveCardIds,
+      counts: { notes: noteIds.size, cards: cardsById.size },
+    };
+  }
+
+  /**
+   * Note/card counts a note-type deletion would destroy, including
+   * records held only in pending deck-delete snapshots, so the
+   * confirmation never undercounts (#45).
+   */
+  notetypeDeletionCounts(notetypeId: number): { notes: number; cards: number } {
+    return this.notetypeDeletionPlan(notetypeId).counts;
+  }
+
+  /**
+   * Deletes the planned notes and cards with journaled cleanup: each
+   * card records a manual delete event (unless one already exists, or
+   * its home deck is already gone and no event can be routed for
+   * replay, in which case the journaled tombstone still removes the
+   * server doc) and each note/card removal journals with a deleted-uid
+   * tombstone. Snapshot-only records journal through journalRemoval,
+   * like deck-delete finalization, and are purged from the pending
+   * snapshots so neither cancel (resurrection) nor finalize (a second
+   * delete event) touches them again. Runs inside the caller's
+   * transaction with journaling enabled.
+   */
+  private executeNotetypeNoteDeletion(plan: ReturnType<Collection['notetypeDeletionPlan']>) {
+    const pendingBefore = new Map(
+      [...this.pendingDeckDeletes].map(([deckId, pending]) => [deckId, CLONE(pending)]),
+    );
+    try {
+      const now = this.clock();
+      for (const card of [...plan.cards].sort((a, b) => a.uid.localeCompare(b.uid))) {
+        if (!this.hasManualDeleteEvent(card.uid)) {
+          const homeDeckId = card.odid ?? card.deckId;
+          const deckUid = this.decks.get(homeDeckId)?.uid ?? this.pendingDeckUid(homeDeckId);
+          if (deckUid) {
+            const revlog = this.addRevlog({
+              cardId: card.id,
+              occurredAt: now,
+              ease: 0,
+              ivl: 0,
+              lastIvl: card.ivl,
+              factor: 0,
+              time: 0,
+              type: RevlogType.Manual,
+            });
+            this.recordManualEvent(CLONE(card), CLONE(card), { action: 'delete' }, now, revlog, deckUid);
+          }
+        }
+        if (plan.liveCardIds.has(card.id)) this.remove('cards', card.id);
+        else this.journalRemoval('cards', card.id, card.uid);
+      }
+      for (const noteId of plan.noteIds) {
+        if (plan.liveNoteIds.has(noteId)) this.remove('notes', noteId);
+        else this.journalRemoval('notes', noteId, plan.snapshotOnlyNotes.get(noteId)!.uid);
+      }
+      let purged = false;
+      for (const pending of this.pendingDeckDeletes.values()) {
+        const notes = pending.notes.filter((n) => !plan.noteIds.has(n.id));
+        const cards = pending.cards.filter((c) => !plan.noteIds.has(c.noteId));
+        const claimedCards = (pending.claimedCards ?? []).filter((c) => !plan.noteIds.has(c.noteId));
+        const deletedCardIds = pending.deletedCardIds.filter(
+          (id) => !plan.cards.some((c) => c.id === id),
+        );
+        const orphanedNoteIds = pending.orphanedNoteIds.filter((id) => !plan.noteIds.has(id));
+        if (
+          notes.length !== pending.notes.length ||
+          cards.length !== pending.cards.length ||
+          claimedCards.length !== (pending.claimedCards ?? []).length ||
+          deletedCardIds.length !== pending.deletedCardIds.length ||
+          orphanedNoteIds.length !== pending.orphanedNoteIds.length
+        ) {
+          purged = true;
+        }
+        pending.notes = notes;
+        pending.cards = cards;
+        pending.claimedCards = claimedCards;
+        pending.deletedCardIds = deletedCardIds;
+        pending.orphanedNoteIds = orphanedNoteIds;
+      }
+      if (purged) this.persistPendingDeckDeletes();
+    } catch (error) {
+      // The caller's transaction rolls back the live maps, but the
+      // pending snapshots are plain fields it does not snapshot.
+      this.pendingDeckDeletes = pendingBefore;
+      this.persistPendingDeckDeletes();
+      throw error;
+    }
+  }
+
+  /**
+   * Cascade for a note type deleted elsewhere (pulled tombstone or the
+   * snapshot guard, #45): notes of the type still held locally were
+   * created concurrently with the deletion, so no tombstones for them
+   * exist yet. Delete them with journaled cleanup so the next push
+   * removes their server docs and the deleting device converges.
+   * Journaling is forced on for the cleanup even inside a remote
+   * apply, the same flip applyNoteDoc uses for a merged note.
+   */
+  private cascadeDeleteNotetypeNotes(notetypeId: number): { notes: number; cards: number } {
+    // Earlier undo entries hold before-images of the deleted type and
+    // its notes and cards. Drop them, as local note-type deletion does,
+    // even when the cascade has no notes to delete: undoing an edit of
+    // the type would otherwise restore it and journal a re-push.
+    this.undoStack = [];
+    const plan = this.notetypeDeletionPlan(notetypeId);
+    if (!plan.noteIds.size) return plan.counts;
+    const wasApplying = this.applyingRemote;
+    this.applyingRemote = false;
+    try {
+      this.transact('Delete note type', () => this.executeNotetypeNoteDeletion(plan), {
+        undoable: false,
+      });
+    } finally {
+      this.applyingRemote = wasApplying;
+    }
+    return plan.counts;
+  }
+
+  /**
+   * Deletes a note type and, as in Anki, every note of the type with its
+   * cards, including notes held only in a pending deck-delete snapshot
+   * (#125): those are purged from the snapshot with the same journaled
+   * cleanup, so cancelling the deck delete cannot resurrect them and
+   * finalizing it does not delete them twice. Each card records a
+   * delete event and each note/card removal journals with a deleted-uid
+   * tombstone; the note type record itself is removed the same
+   * journaled way, so the push writes its tombstone and a second
+   * device converges (applyTombstone covers notetypes and cascades to
+   * notes created concurrently with the deletion). Destructive and
+   * final like field/card-type removal: not undoable, and earlier undo
+   * history is cleared, because stale before-images would restore notes
+   * whose type no longer exists.
+   *
+   * Two refusals. The last remaining note type cannot be deleted: the
+   * note editor and import flows assume at least one exists. Built-in
+   * types cannot be deleted either: they are seeded defaults that
+   * ensureDefaults re-adds on load when missing (and the editor and
+   * quick-add fall back to Basic), so a deletion would resurrect on the
+   * next load and re-push instead of converging. Making built-ins
+   * deletable needs seed-once defaults first. Returns the counts
+   * deleted, for the confirmation/toast UI.
+   */
+  deleteNotetype(notetypeId: number): { notes: number; cards: number } {
+    const nt = this.notetypes.get(notetypeId);
+    if (!nt) throw new Error('Unknown note type');
+    if (this.notetypes.size === 1) throw new Error('The last note type cannot be deleted');
+    if (isBuiltinNotetype(nt)) throw new Error('Built-in note types cannot be deleted');
+    const plan = this.notetypeDeletionPlan(notetypeId);
+    this.transact(
+      'Delete note type',
+      () => {
+        this.executeNotetypeNoteDeletion(plan);
+        this.remove('notetypes', notetypeId);
+      },
+      { undoable: false },
+    );
+    // Earlier undo entries hold before-images of the deleted notes and
+    // cards. Drop them, as field/card-type removal does.
+    this.undoStack = [];
+    return plan.counts;
   }
 
   // ---------- tags ----------

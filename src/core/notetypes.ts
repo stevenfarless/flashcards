@@ -3,6 +3,15 @@ import { SCHEMA_VERSION, newUuid, type Notetype } from './types';
 /** Stable cross-device uid for a built-in notetype (fixed ids 1-5 are shared across devices). */
 const builtinUid = (id: number) => `builtin-notetype-${id}`;
 
+/**
+ * True for the seeded built-in note types (Basic, Cloze, and friends).
+ * They are defaults the app re-seeds on load when missing, so they
+ * cannot be deleted; see Collection.deleteNotetype.
+ */
+export function isBuiltinNotetype(nt: Pick<Notetype, 'id' | 'uid'>): boolean {
+  return nt.uid === builtinUid(nt.id);
+}
+
 export const DEFAULT_CSS = `.card {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 20px;

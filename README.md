@@ -87,7 +87,8 @@ links starter decks if you're starting from scratch, including a free
 - Multi-level undo.
 - Flags (7 colours), mark, bury, suspend, reset to new, set due date, delete, edit the current
   note, and card info with the full review history.
-- Cloze deletions (`{{c1::text::hint}}`), Anki templates (`{{Field}}`, `{{FrontSide}}`,
+- Cloze deletions (`{{c1::text::hint}}`, including deletions nested inside other
+  deletions), Anki templates (`{{Field}}`, `{{FrontSide}}`,
   conditionals, `cloze:`, `hint:`, `text:`, `furigana:`), and note type CSS isolated in a
   shadow DOM.
 - Type-in-the-answer cards (`{{type:Field}}`, including `type:nc:` to ignore diacritics,
@@ -232,7 +233,6 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 - Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
 - Image occlusion, LaTeX/MathJax rendering, and card JavaScript (scripts are
   stripped for safety).
-- Nested cloze deletions.
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
 - Some advanced FSRS features: the retention simulator, rescheduling all cards when

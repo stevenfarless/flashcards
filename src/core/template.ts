@@ -1,22 +1,141 @@
 import type { Notetype } from './types';
 
-const CLOZE_RE = /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g;
+/**
+ * Cloze deletions, including deletions nested inside other deletions
+ * (Anki 2.1.56+; the inner deletion lies entirely within the outer
+ * one, with no partial overlaps). A deletion is
+ * `{{cN::content}}` or `{{cN::content::hint}}`; the first `::` at a
+ * deletion's own nesting level starts its hint, and a hint is plain
+ * text up to the closing `}}`, as before nesting was supported.
+ *
+ * Parsing is a stack scan, not a regex, so nesting balances. Markup
+ * that never closes is not a deletion: its opener (and hint marker,
+ * if any) stays as literal text, while well-formed deletions inside
+ * it still parse. A stray `}}` or `::` outside a deletion is literal
+ * text. Nesting deeper than the cap is treated as literal text
+ * rather than recursed into; Anki itself supports only a few levels.
+ */
+type ClozeNode =
+  | { t: 'text'; v: string }
+  | { t: 'cloze'; num: number; children: ClozeNode[]; hint?: string };
+
+const CLOZE_OPEN_RE = /\{\{c(\d+)::/y;
+const MAX_CLOZE_DEPTH = 100;
+
+interface ClozeFrame {
+  /** Cloze number, or null for the root frame. */
+  num: number | null;
+  /** The literal opener, kept so unclosed markup can be restored. */
+  opener: string;
+  children: ClozeNode[];
+  /** Set once the frame's `::` hint marker has been seen. */
+  hintStart?: number;
+}
+
+function parseCloze(text: string): ClozeNode[] {
+  const root: ClozeFrame = { num: null, opener: '', children: [] };
+  const frames: ClozeFrame[] = [root];
+  const top = () => frames[frames.length - 1];
+  let textStart = 0;
+  const flushText = (end: number) => {
+    if (end > textStart) top().children.push({ t: 'text', v: text.slice(textStart, end) });
+  };
+  const closeFrame = (hint: string | undefined) => {
+    const frame = frames.pop()!;
+    top().children.push({ t: 'cloze', num: frame.num!, children: frame.children, hint });
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const frame = top();
+    if (frame.hintStart !== undefined) {
+      // A hint is plain text up to the closing `}}`.
+      const end = text.indexOf('}}', i);
+      if (end === -1) break;
+      const hint = text.slice(frame.hintStart, end);
+      i = end + 2;
+      textStart = i;
+      closeFrame(hint);
+      continue;
+    }
+    CLOZE_OPEN_RE.lastIndex = i;
+    const open = CLOZE_OPEN_RE.exec(text);
+    if (open && frames.length <= MAX_CLOZE_DEPTH) {
+      flushText(i);
+      frames.push({ num: Number(open[1]), opener: open[0], children: [] });
+      i += open[0].length;
+      textStart = i;
+      continue;
+    }
+    if (frame.num !== null && text.startsWith('}}', i)) {
+      flushText(i);
+      i += 2;
+      textStart = i;
+      closeFrame(undefined);
+      continue;
+    }
+    if (frame.num !== null && text.startsWith('::', i)) {
+      flushText(i);
+      frame.hintStart = i + 2;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  // Whatever is still open at the end never closed: restore its
+  // opener (and hint marker) as literal text around its children.
+  const frame = top();
+  if (frame.hintStart !== undefined) {
+    frame.children.push({ t: 'text', v: `::${text.slice(frame.hintStart)}` });
+  } else {
+    flushText(text.length);
+  }
+  while (frames.length > 1) {
+    const unclosed = frames.pop()!;
+    top().children.push({ t: 'text', v: unclosed.opener }, ...unclosed.children);
+  }
+  return root.children;
+}
+
+/** Deletion contents with all cloze markers and hints removed. */
+function flattenCloze(nodes: ClozeNode[]): string {
+  return nodes.map((n) => (n.t === 'text' ? n.v : flattenCloze(n.children))).join('');
+}
 
 export function clozeNumbers(text: string): number[] {
   const set = new Set<number>();
-  for (const m of text.matchAll(CLOZE_RE)) set.add(Number(m[1]));
+  const walk = (nodes: ClozeNode[]) => {
+    for (const n of nodes) {
+      if (n.t === 'cloze') {
+        set.add(n.num);
+        walk(n.children);
+      }
+    }
+  };
+  walk(parseCloze(text));
   return [...set].sort((a, b) => a - b);
 }
 
-/** Renders cloze deletions for card number `n`. */
+/**
+ * Renders cloze deletions for card number `n`. The active deletion
+ * hides (question) or highlights (answer) everything inside it,
+ * nested deletions included; an inactive deletion shows its contents,
+ * so an active deletion nested inside it still hides or highlights.
+ */
 export function renderCloze(text: string, n: number, question: boolean): string {
-  return text.replace(CLOZE_RE, (_all, num: string, content: string, hint?: string) => {
-    if (Number(num) !== n) return content;
-    if (question) {
-      return `<span class="cloze" data-cloze="${escapeAttr(content)}">[${hint ? escapeHtml(hint) : '...'}]</span>`;
-    }
-    return `<span class="cloze">${content}</span>`;
-  });
+  const render = (nodes: ClozeNode[]): string =>
+    nodes
+      .map((node) => {
+        if (node.t === 'text') return node.v;
+        if (node.num !== n) return render(node.children);
+        if (question) {
+          const content = flattenCloze(node.children);
+          return `<span class="cloze" data-cloze="${escapeAttr(content)}">[${node.hint ? escapeHtml(node.hint) : '...'}]</span>`;
+        }
+        return `<span class="cloze">${render(node.children)}</span>`;
+      })
+      .join('');
+  return render(parseCloze(text));
 }
 
 function codePoint(n: number): string | undefined {
@@ -126,9 +245,17 @@ export const TYPEANS_SLOT = '<span class="typeans-slot" data-typeans="1"></span>
  */
 function extractClozeForTyping(text: string, clozeOrd: number): string {
   const parts: string[] = [];
-  for (const m of text.matchAll(CLOZE_RE)) {
-    if (Number(m[1]) === clozeOrd) parts.push(m[2]);
-  }
+  // An active deletion nested inside another active deletion is part
+  // of the outer one's text, not a separate answer; an active
+  // deletion nested inside an inactive one is this card's answer.
+  const walk = (nodes: ClozeNode[]) => {
+    for (const n of nodes) {
+      if (n.t !== 'cloze') continue;
+      if (n.num === clozeOrd) parts.push(flattenCloze(n.children));
+      else walk(n.children);
+    }
+  };
+  walk(parseCloze(text));
   if (!parts.length) return '';
   if (parts.every((p) => p === parts[0])) return parts[0];
   return parts.join(', ');
@@ -175,10 +302,9 @@ function parseTtsArgs(args: string): Omit<TtsSpec, 'text'> {
 
 /** Plain text for speech: markup, media tags, and cloze markers removed. */
 function ttsText(html: string): string {
-  const withoutMedia = html
-    .replace(/\[sound:[^\]]+\]/gi, ' ')
-    .replace(/\[\/?anki:tts[^\]]*\]/gi, ' ')
-    .replace(CLOZE_RE, (_all, _num: string, content: string) => content);
+  const withoutMedia = flattenCloze(
+    parseCloze(html.replace(/\[sound:[^\]]+\]/gi, ' ').replace(/\[\/?anki:tts[^\]]*\]/gi, ' ')),
+  );
   return stripHtml(withoutMedia).replace(/\s+/g, ' ').trim();
 }
 

@@ -4338,6 +4338,11 @@ export class Collection {
    * apply, the same flip applyNoteDoc uses for a merged note.
    */
   private cascadeDeleteNotetypeNotes(notetypeId: number): { notes: number; cards: number } {
+    // Earlier undo entries hold before-images of the deleted type and
+    // its notes and cards. Drop them, as local note-type deletion does,
+    // even when the cascade has no notes to delete: undoing an edit of
+    // the type would otherwise restore it and journal a re-push.
+    this.undoStack = [];
     const plan = this.notetypeDeletionPlan(notetypeId);
     if (!plan.noteIds.size) return plan.counts;
     const wasApplying = this.applyingRemote;
@@ -4349,9 +4354,6 @@ export class Collection {
     } finally {
       this.applyingRemote = wasApplying;
     }
-    // Earlier undo entries hold before-images of the deleted notes and
-    // cards. Drop them, as local note-type deletion does.
-    this.undoStack = [];
     return plan.counts;
   }
 

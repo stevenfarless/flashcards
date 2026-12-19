@@ -782,6 +782,50 @@ describe('deleting a note type (#45)', () => {
     expect(col.notetypes.has(custom.id)).toBe(true);
   });
 
+  it('a pulled tombstone for an unused type clears undo, so Undo cannot resurrect it', async () => {
+    const { col } = await setup();
+    const nt = col.createNotetype('Vocabulary');
+    // Editing the type is undoable; its before-image is the whole type.
+    col.saveNotetype({ ...col.notetypes.get(nt.id)!, name: 'Words' });
+    expect(col.undoLabel).toBe('Edit note type');
+
+    // Another device deletes the still-unused type; the tombstone pull
+    // cascades over zero notes.
+    col.beginRemoteApply();
+    try {
+      expect(col.applyTombstone({ store: 'notetypes', uid: nt.uid, deletedAt: T0 })).toBe(true);
+    } finally {
+      col.endRemoteApply();
+    }
+
+    expect(col.notetypes.has(nt.id)).toBe(false);
+    expect(col.undoLabel).toBeUndefined();
+    expect(col.undo()).toBeUndefined();
+    // The type stays deleted and is not journaled for re-push.
+    expect(col.notetypes.has(nt.id)).toBe(false);
+    expect(col.syncJournal.has(`notetypes:${nt.id}`)).toBe(false);
+  });
+
+  it('the snapshot guard removing an unused type clears undo, so Undo cannot resurrect it', async () => {
+    const { col } = await setup();
+    const nt = col.createNotetype('Vocabulary');
+    col.saveNotetype({ ...col.notetypes.get(nt.id)!, name: 'Words' });
+    expect(col.undoLabel).toBe('Edit note type');
+
+    // The type is absent from the live snapshot (deleted while this
+    // device was offline, tombstone compacted) and has no notes.
+    const live = new Map<string, Set<string>>([
+      ['notetypes', new Set([...col.notetypes.values()].filter((t) => t.id !== nt.id).map((t) => t.uid))],
+    ]);
+    col.applySnapshotGuard(live, new Set());
+
+    expect(col.notetypes.has(nt.id)).toBe(false);
+    expect(col.undoLabel).toBeUndefined();
+    expect(col.undo()).toBeUndefined();
+    expect(col.notetypes.has(nt.id)).toBe(false);
+    expect(col.syncJournal.has(`notetypes:${nt.id}`)).toBe(false);
+  });
+
   it('is not undoable and clears stale undo entries', async () => {
     const { col } = await setup();
     const nt = col.createNotetype('Vocabulary');

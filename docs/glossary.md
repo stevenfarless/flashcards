@@ -112,7 +112,9 @@ work touches terms; scheduler terms first (#87).
   converges. A note created on another device while the type was being
   deleted is deleted by cascade when that device pulls the note-type
   tombstone, with journaled cleanup that removes its server docs on
-  the next push. Built-in types (Basic, Cloze, and friends) cannot be
+  the next push; convergence is eventual, so a device that pulls the
+  concurrently created note before that cleanup can briefly hold the
+  orphan. Built-in types (Basic, Cloze, and friends) cannot be
   deleted: they are seeded defaults re-added on load when missing.
   The last remaining note type cannot be deleted either. Not undoable;
   earlier undo history is cleared.

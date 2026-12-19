@@ -1,0 +1,105 @@
+/**
+ * @vitest-environment jsdom
+ */
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { h, render } from 'preact';
+import { builtinNotetypes, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
+import { renderCard } from '../src/core/template';
+import { CardView, sanitize } from '../src/ui/CardView';
+import { ImageOcclusionEditor } from '../src/ui/ImageOcclusionEditor';
+import { col } from '../src/ui/state';
+
+// #43 UI: mask drawing in CardView and the editor. Fixture field as
+// Anki's editor writes it (see tests/image-occlusion.test.ts).
+const OCCLUSION =
+  '{{c1::image-occlusion:rect:left=.2325:top=.1104:width=.1371:height=.0412:oi=1}}<br>' +
+  '{{c2::image-occlusion:rect:left=.5:top=.2:width=.1:height=.05:oi=1}}<br>';
+const FIELDS = [OCCLUSION, '<img src="heart.png">', 'Label the heart', 'Extra', ''];
+const ioNt = builtinNotetypes(0).find((nt) => nt.id === NT_IMAGE_OCCLUSION)!;
+
+describe('image occlusion sanitizer', () => {
+  it('the sanitizer keeps the container, canvas, masks, and toggle, and strips the script', () => {
+    const card = renderCard(ioNt, FIELDS, 0, { tags: [], deck: '' });
+    const clean = sanitize(card.answer);
+    expect(clean).toContain('id="image-occlusion-container"');
+    expect(clean).toContain('id="image-occlusion-canvas"');
+    expect(clean).toContain('data-shape="rect"');
+    expect(clean).toContain('id="toggle"');
+    expect(clean).not.toContain('<script');
+    expect(clean).not.toContain('anki.imageOcclusion');
+  });
+});
+
+describe('image occlusion UI', () => {
+  let root: HTMLElement;
+  const tick = () => new Promise<void>((r) => setTimeout(r, 50));
+
+  beforeEach(async () => {
+    await col.wipe();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+  });
+
+  afterEach(() => {
+    render(null, root);
+    root.remove();
+  });
+
+  it('CardView wires Toggle Masks only when inactive masks are covered', async () => {
+    const hideAll = renderCard(ioNt, FIELDS, 0, { tags: [], deck: '' });
+    render(h(CardView, { html: hideAll.answer, css: ioNt.css }), root);
+    await tick();
+    const host = root.querySelector('.card-host')!;
+    const toggle = host.shadowRoot!.querySelector<HTMLButtonElement>('button#toggle')!;
+    expect(toggle.style.display).not.toBe('none');
+    expect(host.shadowRoot!.querySelector('#image-occlusion-canvas')).not.toBeNull();
+
+    const hideOne = renderCard(ioNt, [OCCLUSION.replaceAll(':oi=1', ''), ...FIELDS.slice(1)], 0, {
+      tags: [],
+      deck: '',
+    });
+    render(h(CardView, { html: hideOne.answer, css: ioNt.css }), root);
+    await tick();
+    const toggle2 = root.querySelector('.card-host')!.shadowRoot!.querySelector<HTMLButtonElement>('button#toggle')!;
+    expect(toggle2.style.display).toBe('none');
+  });
+
+  it('the editor draws a mask by dragging and emits Anki format', async () => {
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+    await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+    let occlusion = '';
+    let image = '<img src="heart.png">';
+    render(
+      h(ImageOcclusionEditor, {
+        occlusion,
+        image,
+        onChange: (o: string, i: string) => {
+          occlusion = o;
+          image = i;
+        },
+      }),
+      root,
+    );
+    await tick();
+    const stage = root.querySelector<HTMLElement>('.io-stage')!;
+    expect(stage).not.toBeNull();
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    stage.setPointerCapture = () => {};
+    const pointer = (type: string, x: number, y: number) =>
+      stage.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    // jsdom has no PointerEvent constructor; the handlers only read
+    // clientX/clientY/button/pointerId, which MouseEvent carries.
+    pointer('pointerdown', 40, 30);
+    pointer('pointermove', 140, 90);
+    await tick();
+    pointer('pointerup', 140, 90);
+    await tick();
+    expect(occlusion).toBe('{{c1::image-occlusion:rect:left=.1:top=.1:width=.25:height=.2:oi=1}}<br>');
+    expect(image).toBe('<img src="heart.png">');
+    expect(root.querySelector('.io-mask')).not.toBeNull();
+    expect(root.textContent).toContain('Mask on card 1');
+  });
+});

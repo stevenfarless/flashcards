@@ -5,6 +5,8 @@ import { clozeNumbers, renderCard } from '../core/template';
 import { CardView, sanitize } from './CardView';
 import { DEFAULT_DECK_ID } from '../core/collection';
 import { NT_BASIC } from '../core/notetypes';
+import { imageFieldSrc, isImageOcclusionNotetype, parseOcclusions } from '../core/imageOcclusion';
+import { ImageOcclusionEditor } from './ImageOcclusionEditor';
 
 function FieldEditor(props: {
   name: string;
@@ -135,7 +137,17 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
     props.onDone();
   };
 
+  const isIO = isImageOcclusionNotetype(nt);
+  const occlusionIdx = Math.max(0, nt.fields.findIndex((f) => f.toLowerCase() === 'occlusion'));
+  const imageIdx = Math.max(0, nt.fields.findIndex((f) => f.toLowerCase() === 'image'));
+
   const save = () => {
+    if (isIO) {
+      if (!imageFieldSrc(fields[imageIdx] ?? '')) return toast('Select an image first');
+      if (!parseOcclusions(fields[occlusionIdx] ?? '').some((shape) => shape.ordinal > 0)) {
+        return toast('Draw at least one mask on the image');
+      }
+    }
     try {
       if (existing) {
         col.updateNote({ ...existing, notetypeId: ntId, fields, tags });
@@ -270,7 +282,7 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
           <button title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('removeFormat')}>
             T̶
           </button>
-          {nt.kind === 'cloze' && (
+          {nt.kind === 'cloze' && !isIO && (
             <>
               <button title="Cloze deletion (Ctrl+Shift+C)" onMouseDown={(e) => e.preventDefault()} onClick={() => insertCloze(false)}>
                 [...]
@@ -286,21 +298,37 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
         </div>
 
         <div key={resetKey}>
-          {nt.fields.map((name, i) => (
-            <FieldEditor
-              name={name}
-              value={fields[i] ?? ''}
-              autofocus={i === 0 && !existing}
-              registerFocus={(el) => (focused.current = el)}
-              onChange={(html) =>
+          {isIO && (
+            <ImageOcclusionEditor
+              occlusion={fields[occlusionIdx] ?? ''}
+              image={fields[imageIdx] ?? ''}
+              onChange={(occlusion, image) =>
                 setFields((f) => {
                   const next = [...f];
-                  next[i] = html;
+                  next[occlusionIdx] = occlusion;
+                  next[imageIdx] = image;
                   return next;
                 })
               }
             />
-          ))}
+          )}
+          {nt.fields.map((name, i) =>
+            isIO && (i === occlusionIdx || i === imageIdx) ? null : (
+              <FieldEditor
+                name={name}
+                value={fields[i] ?? ''}
+                autofocus={i === 0 && !existing && !isIO}
+                registerFocus={(el) => (focused.current = el)}
+                onChange={(html) =>
+                  setFields((f) => {
+                    const next = [...f];
+                    next[i] = html;
+                    return next;
+                  })
+                }
+              />
+            ),
+          )}
         </div>
 
         <label class="field">
@@ -317,7 +345,7 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
           </div>
         )}
 
-        {nt.kind === 'cloze' && (
+        {nt.kind === 'cloze' && !isIO && (
           <p class="hint-text">
             Select text and tap [...] to make a cloze deletion. Use <code>{'{{c1::text::hint}}'}</code> for hints.
           </p>

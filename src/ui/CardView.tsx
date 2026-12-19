@@ -36,6 +36,13 @@ const BASE_CSS = `
 .card button.tts-btn.speaking { animation: ttsPulse 1s ease-in-out infinite; }
 @keyframes ttsPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
 .card .tts-voices { text-align: left; font-size: .85em; white-space: pre-line; }
+/* Image occlusion (Anki's stock template): the container is sized to
+   the image by setupImageOcclusion below, the image fills it, and the
+   canvas overlays the masks. Mirrors Anki's review.scss. */
+.card #image-occlusion-container { position: relative; margin: 0 auto; max-height: calc(95vh - 40px); }
+.card #image-occlusion-container img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; max-width: unset; max-height: unset; }
+.card #image-occlusion-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+.card button#toggle { margin: .6em auto; padding: .5em 1.1em; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
 `;
 
 const OVERRIDES_LIGHT = `.card { background: transparent !important; }`;
@@ -69,6 +76,222 @@ export function sanitize(html: string, opts?: { audioControls?: boolean }): stri
     ADD_ATTR: ['controls', 'preload', 'data-cloze', 'data-typeans', 'data-tts', 'data-tts-voices', 'target'],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'style', 'link', 'meta'],
   });
+}
+
+
+type MaskRole = 'active' | 'inactive' | 'highlight';
+
+interface MaskShape {
+  role: MaskRole;
+  type: string;
+  left: number;
+  top: number;
+  angle: number;
+  width: number;
+  height: number;
+  rx: number;
+  ry: number;
+  points: { x: number; y: number }[];
+  text: string;
+  scale: number;
+  fontSize: number;
+  fill?: string;
+  occludeInactive: boolean;
+}
+
+function maskShapes(card: HTMLElement): MaskShape[] {
+  const shapes: MaskShape[] = [];
+  card.querySelectorAll('div.cloze[data-shape], div.cloze-inactive[data-shape], div.cloze-highlight[data-shape]').forEach((el) => {
+    const d = (el as HTMLElement).dataset;
+    const type = d.shape ?? '';
+    if (type !== 'rect' && type !== 'ellipse' && type !== 'polygon' && type !== 'text') return;
+    const n = (v: string | undefined) => {
+      const parsed = Number(v);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    shapes.push({
+      role: el.classList.contains('cloze-highlight') ? 'highlight' : el.classList.contains('cloze-inactive') ? 'inactive' : 'active',
+      type,
+      left: n(d.left),
+      top: n(d.top),
+      // Stored as ten-thousandths of a full turn, as in Anki.
+      angle: ((n(d.angle) % 10000) / 10000) * 360,
+      width: n(d.width),
+      height: n(d.height),
+      rx: n(d.rx),
+      ry: n(d.ry),
+      points: (d.points ?? '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((pair) => {
+          const [x, y] = pair.split(',');
+          return { x: n(x), y: n(y) };
+        }),
+      text: d.text ?? '',
+      scale: n(d.scale) || 1,
+      fontSize: n(d.fontSize),
+      fill: d.fill || undefined,
+      occludeInactive: d.occludeinactive === '1',
+    });
+  });
+  return shapes;
+}
+
+function drawMask(ctx: CanvasRenderingContext2D, shape: MaskShape, w: number, h: number, fill: string, border: string, borderWidth: number) {
+  const left = shape.left * w;
+  const top = shape.top * h;
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = borderWidth;
+  const rotate = () => {
+    if (!shape.angle) return false;
+    ctx.save();
+    ctx.translate(left, top);
+    ctx.rotate((shape.angle * Math.PI) / 180);
+    ctx.translate(-left, -top);
+    return true;
+  };
+  if (shape.type === 'rect') {
+    const rotated = rotate();
+    ctx.fillRect(left, top, shape.width * w, shape.height * h);
+    if (borderWidth) ctx.strokeRect(left, top, shape.width * w, shape.height * h);
+    if (rotated) ctx.restore();
+  } else if (shape.type === 'ellipse') {
+    const rotated = rotate();
+    ctx.beginPath();
+    ctx.ellipse(left + shape.rx * w, top + shape.ry * h, shape.rx * w, shape.ry * h, 0, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.fill();
+    if (borderWidth) ctx.stroke();
+    if (rotated) ctx.restore();
+  } else if (shape.type === 'polygon' && shape.points.length) {
+    // Points are image fractions; left/top is the bounding-box origin,
+    // so the polygon is offset by the difference, as in Anki.
+    const minX = Math.min(...shape.points.map((p) => p.x));
+    const minY = Math.min(...shape.points.map((p) => p.y));
+    ctx.save();
+    ctx.translate((shape.left - minX) * w, (shape.top - minY) * h);
+    ctx.beginPath();
+    shape.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x * w, p.y * h) : ctx.lineTo(p.x * w, p.y * h)));
+    ctx.closePath();
+    ctx.fill();
+    if (borderWidth) ctx.stroke();
+    ctx.restore();
+  } else if (shape.type === 'text' && shape.text) {
+    const rotated = rotate();
+    // Anki draws annotations at their stored font size scaled by the
+    // shape scale, relative to the canvas; fs is in image pixels at
+    // the editor's scale, so scale it with the displayed width.
+    const fontSize = (shape.fontSize || 40) * shape.scale * (w / 1000);
+    ctx.font = `${fontSize}px Arial, sans-serif`;
+    ctx.textBaseline = 'top';
+    const lines = shape.text.split('\n');
+    const lineHeight = fontSize * 1.2;
+    const textWidth = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(left, top, textWidth + 10, lines.length * lineHeight + 10);
+    ctx.fillStyle = shape.fill ?? '#000000';
+    lines.forEach((line, i) => ctx.fillText(line, left + 5, top + 5 + i * lineHeight));
+    if (rotated) ctx.restore();
+  }
+}
+
+/**
+ * Draws image-occlusion masks over the card image, as Anki's reviewer
+ * does (anki.imageOcclusion.setup): active masks in the active colour,
+ * inactive masks covered only in Hide All mode, the answer side's
+ * active mask revealed with a highlight outline, and a Toggle Masks
+ * button on the answer side when inactive masks are covered. Card
+ * scripts are stripped, so this runs here instead. Returns a cleanup
+ * function, or undefined when the card has no occlusion container.
+ */
+function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void) | undefined {
+  const container = card.querySelector<HTMLElement>('#image-occlusion-container');
+  const img = container?.querySelector<HTMLImageElement>('img');
+  if (!container || !img) return undefined;
+  let canvas = container.querySelector<HTMLCanvasElement>('#image-occlusion-canvas');
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    canvas.id = 'image-occlusion-canvas';
+    container.appendChild(canvas);
+  }
+  const shapes = maskShapes(card);
+  let masksHidden = false;
+  let lastWidth = 0;
+
+  const draw = () => {
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    const cardStyle = getComputedStyle(card);
+    const available =
+      card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight);
+    if (available <= 0) return;
+    const maxHeight = Math.max(160, window.innerHeight * 0.95 - 40);
+    const ratio = Math.min(available / img.naturalWidth, maxHeight / img.naturalHeight);
+    const width = Math.floor(img.naturalWidth * ratio);
+    const height = Math.floor(img.naturalHeight * ratio);
+    container.style.width = `${width}px`;
+    container.style.height = `${height}px`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas!.width = Math.round(width * dpr);
+    canvas!.height = Math.round(height * dpr);
+    const ctx = canvas!.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    const style = getComputedStyle(canvas!);
+    const colour = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+    const border = (name: string, fallbackWidth: number, fallbackColour: string) => {
+      const parts = colour(name, '').split(/\s+/).filter(Boolean);
+      const parsed = parseFloat(parts[0]);
+      return { width: Number.isFinite(parsed) ? parsed : fallbackWidth, colour: parts[1] ?? fallbackColour };
+    };
+    const activeBorder = border('--active-shape-border', 1, '#212121');
+    const inactiveBorder = border('--inactive-shape-border', 1, '#212121');
+    const highlightBorder = border('--highlight-shape-border', 1, '#ff8e8e');
+    for (const shape of shapes) {
+      if (masksHidden && shape.type !== 'text') continue;
+      if (shape.role === 'active') {
+        drawMask(ctx, shape, width, height, colour('--active-shape-color', '#ff8e8e'), activeBorder.colour, activeBorder.width);
+      } else if (shape.role === 'inactive' && shape.occludeInactive) {
+        drawMask(ctx, shape, width, height, shape.fill ?? colour('--inactive-shape-color', '#ffeba2'), inactiveBorder.colour, inactiveBorder.width);
+      } else if (shape.role === 'highlight') {
+        drawMask(ctx, shape, width, height, colour('--highlight-shape-color', '#ff8e8e00'), highlightBorder.colour, highlightBorder.width);
+      }
+    }
+    lastWidth = available;
+  };
+
+  const onLoad = () => draw();
+  img.addEventListener('load', onLoad);
+  if (img.complete) draw();
+
+  const toggle = card.querySelector<HTMLButtonElement>('button#toggle');
+  if (toggle) {
+    if (shapes.some((shape) => shape.occludeInactive)) {
+      toggle.addEventListener('pointerdown', (e) => e.stopPropagation());
+      toggle.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        masksHidden = !masksHidden;
+        draw();
+      });
+    } else {
+      toggle.style.display = 'none';
+    }
+  }
+
+  const observer =
+    typeof ResizeObserver === 'undefined'
+      ? undefined
+      : new ResizeObserver(() => {
+    const cardStyle = getComputedStyle(card);
+    const available = card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight);
+          if (Math.abs(available - lastWidth) > 1) draw();
+        });
+  observer?.observe(host);
+  return () => {
+    img.removeEventListener('load', onLoad);
+    observer?.disconnect();
+  };
 }
 
 /** Renders card HTML in a shadow root so note type CSS cannot leak into the app. */
@@ -129,6 +352,7 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
+    const cleanupOcclusion = setupImageOcclusion(card, el);
     const slot = card.querySelector('.typeans-slot');
     if (slot && typeAnswerRef.current) {
       const input = document.createElement('input');
@@ -226,6 +450,7 @@ export function CardView(props: {
     }
     return () => {
       cancelled = true;
+      cleanupOcclusion?.();
     };
   }, [props.html, props.css, props.className, props.autoplay, props.audioControls, props.tts]);
   // Keep the live input in step without rebuilding the shadow DOM:

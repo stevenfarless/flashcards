@@ -36,6 +36,7 @@ import {
   type Revlog,
 } from '../core/types';
 import { getSql } from '../importers/sqljs';
+import { isImageOcclusionNotetype, ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION } from '../core/imageOcclusion';
 
 export interface ApkgMediaFile {
   name: string;
@@ -466,6 +467,10 @@ function templateReqs(nt: Notetype): [number, string, number[]][] {
 
 /** One models entry (rslib/src/notetype/schema11.rs `NotetypeSchema11`). */
 function modelJson(nt: Notetype): Record<string, unknown> {
+  // A clone recognised by its Occlusion/Image fields exports as the
+  // stock kind too, so Anki's mask editor opens it.
+  const stockKind =
+    nt.originalStockKind ?? (isImageOcclusionNotetype(nt) ? ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION : undefined);
   return {
     id: nt.id,
     name: nt.name,
@@ -496,8 +501,14 @@ function modelJson(nt: Notetype): Record<string, unknown> {
       plainText: false,
       collapsed: false,
       excludeFromSearch: false,
+      // Image Occlusion fields carry tags (Occlusion 0, Image 1, Header 2,
+      // Back Extra 3, Comments 4) and the first four cannot be deleted in
+      // Anki; without them its mask editor does not recognise the type.
+      ...(stockKind === ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION && i < 5 ? { tag: i, preventDeletion: i < 4 } : {}),
     })),
     css: nt.css,
+    // 6 = Image Occlusion; Anki keys its mask editor off this value.
+    ...(stockKind ? { originalStockKind: stockKind } : {}),
     latexPre: '',
     latexPost: '',
     latexsvg: false,

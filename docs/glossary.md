@@ -146,3 +146,14 @@ work touches terms; scheduler terms first (#87).
   hidden. Hints (`::hint`) belong to the deletion at whose nesting
   level they appear. Unclosed markup is literal text, not a
   deletion (#42).
+- **Image occlusion**: Anki's built-in cloze variant (#43). Masks are
+  shapes in the Occlusion field
+  (`{{c1::image-occlusion:rect:left=.1:top=.2:width=.3:height=.4:oi=1}}`,
+  coordinates as image fractions); shapes sharing a cloze number are
+  one card, c0 is an always-shown annotation, and `oi=1` is Hide All,
+  Guess One (inactive masks stay covered; without it, Hide One). The
+  note type is recognised by Anki's stock kind 6
+  (`originalStockKind`, preserved on import/export) or its
+  Occlusion/Image field pair. Rendering follows Anki: active masks
+  covered in the active colour, the answer side reveals them with a
+  highlight outline and a Toggle Masks button.

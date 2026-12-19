@@ -97,6 +97,13 @@ export interface Notetype {
   templates: CardTemplate[];
   css: string;
   sortField: number;
+  /**
+   * Anki `StockNotetype.OriginalStockKind` when the note type derives
+   * from a stock type (6 = Image Occlusion). Anki's editor keys its
+   * image-occlusion mask editor off this value, so it is preserved on
+   * import and written back on export.
+   */
+  originalStockKind?: number;
   mod: number;
 }
 

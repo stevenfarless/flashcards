@@ -203,6 +203,8 @@ interface AnkiNotetype {
   templates: { name: string; qfmt: string; afmt: string }[];
   css: string;
   sortField: number;
+  /** Anki stock kind (6 = Image Occlusion), when the package records it. */
+  originalStockKind?: number;
 }
 
 interface AnkiDeck {
@@ -287,6 +289,7 @@ function readLegacy(db: Database): { notetypes: AnkiNotetype[]; decks: AnkiDeck[
       .map((t: Json) => ({ name: String(t.name), qfmt: String(t.qfmt ?? ''), afmt: String(t.afmt ?? '') })),
     css: String(m.css ?? ''),
     sortField: Number(m.sortf ?? 0) || 0,
+    originalStockKind: Number(m.originalStockKind) || undefined,
   }));
   const decks: AnkiDeck[] = Object.values<Json>(parseJsonStrict(col.decks, 'The decks in this collection')).map((d) => {
     const filtered = !!d.dyn;
@@ -350,6 +353,8 @@ function readModern(
         }),
       css: protoString(cfg, 3),
       sortField: protoVarint(cfg, 2),
+      // Notetype.Config.original_stock_kind (field 9); 6 = Image Occlusion.
+      originalStockKind: protoVarint(cfg, 9) || undefined,
     };
   });
   const decks: AnkiDeck[] = rows<{ id: number; name: string; kind: Uint8Array | null }>(
@@ -744,6 +749,7 @@ function notetypeDifferences(existing: Notetype, incoming: AnkiNotetype): string
   if (!sameTemplates(existing.templates, templates)) diffs.push('templates');
   if (existing.css !== incoming.css) diffs.push('styling');
   if (existing.sortField !== sortField) diffs.push('sort field');
+  if ((existing.originalStockKind ?? 0) !== (incoming.originalStockKind ?? 0)) diffs.push('stock kind');
   return diffs;
 }
 
@@ -1178,6 +1184,7 @@ export async function importApkg(
           templates: a.templates.length ? a.templates : [{ name: 'Card 1', qfmt: '{{Front}}', afmt: '{{FrontSide}}' }],
           css: a.css,
           sortField: a.sortField < a.fields.length ? a.sortField : 0,
+          ...(a.originalStockKind ? { originalStockKind: a.originalStockKind } : {}),
           mod: now,
         };
         api.putNotetype(nt);

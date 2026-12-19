@@ -95,6 +95,12 @@ links starter decks if you're starting from scratch, including a free
   `type:ci:` to ignore case, and `{{type:cloze:Text}}` on cloze types): type on the
   question side, Enter or Show answer reveals Anki's character comparison
   (`typeGood`/`typeBad`/`typeMissed`). Grading stays manual, as in Anki.
+- Image occlusion (Anki's built-in note type): draw rectangular masks on an
+  image, group masks onto one card, Hide All or Hide One mode, Header and
+  Back Extra fields, and a Toggle Masks button on the answer side. Imported
+  Anki image-occlusion notes (rectangle, ellipse, polygon, and text shapes)
+  study the same way, and notes created here open in Anki's mask editor.
+  Images stay on the device, like other media.
 - Images and `[sound:…]` audio from imported packages.
 - Text-to-speech in templates (`{{tts en_US:Front}}`, with Anki's `voices=` and
   `speed=` options, `{{tts en_US:cloze-only:Text}}`, the
@@ -112,8 +118,9 @@ links starter decks if you're starting from scratch, including a free
 - Bulk actions: suspend, bury, flag, change deck, change note type, add / remove tags, mark, set
   due date (also as a range), reposition, forget, delete, export, and creating a filtered deck
   from the selection.
-- Add and edit notes with Basic, Basic (and reversed card), Cloze, or any imported note type,
-  with a cloze button, a tag input with autocomplete and a live preview.
+- Add and edit notes with Basic, Basic (and reversed card), Cloze, Image
+  Occlusion, or any imported note type, with a cloze button, a mask editor,
+  a tag input with autocomplete and a live preview.
 - Tags screen: rename (child tags are renamed too) and delete.
 - Note type editor: rename, add and remove fields, edit templates and CSS, add and remove card
   types, clone, and delete note types (with their notes and cards).
@@ -231,8 +238,10 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 
 - Sync with AnkiWeb is not implemented.
 - Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
-- Image occlusion, LaTeX/MathJax rendering, and card JavaScript (scripts are
-  stripped for safety).
+- LaTeX/MathJax rendering and card JavaScript (scripts are stripped for
+  safety; image occlusion masks are drawn by the app instead). Drawing new
+  ellipse, polygon, or text occlusion shapes (imported ones display and can
+  be moved, regrouped, or deleted).
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
 - Some advanced FSRS features: the retention simulator, rescheduling all cards when

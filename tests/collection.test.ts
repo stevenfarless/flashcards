@@ -1051,7 +1051,7 @@ describe('UUID review/event identity', () => {
     for (const n of col.notes.values()) expect(n.uid).toMatch(UUID_RE);
     for (const d of col.decks.values()) expect(d.uid).toMatch(UUID_RE);
     for (const c of col.configs.values()) expect(c.uid).toMatch(UUID_RE);
-    for (const nt of col.notetypes.values()) expect(nt.uid).toMatch(/^(builtin-notetype-[1-5]|[0-9a-f-]{36})$/);
+    for (const nt of col.notetypes.values()) expect(nt.uid).toMatch(/^(builtin-notetype-[1-6]|[0-9a-f-]{36})$/);
     // Uids are unique within each store.
     expect(new Set([...col.cards.values()].map((c) => c.uid)).size).toBe(col.cards.size);
     expect(new Set([...col.notes.values()].map((n) => n.uid)).size).toBe(col.notes.size);

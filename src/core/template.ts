@@ -1,4 +1,5 @@
 import type { Notetype } from './types';
+import { parseOcclusionShape, type OcclusionShape } from './imageOcclusion';
 
 /**
  * Cloze deletions, including deletions nested inside other deletions
@@ -119,7 +120,9 @@ export function clozeNumbers(text: string): number[] {
   const walk = (nodes: ClozeNode[]) => {
     for (const n of nodes) {
       if (n.t === 'cloze') {
-        set.add(n.num);
+        // c0 is an image-occlusion annotation, never a card (Anki
+        // excludes ordinal 0 from card generation).
+        if (n.num > 0) set.add(n.num);
         walk(n.children);
       }
     }
@@ -129,16 +132,59 @@ export function clozeNumbers(text: string): number[] {
 }
 
 /**
+ * An image-occlusion shape as Anki renders it (rslib cloze.rs
+ * render_image_occlusion): an empty div carrying the shape in data
+ * attributes, classed by role. The question side's active mask and
+ * c0 annotations are `cloze`, other masks `cloze-inactive`, and the
+ * answer side's active mask `cloze-highlight` (revealed, outlined).
+ * The card view draws these over the image; values are attribute-
+ * escaped here because shape fields come from imported notes.
+ */
+function renderOcclusionShape(shape: OcclusionShape, question: boolean, active: boolean): string {
+  const cls = (question && active) || shape.ordinal === 0 ? 'cloze' : active ? 'cloze-highlight' : 'cloze-inactive';
+  const attrs: [string, string][] = [
+    ['data-ordinal', String(shape.ordinal)],
+    ['data-shape', shape.type],
+    ['data-left', String(shape.left)],
+    ['data-top', String(shape.top)],
+  ];
+  if (shape.angle) attrs.push(['data-angle', String(Math.round((shape.angle / 360) * 10000))]);
+  if (shape.fill) attrs.push(['data-fill', shape.fill]);
+  if (shape.type === 'rect') {
+    if (shape.width) attrs.push(['data-width', String(shape.width)]);
+    if (shape.height) attrs.push(['data-height', String(shape.height)]);
+  } else if (shape.type === 'ellipse') {
+    if (shape.rx) attrs.push(['data-rx', String(shape.rx)]);
+    if (shape.ry) attrs.push(['data-ry', String(shape.ry)]);
+  } else if (shape.type === 'polygon') {
+    if (shape.points?.length) attrs.push(['data-points', shape.points.map((p) => `${p.x},${p.y}`).join(' ')]);
+  } else {
+    if (shape.text) attrs.push(['data-text', shape.text]);
+    if (shape.scale) attrs.push(['data-scale', String(shape.scale)]);
+    if (shape.fontSize) attrs.push(['data-font-size', String(shape.fontSize)]);
+  }
+  if (shape.occludeInactive) attrs.push(['data-occludeInactive', '1']);
+  const rendered = attrs.map(([k, v]) => `${k}="${escapeAttr(v)}"`).join(' ');
+  return `<div class="${cls}" ${rendered}></div>`;
+}
+
+/**
  * Renders cloze deletions for card number `n`. The active deletion
  * hides (question) or highlights (answer) everything inside it,
  * nested deletions included; an inactive deletion shows its contents,
  * so an active deletion nested inside it still hides or highlights.
+ * Image-occlusion shapes render as mask divs instead of text.
  */
 export function renderCloze(text: string, n: number, question: boolean): string {
   const render = (nodes: ClozeNode[]): string =>
     nodes
       .map((node) => {
         if (node.t === 'text') return node.v;
+        const content = flattenCloze(node.children);
+        if (content.startsWith('image-occlusion:')) {
+          const shape = parseOcclusionShape(node.num, content.slice('image-occlusion:'.length));
+          if (shape) return renderOcclusionShape(shape, question, node.num === n);
+        }
         if (node.num !== n) return render(node.children);
         if (question) {
           const content = flattenCloze(node.children);

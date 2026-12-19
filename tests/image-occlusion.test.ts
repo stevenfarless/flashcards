@@ -1,0 +1,244 @@
+import { describe, expect, it } from 'vitest';
+import { Collection, DEFAULT_DECK_ID } from '../src/core/collection';
+import { MemoryPersistence } from '../src/core/db';
+import {
+  floatToDisplay,
+  imageFieldSrc,
+  imageOcclusionFieldIndexes,
+  isImageOcclusionNotetype,
+  occlusionFieldRemainder,
+  parseOcclusions,
+  serializeOcclusions,
+} from '../src/core/imageOcclusion';
+import { builtinNotetypes, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
+import { cardOrdinals, clozeNumbers, renderCard } from '../src/core/template';
+import { exportApkg } from '../src/exporters/apkg';
+import { importApkg } from '../src/importers/apkg';
+import { Blob as NodeBlob } from 'node:buffer';
+
+// #43: image occlusion in Anki's built-in format (23.10+). The fixture
+// field below is written the way Anki's editor writes it: one cloze
+// deletion per shape, coordinates as image fractions, `:oi=1` for
+// Hide All, Guess One, grouped shapes sharing a cloze number, and a
+// c0 text annotation that generates no card.
+const OCCLUSION =
+  '{{c1::image-occlusion:rect:left=.2325:top=.1104:width=.1371:height=.0412:oi=1}}<br>' +
+  '{{c2::image-occlusion:rect:left=.5:top=.2:width=.1:height=.05:oi=1}}<br>' +
+  '{{c2::image-occlusion:ellipse:left=.7:top=.6:rx=.05:ry=.03:oi=1}}<br>' +
+  '{{c3::image-occlusion:polygon:left=.1:top=.8:points=.1,.8 .3,.8 .2,.95:oi=1}}<br>' +
+  '{{c0::image-occlusion:text:left=.05:top=.05:text=Heart:scale=.5:fs=.05:oi=1}}<br>';
+const FIELDS = [OCCLUSION, '<img src="heart.png">', 'Label the heart', 'The aorta is at the top.', 'private note'];
+
+const ioNt = builtinNotetypes(0).find((nt) => nt.id === NT_IMAGE_OCCLUSION)!;
+
+describe('image occlusion format (Anki fixture)', () => {
+  it('parses every shape type with its ordinal and mode', () => {
+    const shapes = parseOcclusions(OCCLUSION);
+    expect(shapes.map((s) => [s.ordinal, s.type])).toEqual([
+      [1, 'rect'],
+      [2, 'rect'],
+      [2, 'ellipse'],
+      [3, 'polygon'],
+      [0, 'text'],
+    ]);
+    expect(shapes[0]).toMatchObject({ left: 0.2325, top: 0.1104, width: 0.1371, height: 0.0412, occludeInactive: true });
+    expect(shapes[2]).toMatchObject({ rx: 0.05, ry: 0.03 });
+    expect(shapes[3].points).toEqual([
+      { x: 0.1, y: 0.8 },
+      { x: 0.3, y: 0.8 },
+      { x: 0.2, y: 0.95 },
+    ]);
+    expect(shapes[4]).toMatchObject({ text: 'Heart', scale: 0.5, fontSize: 0.05 });
+  });
+
+  it('serializes back byte-for-byte the way Anki writes it', () => {
+    expect(serializeOcclusions(parseOcclusions(OCCLUSION))).toBe(OCCLUSION);
+  });
+
+  it('formats coordinates like Anki floatToDisplay', () => {
+    expect(floatToDisplay(0.2325)).toBe('.2325');
+    expect(floatToDisplay(0.5)).toBe('.5');
+    expect(floatToDisplay(0)).toBe('.0000');
+    expect(floatToDisplay(1)).toBe('1.'); // Anki's formatting, trailing dot and all
+    expect(floatToDisplay(0.123456)).toBe('.1235');
+  });
+
+  it('round-trips escaped colons in text annotations', () => {
+    const field = '{{c0::image-occlusion:text:left=.1:top=.1:text=Ratio 1\\:2:scale=1.5}}<br>';
+    expect(parseOcclusions(field)[0].text).toBe('Ratio 1:2');
+    expect(serializeOcclusions(parseOcclusions(field))).toBe(field);
+  });
+
+  it('generates one card per mask group and none for c0', () => {
+    expect(clozeNumbers(OCCLUSION)).toEqual([1, 2, 3]);
+    expect(cardOrdinals(ioNt, FIELDS)).toEqual([0, 1, 2]);
+  });
+
+  it('the built-in note type matches Anki stock fields and kind', () => {
+    expect(ioNt.name).toBe('Image Occlusion');
+    expect(ioNt.kind).toBe('cloze');
+    expect(ioNt.fields).toEqual(['Occlusion', 'Image', 'Header', 'Back Extra', 'Comments']);
+    expect(ioNt.originalStockKind).toBe(6);
+    expect(ioNt.templates[0].qfmt).toContain('{{cloze:Occlusion}}');
+    expect(ioNt.templates[0].qfmt).toContain('id="image-occlusion-container"');
+    expect(ioNt.templates[0].afmt).toContain('Toggle Masks');
+    expect(isImageOcclusionNotetype(ioNt)).toBe(true);
+    // A clone from an older package, recognised by its field pair.
+    expect(
+      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Occlusion', 'Image', 'Header', 'Back Extra', 'Comments'] }),
+    ).toBe(true);
+    expect(isImageOcclusionNotetype({ kind: 'cloze', fields: ['Text', 'Back Extra'] })).toBe(false);
+  });
+
+  it('extracts the image source from the Image field', () => {
+    expect(imageFieldSrc('<img src="heart.png">')).toBe('heart.png');
+    expect(imageFieldSrc("<img alt='x' src='a b.png'>")).toBe('a b.png');
+    expect(imageFieldSrc('')).toBeUndefined();
+  });
+});
+
+describe('image occlusion study rendering', () => {
+  it('question covers the active mask, answer reveals it with a highlight', () => {
+    const card = renderCard(ioNt, FIELDS, 1, { tags: [], deck: 'Anatomy' });
+    // Header on both sides; Back Extra and Toggle Masks on the answer
+    // only; Comments on neither, as in Anki.
+    expect(card.question).toContain('<div>Label the heart</div>');
+    expect(card.answer).toContain('<div>Label the heart</div>');
+    expect(card.question).not.toContain('The aorta');
+    expect(card.answer).toContain('<div>The aorta is at the top.</div>');
+    expect(card.question).not.toContain('Toggle Masks');
+    expect(card.answer).toContain('Toggle Masks');
+    expect(card.question).not.toContain('private note');
+    expect(card.answer).not.toContain('private note');
+    expect(card.question).toContain('<img src="heart.png">');
+    // Card 2's two grouped shapes are the active masks on the question…
+    expect(card.question.match(/class="cloze" data-ordinal="2"/g)).toHaveLength(2);
+    expect(card.question).toContain('data-shape="ellipse"');
+    // …the other masks are inactive but covered (oi=1)…
+    expect(card.question).toContain('class="cloze-inactive" data-ordinal="1"');
+    expect(card.question).toContain('data-occludeInactive="1"');
+    // …and on the answer the active group is highlighted, not covered.
+    expect(card.answer.match(/class="cloze-highlight" data-ordinal="2"/g)).toHaveLength(2);
+    expect(card.answer).not.toContain('class="cloze" data-ordinal="2"');
+    expect(card.answer).toContain('class="cloze-inactive" data-ordinal="3"');
+    // The c0 annotation is always drawn.
+    expect(card.question).toContain('class="cloze" data-ordinal="0"');
+    expect(card.answer).toContain('data-text="Heart"');
+  });
+
+  it('Hide One leaves inactive masks uncovered (no oi flag)', () => {
+    const hideOne = OCCLUSION.replaceAll(':oi=1', '');
+    const card = renderCard(ioNt, [hideOne, ...FIELDS.slice(1)], 0, { tags: [], deck: '' });
+    expect(card.question).toContain('class="cloze-inactive" data-ordinal="2"');
+    expect(card.question).not.toContain('data-occludeInactive');
+  });
+
+  it('escapes shape values from imported notes', () => {
+    const evil = '{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:fill="><script>alert(1)</script>}}<br>';
+    const card = renderCard(ioNt, [evil, '<img src="x.png">', '', '', ''], 0, { tags: [], deck: '' });
+    expect(card.question).not.toContain('<script>alert(1)</script>');
+    expect(card.question).toContain('data-fill="&quot;&gt;&lt;script&gt;');
+  });
+
+});
+
+describe('image occlusion in the collection', () => {
+  it('addNote generates one card per group; the stock fields cannot be removed', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    expect(collection.notetypes.get(NT_IMAGE_OCCLUSION)?.name).toBe('Image Occlusion');
+    const note = collection.addNote(NT_IMAGE_OCCLUSION, FIELDS, [], DEFAULT_DECK_ID);
+    expect(collection.cardsOfNote(note.id).map((c) => c.ord)).toEqual([0, 1, 2]);
+    expect(() => collection.removeNotetypeField(NT_IMAGE_OCCLUSION, 0)).toThrow(/cannot be removed/);
+    expect(() => collection.removeNotetypeField(NT_IMAGE_OCCLUSION, 1)).toThrow(/cannot be removed/);
+    expect(() => collection.addNote(NT_IMAGE_OCCLUSION, ['', '<img src="x.png">', '', '', ''], [], DEFAULT_DECK_ID)).toThrow(
+      /Draw at least one mask/,
+    );
+  });
+
+  it('exports and re-imports with the stock kind, fields, and masks intact', async () => {
+    const source = new Collection(new MemoryPersistence());
+    await source.load();
+    await source.putMedia('heart.png', new NodeBlob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) as Blob);
+    source.addNote(NT_IMAGE_OCCLUSION, FIELDS, ['anatomy'], DEFAULT_DECK_ID);
+    const exported = await exportApkg(source, DEFAULT_DECK_ID);
+
+    const target = new Collection(new MemoryPersistence());
+    await target.load();
+    const result = await importApkg(target, exported.bytes);
+    expect(result.partial).toBe(false);
+    const note = [...target.notes.values()].find((n) => n.fields[0].includes('image-occlusion'));
+    expect(note?.fields).toEqual(FIELDS);
+    const nt = target.notetypes.get(note!.notetypeId)!;
+    expect(nt.originalStockKind).toBe(6);
+    expect(nt.fieldTags).toEqual([0, 1, 2, 3, 4]);
+    expect(isImageOcclusionNotetype(nt)).toBe(true);
+    expect(target.cardsOfNote(note!.id).map((c) => c.ord).sort()).toEqual([0, 1, 2]);
+  });
+});
+
+
+describe('image occlusion field identity and preservation', () => {
+  it('finds Occlusion/Image by tag when fields are renamed or reordered', () => {
+    expect(
+      imageOcclusionFieldIndexes({ fields: ['Masks', 'Picture', 'Header'], fieldTags: [0, 1, 2] }),
+    ).toEqual({ occlusion: 0, image: 1 });
+    expect(
+      imageOcclusionFieldIndexes({ fields: ['Picture', 'Masks'], fieldTags: [1, 0] }),
+    ).toEqual({ occlusion: 1, image: 0 });
+    // Renamed with no tags: distinct positional fallbacks, never both 0.
+    expect(imageOcclusionFieldIndexes({ fields: ['Masks', 'Picture'] })).toEqual({ occlusion: 0, image: 1 });
+    expect(
+      isImageOcclusionNotetype({
+        kind: 'cloze',
+        fields: ['Masks', 'Picture', 'Head', 'Extra'],
+        fieldTags: [0, 1, 2, 3],
+      }),
+    ).toBe(true);
+    // Anki's stock Cloze tags Text 0 / Back Extra 1 and is stock kind
+    // 5: never image occlusion, with or without the stock kind.
+    expect(
+      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Text', 'Back Extra'], fieldTags: [0, 1], originalStockKind: 5 }),
+    ).toBe(false);
+    expect(
+      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Text', 'Back Extra'], fieldTags: [0, 1] }),
+    ).toBe(false);
+  });
+
+  it('preserves unknown shape types and unknown properties through an edit round-trip', () => {
+    const field =
+      '{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:future=xyz:oi=1}}<br>' +
+      '{{c2::image-occlusion:star:left=.5:top=.5:points=.5,.5:oi=1}}<br>';
+    const shapes = parseOcclusions(field);
+    expect(shapes).toHaveLength(2);
+    expect(serializeOcclusions(shapes)).toBe(field);
+    // Moving the unknown shape updates left/top and keeps the rest.
+    const moved = shapes.map((shape, i) => (i === 1 ? { ...shape, left: 0.6 } : shape));
+    expect(serializeOcclusions(moved)).toContain('image-occlusion:star:left=.6:top=.5:points=.5,.5:oi=1');
+  });
+});
+
+describe('image occlusion residuals', () => {
+  it('keeps non-shape Occlusion content identifiable for preservation', () => {
+    expect(occlusionFieldRemainder(OCCLUSION)).toBe('');
+    expect(occlusionFieldRemainder(`${OCCLUSION}remember the {{c9::aorta}}<br>`)).toBe('remember the {{c9::aorta}}');
+    // Internal line breaks and unparseable shape markup survive.
+    expect(occlusionFieldRemainder(`${OCCLUSION}remember<br>this<br>`)).toBe('remember<br>this');
+    expect(occlusionFieldRemainder('{{c1::image-occlusion:}}<br>')).toBe('{{c1::image-occlusion:}}');
+  });
+
+  it('an untagged field in a tagged IO type can be removed; tagged stock fields cannot', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const nt = collection.notetypes.get(NT_IMAGE_OCCLUSION)!;
+    collection.saveNotetype({
+      ...nt,
+      fields: [...nt.fields, 'Source'],
+      fieldTags: [0, 1, 2, 3, 4, null],
+    });
+    expect(() => collection.removeNotetypeField(NT_IMAGE_OCCLUSION, 0)).toThrow(/cannot be removed/);
+    collection.removeNotetypeField(NT_IMAGE_OCCLUSION, 5);
+    expect(collection.notetypes.get(NT_IMAGE_OCCLUSION)?.fields).toEqual(nt.fields);
+    expect(collection.notetypes.get(NT_IMAGE_OCCLUSION)?.fieldTags).toEqual([0, 1, 2, 3, 4]);
+  });
+});

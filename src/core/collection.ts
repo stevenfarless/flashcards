@@ -29,6 +29,7 @@ import { dayOf, dayStart } from './time';
 import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory } from './scheduler';
 import { blankNotetype, builtinNotetypes, isBuiltinNotetype } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
+import { isImageOcclusionNotetype } from './imageOcclusion';
 import { compileSearch, type SearchEnv } from './search';
 import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
 import { ReplayBaseConflictError, compensatedEventIds, replayReviewEvents, type ReplayResult } from './replay';
@@ -3868,9 +3869,11 @@ export class Collection {
     const ords = cardOrdinals(nt, fields);
     if (!ords.length) {
       throw new Error(
-        nt.kind === 'cloze'
-          ? 'Cloze notes need at least one deletion like {{c1::text}}'
-          : 'The first field is empty, so no cards would be generated',
+        isImageOcclusionNotetype(nt)
+          ? 'Draw at least one mask on the image, so a card is generated'
+          : nt.kind === 'cloze'
+            ? 'Cloze notes need at least one deletion like {{c1::text}}'
+            : 'The first field is empty, so no cards would be generated',
       );
     }
     return this.transact('Add note', () => {
@@ -4114,7 +4117,14 @@ export class Collection {
   }
 
   saveNotetype(nt: Notetype) {
-    this.transact('Edit note type', () => this.put('notetypes', { ...nt, mod: this.clock() }));
+    // Field tags stay aligned with fields when a field is added in
+    // the editor (new fields are untagged).
+    const fieldTags = nt.fieldTags
+      ? nt.fields.map((_, i) => nt.fieldTags?.[i] ?? null)
+      : undefined;
+    this.transact('Edit note type', () =>
+      this.put('notetypes', { ...nt, ...(fieldTags ? { fieldTags } : {}), mod: this.clock() }),
+    );
   }
 
   putNotetype(nt: Notetype) {
@@ -4136,6 +4146,13 @@ export class Collection {
     if (!nt) throw new Error('Unknown note type');
     if (fieldIndex < 0 || fieldIndex >= nt.fields.length) throw new Error('Unknown field');
     if (nt.fields.length === 1) throw new Error('A note type needs at least one field');
+    // Anki marks the first four Image Occlusion fields preventDeletion:
+    // removing one breaks the mask editor and card rendering. Identity
+    // follows the field tag when stored, else the stock position.
+    const ioTag = nt.fieldTags ? (nt.fieldTags[fieldIndex] ?? null) : isImageOcclusionNotetype(nt) ? fieldIndex : null;
+    if (isImageOcclusionNotetype(nt) && ioTag !== null && ioTag < 4) {
+      throw new Error(`The ${nt.fields[fieldIndex]} field cannot be removed from an Image Occlusion note type`);
+    }
     const field = nt.fields[fieldIndex];
     this.transact(
       'Remove field',
@@ -4144,6 +4161,7 @@ export class Collection {
         this.put('notetypes', {
           ...nt,
           fields: nt.fields.filter((_, i) => i !== fieldIndex),
+          ...(nt.fieldTags ? { fieldTags: nt.fieldTags.filter((_, i) => i !== fieldIndex) } : {}),
           templates: nt.templates.map((t) => ({
             ...t,
             qfmt: stripFieldReferences(t.qfmt, field, nt.fields),

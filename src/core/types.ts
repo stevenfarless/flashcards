@@ -97,6 +97,20 @@ export interface Notetype {
   templates: CardTemplate[];
   css: string;
   sortField: number;
+  /**
+   * Anki `StockNotetype.OriginalStockKind` when the note type derives
+   * from a stock type (6 = Image Occlusion). Anki's editor keys its
+   * image-occlusion mask editor off this value, so it is preserved on
+   * import and written back on export.
+   */
+  originalStockKind?: number;
+  /**
+   * Anki field tags by field position (null = untagged). Image
+   * Occlusion fields are tagged Occlusion 0, Image 1, Header 2,
+   * Back Extra 3, Comments 4; the tag, not the name or position, is
+   * the field's identity when fields are renamed or reordered.
+   */
+  fieldTags?: (number | null)[];
   mod: number;
 }
 

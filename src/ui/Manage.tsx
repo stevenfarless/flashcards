@@ -4,6 +4,7 @@ import type { Notetype } from '../core/types';
 import { newUuid } from '../core/types';
 import { isBuiltinNotetype } from '../core/notetypes';
 import { renameFieldReferences } from '../core/template';
+import { isImageOcclusionNotetype } from '../core/imageOcclusion';
 
 export function TagsScreen() {
   useCol();
@@ -119,6 +120,9 @@ export function NotetypeEditor({ id }: { id: number }) {
                     destructive: true,
                     run: async () => {
                       if (nt.fields.length === 1) return toast('A note type needs at least one field');
+                      if (isImageOcclusionNotetype(nt) && (nt.fieldTags ? (nt.fieldTags[i] ?? 99) : i) < 4) {
+                        return toast(`The ${f} field cannot be removed from an Image Occlusion note type`);
+                      }
                       const notes = [...col.notes.values()].filter((n) => n.notetypeId === id);
                       const withContent = notes.filter((n) => (n.fields[i] ?? '') !== '').length;
                       const ok = await confirm(

@@ -70,13 +70,65 @@ describe('change note type sheet (#45)', () => {
     expect(col.cardsOfNote(note.id)).toHaveLength(1);
   });
 
-  it('does not offer cloze types as targets for standard notes', async () => {
+  it('offers cloze targets for standard notes and states cards are deleted and regenerated', async () => {
     const basic = [...col.notetypes.values()].find((t) => t.name === 'Basic')!;
-    const note = col.addNote(basic.id, ['hola', 'hello'], [], DEFAULT_DECK_ID);
+    const cloze = [...col.notetypes.values()].find((t) => t.name === 'Cloze')!;
+    const note = col.addNote(basic.id, ['{{c1::hola}} means hello', 'extra'], [], DEFAULT_DECK_ID);
+    const oldCard = col.cardsOfNote(note.id)[0];
     render(h(ChangeNotetypeSheet, { noteIds: [note.id], onClose: () => {}, onDone: () => {} }), root);
     await tick();
     const options = [...root.querySelectorAll('#change-nt-target option')].map((o) => o.textContent);
-    expect(options).not.toContain('Cloze');
-    expect(root.textContent).toContain('cloze and standard types cannot be converted');
+    expect(options).toContain('Cloze');
+
+    const select = root.querySelector<HTMLSelectElement>('#change-nt-target')!;
+    select.value = String(cloze.id);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick();
+
+    const text = root.textContent ?? '';
+    expect(text).toContain('All existing cards are permanently deleted');
+    expect(text).toContain('scheduling is not carried across');
+    expect(text).toContain('0 card(s) keep their scheduling');
+    expect(text).toContain('1 new card(s) are created');
+    expect(text).toContain('1 card(s) are permanently deleted');
+    // No card-template mapping is offered for a cross-kind conversion.
+    expect(root.querySelectorAll('select[aria-label^="Card kept for"]')).toHaveLength(0);
+
+    const change = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Change')!;
+    change.click();
+    await tick();
+    expect(col.notes.get(note.id)).toMatchObject({ notetypeId: cloze.id });
+    const cards = col.cardsOfNote(note.id);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].uid).not.toBe(oldCard.uid);
+    expect(cards[0].reps).toBe(0);
+  });
+
+  it('offers standard targets for cloze notes with the same warning', async () => {
+    const basic = [...col.notetypes.values()].find((t) => t.name === 'Basic')!;
+    const cloze = [...col.notetypes.values()].find((t) => t.name === 'Cloze')!;
+    const note = col.addNote(cloze.id, ['{{c1::hola}} means {{c2::hello}}', 'extra'], [], DEFAULT_DECK_ID);
+    expect(col.cardsOfNote(note.id)).toHaveLength(2);
+    render(h(ChangeNotetypeSheet, { noteIds: [note.id], onClose: () => {}, onDone: () => {} }), root);
+    await tick();
+
+    const select = root.querySelector<HTMLSelectElement>('#change-nt-target')!;
+    select.value = String(basic.id);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick();
+
+    const text = root.textContent ?? '';
+    expect(text).toContain('All existing cards are permanently deleted');
+    expect(text).toContain('scheduling is not carried across');
+    expect(text).toContain('0 card(s) keep their scheduling');
+    expect(text).toContain('2 card(s) are permanently deleted');
+    expect(root.querySelectorAll('select[aria-label^="Card kept for"]')).toHaveLength(0);
+
+    const change = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Change')!;
+    change.click();
+    await tick();
+    expect(col.notes.get(note.id)).toMatchObject({ notetypeId: basic.id });
+    expect(col.cardsOfNote(note.id)).toHaveLength(1);
+    expect(col.cardsOfNote(note.id)[0].reps).toBe(0);
   });
 });

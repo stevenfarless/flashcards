@@ -418,18 +418,14 @@ describe('changing a note type with field and card mapping (#45 step 3)', () => 
     expect(() => col.changeNotetype([note.id], nt.id, [0, 1], [0, 0])).toThrow('cannot keep the same card');
   });
 
-  it('refuses cloze/standard conversion and keeps cloze cards by number within cloze types', async () => {
-    const { col, source } = await setup();
+  it('keeps cloze cards by number within cloze types', async () => {
+    const { col } = await setup();
     const clozeTypes = [...col.notetypes.values()].filter((t) => t.kind === 'cloze');
     const [cloze, clozeExtra] = clozeTypes;
-    const standard = col.addNote(source.id, ['hola', 'hello', ''], [], DEFAULT_DECK_ID);
-    expect(() => col.changeNotetype([standard.id], cloze.id, [0, null])).toThrow('cannot be converted');
-
     const note = col.addNote(cloze.id, ['{{c1::hola}} means {{c2::hello}}', 'extra'], [], DEFAULT_DECK_ID);
     expect(col.cardsOfNote(note.id).map((c) => c.ord).sort()).toEqual([0, 1]);
     const [first] = col.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
     await col.answer(first.id, 3, 1000);
-    expect(() => col.changeNotetype([note.id], source.id, [0, 1, null], [0, null])).toThrow('cannot be converted');
     expect(() => col.changeNotetype([note.id], clozeExtra.id, [0, 1, null], [0])).toThrow('no card mapping');
 
     // Dropping c2 from the mapped text deletes its card; c1 keeps scheduling.
@@ -446,6 +442,98 @@ describe('changing a note type with field and card mapping (#45 step 3)', () => 
     const after = col.cardsOfNote(second.id).sort((a, b) => a.ord - b.ord);
     expect(after.map((c) => c.uid)).toEqual(kept.map((c) => c.uid));
     expect(after[1].reps).toBe(1);
+  });
+
+  it('converts cloze<->standard by deleting and regenerating cards, scheduling not carried', async () => {
+    const { col, source } = await setup();
+    const cloze = [...col.notetypes.values()].find((t) => t.name === 'Cloze')!;
+    const deck = col.getOrCreateDeck('Spanish');
+    const note = col.addNote(
+      source.id,
+      ['{{c1::hola}} means {{c2::hello}}', 'extra', 'dropped'],
+      ['spanish'],
+      deck.id,
+    );
+    const oldCards = col.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    expect(oldCards).toHaveLength(2);
+    await col.answer(oldCards[0].id, 3, 1000);
+    expect(col.cards.get(oldCards[0].id)!.reps).toBe(1);
+    col.updateNote({ ...col.notes.get(note.id)! });
+    expect(col.undoLabel).toBe('Edit note');
+    col.syncJournal.clear();
+
+    // A card mapping is refused in both directions: there is no honest
+    // mapping between template cards and cloze-number cards.
+    expect(() => col.changeNotetype([note.id], cloze.id, [0, 1], [0])).toThrow('no card mapping');
+    expect(col.notes.get(note.id)!.notetypeId).toBe(source.id);
+
+    const preview = col.previewChangeNotetype([note.id], cloze.id, [0, 1]);
+    expect(preview).toEqual({
+      notes: 1,
+      keptCards: 0,
+      deletedCards: 2,
+      deletedReviewedCards: 1,
+      createdCards: 2,
+      notesWithNoCards: 0,
+    });
+    const summary = col.changeNotetype([note.id], cloze.id, [0, 1]);
+    expect(summary).toEqual(preview);
+
+    expect(col.notes.get(note.id)).toMatchObject({
+      notetypeId: cloze.id,
+      fields: ['{{c1::hola}} means {{c2::hello}}', 'extra'],
+      tags: ['spanish'],
+    });
+    const clozeCards = col.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    expect(clozeCards.map((c) => c.ord)).toEqual([0, 1]);
+    // Fresh cards in the note's own deck; none of the old scheduling.
+    expect(clozeCards.every((c) => c.deckId === deck.id && c.reps === 0 && c.ivl === 0)).toBe(true);
+    expect(clozeCards.map((c) => c.uid)).not.toEqual(expect.arrayContaining(oldCards.map((c) => c.uid)));
+    for (const old of oldCards) expect(col.cards.has(old.id)).toBe(false);
+    // Removed cards go through the journaled delete path so a second
+    // device converges; history rows are preserved.
+    const deleteEvents = [...col.events.values()].filter((e) => e.manual?.action === 'delete');
+    expect(deleteEvents.map((e) => e.cardUid).sort()).toEqual(oldCards.map((c) => c.uid).sort());
+    expect([...col.revlog.values()].some((r) => r.cardId === oldCards[0].id)).toBe(true);
+    for (const old of oldCards) expect(col.syncJournal.has(`cards:${old.id}`)).toBe(true);
+    expect(col.syncJournal.has(`notes:${note.id}`)).toBe(true);
+    // Not undoable, and earlier undo history is cleared.
+    expect(col.undoLabel).toBeUndefined();
+    expect(col.undo()).toBeUndefined();
+
+    // Back to standard: same delete-and-regenerate, in the same deck.
+    await col.answer(clozeCards[1].id, 3, 1000);
+    expect(() => col.changeNotetype([note.id], source.id, [0, 1, null], [0, null])).toThrow('no card mapping');
+    const backPreview = col.previewChangeNotetype([note.id], source.id, [0, 1, null]);
+    expect(backPreview).toMatchObject({
+      keptCards: 0,
+      deletedCards: 2,
+      deletedReviewedCards: 1,
+      createdCards: 2,
+      notesWithNoCards: 0,
+    });
+    expect(col.changeNotetype([note.id], source.id, [0, 1, null])).toEqual(backPreview);
+    expect(col.notes.get(note.id)).toMatchObject({
+      notetypeId: source.id,
+      fields: ['{{c1::hola}} means {{c2::hello}}', 'extra', ''],
+    });
+    const backCards = col.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    expect(backCards.map((c) => c.ord)).toEqual([0, 1]);
+    expect(backCards.every((c) => c.deckId === deck.id && c.reps === 0)).toBe(true);
+    expect(backCards.map((c) => c.uid)).not.toEqual(expect.arrayContaining(clozeCards.map((c) => c.uid)));
+    const allDeletes = [...col.events.values()].filter((e) => e.manual?.action === 'delete');
+    expect(allDeletes.map((e) => e.cardUid).sort()).toEqual(
+      [...oldCards, ...clozeCards].map((c) => c.uid).sort(),
+    );
+
+    // No deletions in the mapped text: the note ends up with no cards,
+    // and the preview says so instead of inventing one.
+    const plain = col.addNote(source.id, ['hola', 'hello', ''], [], DEFAULT_DECK_ID);
+    const plainPreview = col.previewChangeNotetype([plain.id], cloze.id, [0, 1]);
+    expect(plainPreview).toMatchObject({ keptCards: 0, deletedCards: 2, createdCards: 0, notesWithNoCards: 1 });
+    col.changeNotetype([plain.id], cloze.id, [0, 1]);
+    expect(col.cardsOfNote(plain.id)).toEqual([]);
+    expect(col.notes.has(plain.id)).toBe(true);
   });
 
   it('is not undoable and clears stale undo entries', async () => {

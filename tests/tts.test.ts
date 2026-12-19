@@ -326,6 +326,29 @@ describe('study screen text-to-speech', () => {
     await tick();
     expect(speak).toHaveBeenCalledTimes(2);
     expect((speak.mock.calls[1][0] as InstanceType<typeof FakeUtterance>).text).toBe('Buenos días');
+
+    // Revealing while TTS is queued behind the recording drops it: the
+    // question text must not speak over the answer side.
+    Object.defineProperty(audio, 'paused', { value: false, configurable: true });
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    await tick();
+    (root.querySelector('.show-answer') as HTMLButtonElement).click();
+    await tick();
+    audio.dispatchEvent(new window.Event('ended'));
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(2);
+
+    // Leaving the study screen drops queued TTS the same way.
+    const backHost = root.querySelector('.back-face .card-host') as HTMLElement;
+    const backAudio = backHost.shadowRoot?.querySelector('audio') as HTMLAudioElement;
+    Object.defineProperty(backAudio, 'paused', { value: false, configurable: true });
+    Object.defineProperty(backAudio, 'ended', { value: false, configurable: true });
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    await tick();
+    render(null, root);
+    backAudio.dispatchEvent(new window.Event('ended'));
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(2);
   });
 
   it('lists voices for {{tts-voices:}} in a preview', async () => {

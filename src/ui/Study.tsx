@@ -269,11 +269,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       const hosts = cardRef.current?.querySelectorAll('.card-host');
       const host = hosts?.[face] as HTMLElement | undefined;
       const audio = host?.shadowRoot?.querySelector('audio');
+      cancelPendingTts();
       if (!audio || audio.paused || audio.ended) {
         speakTts(specs);
         return;
       }
-      cancelPendingTts();
       const cardId = cur()?.id;
       const go = () => {
         cancelPendingTts();
@@ -324,16 +324,14 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     // re-renders) never restarts speech.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ttsAutoplayKey, tourStep]);
-  // Never leave an utterance speaking after the study screen closes.
+  // Never leave an utterance speaking (or queued behind a recording)
+  // after the study screen closes.
   useEffect(
     () => () => {
-      try {
-        window.speechSynthesis?.cancel();
-      } catch {
-        // No synthesis on this platform; nothing to stop.
-      }
+      cancelPendingTts();
+      cancelSpeech();
     },
-    [],
+    [cancelPendingTts],
   );
 
   // Snapshots for undo: counts before each grade, so undo restores the

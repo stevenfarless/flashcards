@@ -2,6 +2,8 @@ import DOMPurify from 'dompurify';
 import { useEffect, useRef } from 'preact/hooks';
 import { sanitizeCss } from './cardCss';
 import { col, isDark } from './state';
+import type { TtsSpec } from '../core/template';
+import { availableVoices, onVoicesReady, speakTts, ttsAvailable } from './tts';
 
 const BASE_CSS = `
 :host { display: block; }
@@ -25,6 +27,15 @@ const BASE_CSS = `
 .card .typeGood { background: rgba(46, 160, 67, .35); }
 .card .typeBad { background: rgba(248, 81, 73, .45); }
 .card .typeMissed { background: rgba(128, 128, 128, .4); }
+/* Text-to-speech ({{tts …:Field}}): a round speaker button where the tag
+   sits, matching the study screen's Listen button. 44px keeps it a
+   comfortable touch target on phones; note-type CSS can override. */
+.card button.tts-btn { display: inline-grid; place-content: center; width: 44px; height: 44px; margin: .15em; padding: 0; border: 0; border-radius: 50%; background: var(--accent-tint, rgba(37, 99, 235, .12)); color: var(--accent, #2563eb); cursor: pointer; vertical-align: middle; -webkit-tap-highlight-color: transparent; }
+.card button.tts-btn svg { width: 22px; height: 22px; }
+.card button.tts-btn:active { transform: scale(.97); }
+.card button.tts-btn.speaking { animation: ttsPulse 1s ease-in-out infinite; }
+@keyframes ttsPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+.card .tts-voices { text-align: left; font-size: .85em; white-space: pre-line; }
 `;
 
 const OVERRIDES_LIGHT = `.card { background: transparent !important; }`;
@@ -55,7 +66,7 @@ function soundTags(html: string, withControls: boolean): string {
 export function sanitize(html: string, opts?: { audioControls?: boolean }): string {
   return DOMPurify.sanitize(soundTags(html, opts?.audioControls !== false), {
     ADD_TAGS: ['audio', 'source', 'details', 'summary', 'ruby', 'rb', 'rt'],
-    ADD_ATTR: ['controls', 'preload', 'data-cloze', 'data-typeans', 'target'],
+    ADD_ATTR: ['controls', 'preload', 'data-cloze', 'data-typeans', 'data-tts', 'data-tts-voices', 'target'],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'style', 'link', 'meta'],
   });
 }
@@ -84,6 +95,12 @@ export function CardView(props: {
     onInput: (value: string) => void;
     onSubmit: () => void;
   };
+  /**
+   * Speech requests for the `{{tts …}}` slots in the HTML, indexed by
+   * each slot's `data-tts`. Slots without a spec (or on a browser with
+   * no speech synthesis) are removed rather than shown dead.
+   */
+  tts?: TtsSpec[];
 }) {
   const host = useRef<HTMLDivElement>(null);
   // Latest type-answer props for the input's listeners, so typing (which
@@ -138,6 +155,50 @@ export function CardView(props: {
       slot.replaceWith(input);
       if (!input.disabled) input.focus({ preventScroll: true });
     }
+    // Text-to-speech slots become speaker buttons, created with DOM
+    // APIs like the type-answer input: card HTML never supplies the
+    // button or the spoken text. Without speech synthesis the slot is
+    // removed, so the card shows no dead control.
+    card.querySelectorAll('.tts-slot').forEach((slotEl) => {
+      const spec = props.tts?.[Number(slotEl.getAttribute('data-tts'))];
+      if (!spec || !ttsAvailable()) {
+        slotEl.remove();
+        return;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tts-btn';
+      button.setAttribute('aria-label', spec.lang ? `Listen (${spec.lang})` : 'Listen');
+      button.setAttribute('aria-pressed', 'false');
+      button.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+      button.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        button.classList.add('speaking');
+        button.setAttribute('aria-pressed', 'true');
+        const stop = () => {
+          button.classList.remove('speaking');
+          button.setAttribute('aria-pressed', 'false');
+        };
+        if (!speakTts([spec], stop)) stop();
+      });
+      button.addEventListener('pointerdown', (e) => e.stopPropagation());
+      slotEl.replaceWith(button);
+    });
+    card.querySelectorAll('.tts-voices-slot').forEach((slotEl) => {
+      const list = document.createElement('div');
+      list.className = 'tts-voices';
+      const fill = () => {
+        const voices = availableVoices();
+        list.textContent = voices.length
+          ? voices.map((v) => `${v.name} (${v.lang.replace('-', '_')})`).join('\n')
+          : 'No text-to-speech voices are available in this browser.';
+      };
+      fill();
+      if (!availableVoices().length) onVoicesReady(fill);
+      slotEl.replaceWith(list);
+    });
     root.querySelectorAll('a[href]').forEach((a) => {
       a.setAttribute('target', '_blank');
       a.setAttribute('rel', 'noopener noreferrer');
@@ -167,7 +228,7 @@ export function CardView(props: {
     return () => {
       cancelled = true;
     };
-  }, [props.html, props.css, props.className, props.autoplay, props.audioControls]);
+  }, [props.html, props.css, props.className, props.autoplay, props.audioControls, props.tts]);
   // Keep the live input in step without rebuilding the shadow DOM:
   // clearing between cards, and disabling + blurring on reveal so the
   // 1-4 grading keys reach the study screen instead of the hidden box.
@@ -194,13 +255,13 @@ export function CardView(props: {
  * `face` 0 is the front, 1 the back; the study card renders both faces,
  * so the caller picks the visible one.
  */
-export function replayAudio(container: HTMLElement | null, face = 0) {
+export function replayAudio(container: HTMLElement | null, face = 0): boolean {
   const hosts = container?.querySelectorAll('.card-host');
   const host = hosts?.[face] as HTMLElement | undefined;
   const audio = host?.shadowRoot?.querySelector('audio');
-  if (audio) {
-    audio.currentTime = 0;
-    const p = audio.play();
-    if (p && typeof p.catch === 'function') p.catch(() => undefined);
-  }
+  if (!audio) return false;
+  audio.currentTime = 0;
+  const p = audio.play();
+  if (p && typeof p.catch === 'function') p.catch(() => undefined);
+  return true;
 }

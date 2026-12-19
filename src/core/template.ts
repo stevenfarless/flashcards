@@ -19,11 +19,17 @@ export function renderCloze(text: string, n: number, question: boolean): string 
   });
 }
 
+function codePoint(n: number): string | undefined {
+  return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : undefined;
+}
+
 export function stripHtml(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
     .replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex: string) => codePoint(parseInt(hex, 16)) ?? m)
+    .replace(/&#(\d+);/g, (m, dec: string) => codePoint(Number(dec)) ?? m)
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -60,7 +66,38 @@ export interface RenderContext {
   onTypeAnswer?: (spec: TypeAnswerSpec) => void;
   /** Renderer-internal: a question-side `type:` tag already claimed the slot. */
   typeAnswerClaimed?: boolean;
+  /**
+   * Collects a `{{tts …:Field}}` (or `[anki:tts]…[/anki:tts]`) speech
+   * request and returns its index, which the rendered slot carries in
+   * `data-tts` so the UI can wire the button to the right text. The
+   * spoken text itself never enters the card HTML.
+   */
+  onTts?: (spec: TtsSpec) => number;
 }
+
+/** A text-to-speech request found while rendering a card. */
+export interface TtsSpec {
+  /** Plain text to speak: HTML, media tags, and cloze markers removed. */
+  text: string;
+  /** BCP 47 language tag (`en-US`), or '' for the browser default. */
+  lang: string;
+  /** Preferred voice names, in order, as written in the template. */
+  voices: string[];
+  /** Speech rate multiplier (`speed=`), when the template sets one. */
+  speed?: number;
+}
+
+/**
+ * Placeholder a `{{tts …:Field}}` tag renders as. The card view replaces
+ * it with a speaker button when speech synthesis is available and
+ * removes it otherwise, so unsupported browsers see no dead control.
+ */
+export function ttsSlot(index: number): string {
+  return `<span class="tts-slot" data-tts="${index}"></span>`;
+}
+
+/** Placeholder `{{tts-voices:}}` renders as; the card view lists voices. */
+export const TTS_VOICES_SLOT = '<span class="tts-voices-slot" data-tts-voices="1"></span>';
 
 /** A `{{type:Field}}` comparison found while rendering a card. */
 export interface TypeAnswerSpec {
@@ -95,6 +132,54 @@ function extractClozeForTyping(text: string, clozeOrd: number): string {
   if (!parts.length) return '';
   if (parts.every((p) => p === parts[0])) return parts[0];
   return parts.join(', ');
+}
+
+/** `en_US` / `zh-Hans-CN` to the BCP 47 tag speech synthesis expects. */
+function normalizeLang(raw: string): string {
+  return raw
+    .split(/[_-]/)
+    .filter(Boolean)
+    .map((part, i) =>
+      i === 0 ? part.toLowerCase() : part.length === 2 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1).toLowerCase(),
+    )
+    .join('-');
+}
+
+/**
+ * Parses the arguments of a `tts` filter, Anki's syntax:
+ * `tts <locale> [voices=A,B] [speed=0.8]`. The locale is required in
+ * Anki; a bare `tts` is accepted here and speaks in the browser's
+ * default voice. Unknown arguments are ignored, as other Anki clients
+ * ignore options their engine does not support.
+ */
+function parseTtsArgs(args: string): Omit<TtsSpec, 'text'> {
+  let lang = '';
+  let voices: string[] = [];
+  let speed: number | undefined;
+  for (const arg of args.trim().split(/\s+/).filter(Boolean)) {
+    const eq = arg.indexOf('=');
+    if (eq > 0) {
+      const key = arg.slice(0, eq).toLowerCase();
+      const value = arg.slice(eq + 1);
+      if (key === 'voices') voices = value.split(',').map((v) => v.trim()).filter(Boolean);
+      else if (key === 'speed') {
+        const n = Number(value);
+        if (Number.isFinite(n) && n > 0) speed = n;
+      }
+    } else if (!lang) {
+      lang = normalizeLang(arg);
+    }
+  }
+  return { lang, voices, speed };
+}
+
+/** Plain text for speech: markup, media tags, and cloze markers removed. */
+function ttsText(html: string): string {
+  const withoutMedia = html
+    .replace(/\[sound:[^\]]+\]/gi, ' ')
+    .replace(/\[\/?anki:tts[^\]]*\]/gi, ' ')
+    .replace(CLOZE_RE, (_all, _num: string, content: string) => content);
+  return stripHtml(withoutMedia).replace(/\s+/g, ' ').trim();
 }
 
 type Node =
@@ -164,6 +249,11 @@ function renderNodes(nodes: Node[], ctx: RenderContext, question: boolean): stri
     else if (n.t === 'section') {
       if (nonEmpty(n.name, ctx) !== n.inverted) out += renderNodes(n.children, ctx, question);
     } else {
+      // {{tts-voices:}} lists the device's voices; it names no field.
+      if (n.filters[0] === 'tts-voices') {
+        out += TTS_VOICES_SLOT;
+        continue;
+      }
       let v = fieldValue(n.name, ctx);
       if (v === undefined) {
         out += n.filters.length ? '' : `<span class="missing">{{${escapeHtml(n.name)}}}</span>`;
@@ -183,6 +273,22 @@ function renderNodes(nodes: Node[], ctx: RenderContext, question: boolean): stri
           ignoreCase: n.filters.includes('ci'),
         });
         out += TYPEANS_SLOT;
+        continue;
+      }
+      // {{tts <locale> [voices=…] [speed=…]:Field}}, optionally with
+      // cloze-only (speak only this card's deletions) or cloze (speak
+      // the sentence with deletions filled in) after it. Renders the
+      // slot the card view turns into a speaker button; an empty field
+      // renders nothing, as there is nothing to speak.
+      if (n.filters[0] === 'tts' || n.filters[0]?.startsWith('tts ')) {
+        const rest = n.filters.slice(1);
+        const spoken = rest.includes('cloze-only')
+          ? ttsText(extractClozeForTyping(v, ctx.clozeOrd ?? 1))
+          : ttsText(rest.includes('cloze') ? renderCloze(v, ctx.clozeOrd ?? 1, false) : v);
+        if (spoken) {
+          const spec: TtsSpec = { text: spoken, ...parseTtsArgs(n.filters[0].slice(3)) };
+          out += ttsSlot(ctx.onTts?.(spec) ?? -1);
+        }
         continue;
       }
       for (const f of [...n.filters].reverse()) {
@@ -222,7 +328,18 @@ function compiled(tpl: string): Node[] {
 
 export function renderTemplate(tpl: string, ctx: RenderContext, question: boolean): string {
   ctx.typeAnswerClaimed = false;
-  return renderNodes(compiled(tpl), ctx, question);
+  const html = renderNodes(compiled(tpl), ctx, question);
+  // [anki:tts lang=en_US]…[/anki:tts] speaks everything inside the
+  // tags, static text and field replacements alike (Anki 2.1.50+). It
+  // is resolved after field rendering, so the inner HTML is already
+  // final; the block itself renders as the same speaker-button slot.
+  return html.replace(/\[anki:tts([^\]]*)\]([\s\S]*?)\[\/anki:tts\]/gi, (_all, attrs: string, inner: string) => {
+    const text = ttsText(inner);
+    if (!text) return '';
+    const args = attrs.replace(/\blang=/gi, '').trim();
+    const spec: TtsSpec = { text, ...parseTtsArgs(args) };
+    return ttsSlot(ctx.onTts?.(spec) ?? -1);
+  });
 }
 
 // Exact names fieldValue() resolves itself, shadowing any same-named field.
@@ -329,6 +446,17 @@ export interface RenderedCard {
   typeAnswer?: TypeAnswerSpec;
   /** True when the winning `type:` tag rendered on the question side. */
   typeAnswerInQuestion?: boolean;
+  /**
+   * Every `{{tts …}}` request on the card, in render order. Slots in
+   * the question/answer HTML carry their index into this list. A slot
+   * carried into the answer via {{FrontSide}} keeps its question-side
+   * index, so it can be replayed there without autoplaying again.
+   */
+  tts: TtsSpec[];
+  /** Indices into `tts` that rendered on the question side. */
+  questionTts: number[];
+  /** Indices into `tts` that rendered on the answer side itself. */
+  answerTts: number[];
 }
 
 export function renderCard(
@@ -341,6 +469,9 @@ export function renderCard(
   let typeAnswer: TypeAnswerSpec | undefined;
   let typeAnswerInQuestion = false;
   let inQuestion = true;
+  const tts: TtsSpec[] = [];
+  const questionTts: number[] = [];
+  const answerTts: number[] = [];
   const ctx: RenderContext = {
     fields: fieldMap(nt, values),
     tags: extras.tags,
@@ -355,11 +486,16 @@ export function renderCard(
         typeAnswerInQuestion = inQuestion;
       }
     },
+    onTts: (spec) => {
+      const index = tts.push(spec) - 1;
+      (inQuestion ? questionTts : answerTts).push(index);
+      return index;
+    },
   };
   const question = renderTemplate(tpl.qfmt, ctx, true);
   inQuestion = false;
   const answer = renderTemplate(tpl.afmt, { ...ctx, frontSide: question }, false);
-  return { question, answer, typeAnswer, typeAnswerInQuestion };
+  return { question, answer, typeAnswer, typeAnswerInQuestion, tts, questionTts, answerTts };
 }
 
 /** Which card ordinals a note should have. */
@@ -379,7 +515,8 @@ export function cardOrdinals(nt: Notetype, values: string[]): number[] {
     const ctx = { tags: [], deck: '' };
     const rendered = renderCard(nt, values, i, ctx);
     const filled = stripHtml(rendered.question).replace(/\s+/g, '');
-    const blank = stripHtml(renderCard(nt, empty, i, ctx).question).replace(/\s+/g, '');
+    const blankRendered = renderCard(nt, empty, i, ctx);
+    const blank = stripHtml(blankRendered.question).replace(/\s+/g, '');
     // A {{type:Field}} slot renders identically filled or blank (the
     // expected value must not leak into the question), so a non-empty
     // expected field also generates the card — but only when the tag
@@ -388,7 +525,11 @@ export function cardOrdinals(nt: Notetype, values: string[]): number[] {
     const typed = rendered.typeAnswerInQuestion
       ? stripHtml(rendered.typeAnswer?.expected ?? '').trim()
       : '';
-    if ((filled && filled !== blank) || typed) ords.push(i);
+    // A {{tts …:Field}} slot likewise renders identically filled or
+    // blank (the spoken text stays out of the HTML), so a question-side
+    // speech request with text also generates the card.
+    const spoken = rendered.questionTts.length > blankRendered.questionTts.length;
+    if ((filled && filled !== blank) || typed || spoken) ords.push(i);
   });
   return ords;
 }

@@ -7,6 +7,7 @@ import { renderCard, TYPEANS_SLOT } from '../core/template';
 import { compareTypeAnswer } from '../core/typeanswer';
 import { formatInterval, dayStart } from '../core/time';
 import { CardView, replayAudio } from './CardView';
+import { cancelSpeech, speakTts } from './tts';
 import { actionSheet, choose, confirm, Icon, prompt } from './components';
 import { NoteEditor } from './Editor';
 import { CardInfo } from './CardInfo';
@@ -119,6 +120,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // (possibly identical) card is shown again.
   const [typed, setTyped] = useState('');
   const advance = useCallback(() => {
+    cancelSpeech();
     setTyped('');
     setNext(col.nextCard(session));
     setShowAnswer(false);
@@ -200,7 +202,12 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     if (d && /spanish/i.test(d.name)) return true;
     return (note?.tags ?? []).some((t) => /spanish/i.test(t));
   }, [card?.id, note?.mod]);
-  const showListen = hasSound || isSpanish;
+  // A {{tts …}} tag renders its own speaker button on the card, so the
+  // big Listen button (and the Spanish heuristic behind it) stands down
+  // unless recorded audio also needs it.
+  const questionTts = rendered ? rendered.questionTts.map((i) => rendered.tts[i]) : [];
+  const answerTts = rendered ? rendered.answerTts.map((i) => rendered.tts[i]) : [];
+  const showListen = hasSound || (isSpanish && questionTts.length === 0);
   const [speaking, setSpeaking] = useState(false);
 
   const speak = useCallback(() => {
@@ -241,6 +248,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // The 450ms delay lets the card settle after the flip-in.
   useEffect(() => {
     if (tourStep !== null || !col.settings.autoplayAudio || !isSpanish || hasSound || !frontText) return;
+    if (rendered && rendered.questionTts.length) return;
     const t = setTimeout(() => speak(), 450);
     return () => {
       clearTimeout(t);
@@ -251,6 +259,24 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       }
     };
   }, [card?.id, tourStep, isSpanish, hasSound, frontText, speak]);
+  // Template text-to-speech ({{tts …:Field}}) speaks when its side is
+  // shown, under the same Settings switch as the Spanish autoplay
+  // above. Answer-side tags speak on reveal; a question tag carried in
+  // via {{FrontSide}} does not speak again, as in Anki.
+  const ttsAutoplayKey = rendered
+    ? `${card?.id}:${showAnswer ? 'a' : 'q'}:${(showAnswer ? rendered.answerTts : rendered.questionTts).join(',')}`
+    : '';
+  useEffect(() => {
+    if (tourStep !== null || !col.settings.autoplayAudio || !rendered) return;
+    const specs = (showAnswer ? rendered.answerTts : rendered.questionTts).map((i) => rendered.tts[i]);
+    if (!specs.length) return;
+    const t = setTimeout(() => speakTts(specs), 450);
+    return () => clearTimeout(t);
+    // ttsAutoplayKey names the card, side, and tags; rendered/showAnswer
+    // are read through it so typing in a type-answer box (which
+    // re-renders) never restarts speech.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ttsAutoplayKey, tourStep]);
   // Never leave an utterance speaking after the study screen closes.
   useEffect(
     () => () => {
@@ -405,7 +431,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     setFlag: (f: number) => card && col.setFlag([card.id], card.flag === f ? 0 : f),
     edit: () => card && setOverlay({ kind: 'edit', card }),
     info: () => card && setOverlay({ kind: 'info', card }),
-    replay: () => replayAudio(cardRef.current, showRef.current ? 1 : 0),
+    replay: () => {
+      if (replayAudio(cardRef.current, showRef.current ? 1 : 0)) return;
+      const specs = showRef.current ? [...questionTts, ...answerTts] : questionTts;
+      if (specs.length) speakTts(specs);
+    },
     deleteNote: async () => {
       if (!card) return;
       if (!(await confirm('Delete note?', 'The note and all its cards will be deleted.', 'Delete', true))) return;
@@ -431,6 +461,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
 
   const reveal = () => {
     if (!showRef.current) {
+      cancelSpeech();
       buzz(6);
       setShowAnswer(true);
     }
@@ -753,6 +784,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                 <div class="card-face card-front">
                   <CardView
                     html={rendered.question}
+                    tts={rendered.tts}
                     css={nt.css}
                     className={`card${card.ord + 1}`}
                     audioControls={false}
@@ -794,6 +826,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                 <div class="card-face back-face">
                   <CardView
                     html={answerHtml}
+                    tts={rendered.tts}
                     css={nt.css}
                     className={`card${card.ord + 1}`}
                     audioControls={false}

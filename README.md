@@ -95,6 +95,12 @@ links starter decks if you're starting from scratch, including a free
   question side, Enter or Show answer reveals Anki's character comparison
   (`typeGood`/`typeBad`/`typeMissed`). Grading stays manual, as in Anki.
 - Images and `[sound:…]` audio from imported packages.
+- Text-to-speech in templates (`{{tts en_US:Front}}`, with Anki's `voices=` and
+  `speed=` options, `{{tts en_US:cloze-only:Text}}`, the
+  `[anki:tts lang=en_US]…[/anki:tts]` block form, and `{{tts-voices:}}` to list
+  voices): a speaker button on the card speaks the field with the device's
+  built-in voices, offline where the platform provides them. With "Play audio
+  automatically" on, it also speaks when the side is shown.
 
 **Browse and edit**
 - Browser with Anki search syntax: `deck:`, `tag:`, `is:due|new|learn|review|suspended|buried|marked|leech`,
@@ -224,7 +230,7 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 
 - Sync with AnkiWeb is not implemented.
 - Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
-- Image occlusion, TTS, LaTeX/MathJax rendering, and card JavaScript (scripts are
+- Image occlusion, LaTeX/MathJax rendering, and card JavaScript (scripts are
   stripped for safety).
 - Nested cloze deletions.
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default

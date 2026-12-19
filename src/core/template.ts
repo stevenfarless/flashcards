@@ -46,6 +46,9 @@ function parseCloze(text: string): ClozeNode[] {
   };
 
   let i = 0;
+  // Openers past the depth cap are literal text; this counts them so
+  // their `::` and `}}` do not act on the real frames around them.
+  let literalDepth = 0;
   while (i < text.length) {
     const frame = top();
     if (frame.hintStart !== undefined) {
@@ -60,11 +63,20 @@ function parseCloze(text: string): ClozeNode[] {
     }
     CLOZE_OPEN_RE.lastIndex = i;
     const open = CLOZE_OPEN_RE.exec(text);
-    if (open && frames.length <= MAX_CLOZE_DEPTH) {
-      flushText(i);
-      frames.push({ num: Number(open[1]), opener: open[0], children: [] });
+    if (open) {
+      if (literalDepth === 0 && frames.length <= MAX_CLOZE_DEPTH) {
+        flushText(i);
+        frames.push({ num: Number(open[1]), opener: open[0], children: [] });
+        textStart = i + open[0].length;
+      } else {
+        literalDepth++;
+      }
       i += open[0].length;
-      textStart = i;
+      continue;
+    }
+    if (literalDepth > 0 && text.startsWith('}}', i)) {
+      literalDepth--;
+      i += 2;
       continue;
     }
     if (frame.num !== null && text.startsWith('}}', i)) {
@@ -74,7 +86,7 @@ function parseCloze(text: string): ClozeNode[] {
       closeFrame(undefined);
       continue;
     }
-    if (frame.num !== null && text.startsWith('::', i)) {
+    if (literalDepth === 0 && frame.num !== null && text.startsWith('::', i)) {
       flushText(i);
       frame.hintStart = i + 2;
       i += 2;

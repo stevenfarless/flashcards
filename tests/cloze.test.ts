@@ -207,4 +207,19 @@ describe('malformed cloze markup', () => {
     expect(clozeNumbers(unclosed)).toEqual([]);
     expect(renderCloze(unclosed, 1, true)).toBe(unclosed);
   });
+
+  it('nesting past the depth cap is literal text, markers included', () => {
+    let text = 'core';
+    for (let n = 101; n >= 1; n--) text = `{{c${n}::${text}}}`;
+    expect(clozeNumbers(text)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+    // The 101st deletion is not parsed: its markup is the literal
+    // contents of the 100th, and no stray closer is left over.
+    expect(renderCloze(text, 100, true)).toBe(
+      '<span class="cloze" data-cloze="{{c101::core}}">[...]</span>',
+    );
+    expect(renderCloze(text, 101, true)).toBe('{{c101::core}}');
+    expect(renderCloze(text, 1, true)).toBe(
+      '<span class="cloze" data-cloze="{{c101::core}}">[...]</span>',
+    );
+  });
 });

@@ -208,8 +208,9 @@ function drawMask(ctx: CanvasRenderingContext2D, shape: MaskShape, w: number, h:
  * are visible without scrolling inside the card and a longer Back
  * Extra starts in view, making the scroll obvious (#214). Reserved
  * on the question side too, even though the controls only render on
- * the answer side, so the image is the same size on both faces and
- * does not shrink when the card flips.
+ * the answer side, so the image never shrinks when the card flips
+ * (the question host is the shorter of the two: the flip hint and
+ * Listen button sit below it only).
  */
 export const OCCLUSION_ANSWER_RESERVE = 98;
 

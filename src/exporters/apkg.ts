@@ -508,7 +508,7 @@ function modelJson(nt: Notetype): Record<string, unknown> {
         ? (() => {
             // Tag follows field identity when stored; stock position
             // is the fallback for types recognised by field pair.
-            const tag = nt.fieldTags?.[i] ?? (i < 5 ? i : null);
+            const tag = nt.fieldTags ? (nt.fieldTags[i] ?? null) : i < 5 ? i : null;
             return tag === null ? {} : { tag, preventDeletion: tag < 4 };
           })()
         : {}),

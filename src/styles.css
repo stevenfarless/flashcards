@@ -935,12 +935,12 @@ pre.code { white-space: pre-wrap; font-size: 12.5px; background: var(--bg-sunk);
 .io-mask.selected { background: #ff8e8e; outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
 .io-mask.draft { background: rgb(255 142 142 / 55%); pointer-events: none; }
 .io-badge { position: absolute; top: 2px; left: 2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: rgb(33 33 33 / 75%); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; pointer-events: none; }
-.io-handle { position: absolute; right: -14px; bottom: -14px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; box-shadow: var(--shadow); cursor: nwse-resize; touch-action: none; }
+.io-handle { position: absolute; right: -18px; bottom: -18px; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; box-shadow: var(--shadow); cursor: nwse-resize; touch-action: none; }
 .io-polygon { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .io-mask-shape { fill: #ffeba2; stroke: #212121; stroke-width: 0.3; pointer-events: all; cursor: move; }
 .io-mask-shape.selected { fill: #ff8e8e; stroke: var(--accent); stroke-width: 0.6; }
 .io-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .io-mode { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
-.io-mode button { min-height: 36px; padding: 6px 12px; border: 0; background: var(--bg-elev); color: var(--fg-muted); font-size: 13px; cursor: pointer; }
+.io-mode button { min-height: 44px; padding: 6px 12px; border: 0; background: var(--bg-elev); color: var(--fg-muted); font-size: 13px; cursor: pointer; }
 .io-mode button.active { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .io-selected-label { font-size: 14px; font-weight: 600; margin-right: auto; }

@@ -120,7 +120,7 @@ export function NotetypeEditor({ id }: { id: number }) {
                     destructive: true,
                     run: async () => {
                       if (nt.fields.length === 1) return toast('A note type needs at least one field');
-                      if (isImageOcclusionNotetype(nt) && (nt.fieldTags?.[i] ?? i) < 4) {
+                      if (isImageOcclusionNotetype(nt) && (nt.fieldTags ? (nt.fieldTags[i] ?? 99) : i) < 4) {
                         return toast(`The ${f} field cannot be removed from an Image Occlusion note type`);
                       }
                       const notes = [...col.notes.values()].filter((n) => n.notetypeId === id);

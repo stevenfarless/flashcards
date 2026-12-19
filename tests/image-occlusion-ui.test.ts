@@ -145,3 +145,58 @@ describe('image occlusion missing image and polygon offset', () => {
     expect(polygon.getAttribute('points')).toBe('30.0000,40.0000 50.0000,40.0000 40.0000,55.0000');
   });
 });
+
+describe('image occlusion editor preservation and keyboard access', () => {
+  let root: HTMLElement;
+  const tick = () => new Promise<void>((r) => setTimeout(r, 50));
+
+  beforeEach(async () => {
+    await col.wipe();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+    await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+  });
+
+  afterEach(() => {
+    render(null, root);
+    root.remove();
+  });
+
+  it('preserves non-shape Occlusion content across a mask edit', async () => {
+    let occlusion = '{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:oi=1}}<br>remember this<br>';
+    render(
+      h(ImageOcclusionEditor, {
+        occlusion,
+        image: '<img src="heart.png">',
+        onChange: (o: string) => (occlusion = o),
+      }),
+      root,
+    );
+    await tick();
+    const mask = root.querySelector<HTMLElement>('.io-mask')!;
+    mask.focus();
+    await tick();
+    const deleteButton = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Delete mask')!;
+    deleteButton.click();
+    await tick();
+    expect(occlusion).toBe('remember this<br>');
+  });
+
+  it('polygon masks are keyboard-focusable and selectable', async () => {
+    const occlusion = '{{c1::image-occlusion:polygon:left=.1:top=.1:points=.1,.1 .3,.1 .2,.25:oi=1}}<br>';
+    render(
+      h(ImageOcclusionEditor, { occlusion, image: '<img src="heart.png">', onChange: () => {} }),
+      root,
+    );
+    await tick();
+    const polygon = root.querySelector('polygon')!;
+    expect(polygon.getAttribute('role')).toBe('button');
+    expect(polygon.getAttribute('tabindex')).toBe('0');
+    expect(polygon.getAttribute('aria-label')).toBe('Mask, card 1');
+    (polygon as unknown as HTMLElement).focus();
+    await tick();
+    expect(root.textContent).toContain('Mask on card 1');
+  });
+});

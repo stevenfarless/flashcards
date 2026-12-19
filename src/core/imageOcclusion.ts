@@ -256,3 +256,17 @@ export function imageFieldSrc(field: string): string | undefined {
   const src = m?.[1] ?? m?.[2] ?? m?.[3];
   return src || undefined;
 }
+
+/**
+ * Non-shape content in an Occlusion field (plain text, other cloze
+ * deletions, markup), with the shape deletions and their `<br>`
+ * separators removed. The mask editor preserves this verbatim across
+ * edits instead of silently discarding it.
+ */
+export function occlusionFieldRemainder(field: string): string {
+  const rest = field
+    .replace(/\{\{c\d+::image-occlusion:[\s\S]*?\}\}/g, '')
+    .replace(/<br\s*\/?>/gi, '')
+    .trim();
+  return rest;
+}

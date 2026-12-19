@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { col, toast } from './state';
 import {
   imageFieldSrc,
+  occlusionFieldRemainder,
   parseOcclusions,
   serializeOcclusions,
   type OcclusionShape,
@@ -74,6 +75,7 @@ export function ImageOcclusionEditor(props: {
   // own value do not reset the editor; a genuinely different value
   // (switching notes) does.
   const emittedRef = useRef(props.occlusion);
+  const remainderRef = useRef(occlusionFieldRemainder(props.occlusion));
   const shapesRef = useRef(shapes);
   shapesRef.current = shapes;
   const hideAllRef = useRef(hideAll);
@@ -82,6 +84,7 @@ export function ImageOcclusionEditor(props: {
   useEffect(() => {
     if (props.occlusion !== emittedRef.current) {
       emittedRef.current = props.occlusion;
+      remainderRef.current = occlusionFieldRemainder(props.occlusion);
       const parsed = parseOcclusions(props.occlusion);
       setShapes(parsed);
       setHideAll(parsed.length ? parsed.some((s) => s.occludeInactive) : true);
@@ -92,7 +95,8 @@ export function ImageOcclusionEditor(props: {
   // Emitting preserves each shape's own occludeInactive flag; only
   // the mode toggle rewrites it, so mixed imported flags survive edits.
   const emit = (next: OcclusionShape[], image = props.image) => {
-    const serialized = serializeOcclusions(next);
+    const remainder = remainderRef.current;
+    const serialized = serializeOcclusions(next) + (remainder ? `${remainder}<br>` : '');
     emittedRef.current = serialized;
     setShapes(next);
     props.onChange(serialized, image);
@@ -155,6 +159,9 @@ export function ImageOcclusionEditor(props: {
   // pastes carry no image file and pass through untouched.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      // Pasting while typing in Header/Back Extra etc. is not an
+      // image-replace gesture.
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable]')) return;
       const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
       if (file) {
         e.preventDefault();
@@ -320,14 +327,16 @@ export function ImageOcclusionEditor(props: {
             ref={stageRef}
             class="io-stage"
             tabIndex={0}
-            role="application"
+            role="group"
             aria-label="Image with masks. Drag on the image to draw a mask."
             onPointerDown={onStagePointerDown}
             onPointerMove={onStagePointerMove}
             onPointerUp={onStagePointerUp}
-            onPointerCancel={() => {
-              // A cancelled gesture (scroll takeover, second touch)
-              // discards the draft instead of committing a mask.
+            onPointerCancel={(e: PointerEvent) => {
+              // A cancelled gesture (scroll takeover) discards the
+              // draft instead of committing a mask; a cancel from an
+              // ignored second touch must not kill the active drag.
+              if (dragRef.current?.pointerId !== e.pointerId) return;
               dragRef.current = null;
               setDraft(null);
             }}
@@ -336,13 +345,29 @@ export function ImageOcclusionEditor(props: {
             {imageUrl && <img src={imageUrl} alt="" draggable={false} />}
             {shapes.map((shape, i) => {
               const b = bounds(shape);
-              const style = `left:${b.left * 100}%;top:${b.top * 100}%;width:${b.width * 100}%;height:${b.height * 100}%`;
+              const width = b.width || 0.05;
+              const height = b.height || 0.05;
+              const style =
+                `left:${b.left * 100}%;top:${b.top * 100}%;width:${width * 100}%;height:${height * 100}%` +
+                (shape.angle ? `;transform:rotate(${shape.angle}deg);transform-origin:0 0` : '');
               const label = shape.ordinal > 0 ? `Mask, card ${shape.ordinal}` : 'Annotation';
               if (shape.type === 'polygon') {
                 return (
-                  <svg key={i} class="io-polygon" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={label}>
+                  <svg key={i} class="io-polygon" viewBox="0 0 100 100" preserveAspectRatio="none">
                     <polygon
                       class={`io-mask-shape${i === selected ? ' selected' : ''}`}
+                      role="button"
+                      tabindex={0}
+                      aria-label={label}
+                      aria-pressed={i === selected}
+                      onFocus={() => setSelected(i)}
+                      onKeyDown={(e: KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelected(i);
+                          stageRef.current?.focus();
+                        }
+                      }}
                       points={(shape.points ?? [])
                         .map(
                           (p) =>

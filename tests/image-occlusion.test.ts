@@ -6,6 +6,7 @@ import {
   imageFieldSrc,
   imageOcclusionFieldIndexes,
   isImageOcclusionNotetype,
+  occlusionFieldRemainder,
   parseOcclusions,
   serializeOcclusions,
 } from '../src/core/imageOcclusion';
@@ -202,5 +203,27 @@ describe('image occlusion field identity and preservation', () => {
     // Moving the unknown shape updates left/top and keeps the rest.
     const moved = shapes.map((shape, i) => (i === 1 ? { ...shape, left: 0.6 } : shape));
     expect(serializeOcclusions(moved)).toContain('image-occlusion:star:left=.6:top=.5:points=.5,.5:oi=1');
+  });
+});
+
+describe('image occlusion residuals', () => {
+  it('keeps non-shape Occlusion content identifiable for preservation', () => {
+    expect(occlusionFieldRemainder(OCCLUSION)).toBe('');
+    expect(occlusionFieldRemainder(`${OCCLUSION}remember the {{c9::aorta}}<br>`)).toBe('remember the {{c9::aorta}}');
+  });
+
+  it('an untagged field in a tagged IO type can be removed; tagged stock fields cannot', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const nt = collection.notetypes.get(NT_IMAGE_OCCLUSION)!;
+    collection.saveNotetype({
+      ...nt,
+      fields: [...nt.fields, 'Source'],
+      fieldTags: [0, 1, 2, 3, 4, null],
+    });
+    expect(() => collection.removeNotetypeField(NT_IMAGE_OCCLUSION, 0)).toThrow(/cannot be removed/);
+    collection.removeNotetypeField(NT_IMAGE_OCCLUSION, 5);
+    expect(collection.notetypes.get(NT_IMAGE_OCCLUSION)?.fields).toEqual(nt.fields);
+    expect(collection.notetypes.get(NT_IMAGE_OCCLUSION)?.fieldTags).toEqual([0, 1, 2, 3, 4]);
   });
 });

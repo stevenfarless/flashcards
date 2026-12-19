@@ -208,8 +208,16 @@ function drawMask(ctx: CanvasRenderingContext2D, shape: MaskShape, w: number, h:
  */
 function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void) | undefined {
   const container = card.querySelector<HTMLElement>('#image-occlusion-container');
-  const img = container?.querySelector<HTMLImageElement>('img');
-  if (!container || !img) return undefined;
+  if (!container) return undefined;
+  const img = container.querySelector<HTMLImageElement>('img');
+  if (!img) {
+    const note = document.createElement('div');
+    note.className = 'io-missing';
+    note.textContent =
+      "This note has no image, so its masks cannot be shown. Choose an image in the editor.";
+    container.appendChild(note);
+    return undefined;
+  }
   let canvas = container.querySelector<HTMLCanvasElement>('#image-occlusion-canvas');
   if (!canvas) {
     canvas = document.createElement('canvas');
@@ -244,6 +252,13 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
       // Bare % in an imported filename; try the raw name.
     }
     if (!col.mediaNames.has(mediaName)) showMissing();
+    else {
+      // Listed but the blob is gone (storage eviction): the media
+      // swap will find nothing, so explain instead of blanking.
+      void col.getMedia(mediaName).then((blob) => {
+        if (!blob) showMissing();
+      });
+    }
   }
 
   const draw = () => {

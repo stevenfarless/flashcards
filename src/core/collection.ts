@@ -4149,7 +4149,7 @@ export class Collection {
     // Anki marks the first four Image Occlusion fields preventDeletion:
     // removing one breaks the mask editor and card rendering. Identity
     // follows the field tag when stored, else the stock position.
-    const ioTag = nt.fieldTags?.[fieldIndex] ?? (isImageOcclusionNotetype(nt) ? fieldIndex : null);
+    const ioTag = nt.fieldTags ? (nt.fieldTags[fieldIndex] ?? null) : isImageOcclusionNotetype(nt) ? fieldIndex : null;
     if (isImageOcclusionNotetype(nt) && ioTag !== null && ioTag < 4) {
       throw new Error(`The ${nt.fields[fieldIndex]} field cannot be removed from an Image Occlusion note type`);
     }

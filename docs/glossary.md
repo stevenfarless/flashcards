@@ -130,3 +130,11 @@ work touches terms; scheduler terms first (#87).
   than template: every existing card is deleted through the journaled
   delete path and the new type's cards are generated fresh in the
   note's own deck, so scheduling does not carry across, as in Anki.
+- **Type-in-the-answer**: a `{{type:Field}}` template tag (modifiers
+  `nc` ignore diacritics, `ci` ignore case, `cloze` compare against
+  the active deletion's text, comma-joined when several differ). One
+  comparison per card. The question side shows an input; revealing
+  replaces the slot on the answer side (its own tag, or the question's
+  carried in via `{{FrontSide}}`) with Anki's character diff
+  (`code#typeans`, `typeGood`/`typeBad`/`typeMissed`). It never
+  grades; the user still picks a rating (#40).

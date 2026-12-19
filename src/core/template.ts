@@ -53,6 +53,48 @@ export interface RenderContext {
   /** Cloze number (1-based) for cloze notetypes. */
   clozeOrd?: number;
   frontSide?: string;
+  /**
+   * Collects the card's `{{type:…}}` comparison, if any. Anki allows
+   * one typing comparison per card; later `type:` tags render empty.
+   */
+  onTypeAnswer?: (spec: TypeAnswerSpec) => void;
+  /** Renderer-internal: a question-side `type:` tag already claimed the slot. */
+  typeAnswerClaimed?: boolean;
+}
+
+/** A `{{type:Field}}` comparison found while rendering a card. */
+export interface TypeAnswerSpec {
+  /** Field the template compares against, as written in the template. */
+  field: string;
+  /** Raw expected value (field HTML, or the cloze text for type:cloze:). */
+  expected: string;
+  /** False for `type:nc:` — diacritics/combining marks are ignored. */
+  combining: boolean;
+  /** True for `type:ci:` — case is ignored. */
+  ignoreCase: boolean;
+}
+
+/**
+ * Placeholder a `{{type:…}}` tag renders as. The study screen replaces
+ * it with the answer input on the question side and with the comparison
+ * on the answer side; previews leave it empty, as Anki's preview does.
+ */
+export const TYPEANS_SLOT = '<span class="typeans-slot" data-typeans="1"></span>';
+
+/**
+ * The text a `{{type:cloze:Field}}` comparison expects: the contents of
+ * every deletion for this card's cloze number, hints dropped. Identical
+ * deletions collapse to one entry; differing ones join with ", " so the
+ * user separates multiple answers with a comma, as in Anki.
+ */
+function extractClozeForTyping(text: string, clozeOrd: number): string {
+  const parts: string[] = [];
+  for (const m of text.matchAll(CLOZE_RE)) {
+    if (Number(m[1]) === clozeOrd) parts.push(m[2]);
+  }
+  if (!parts.length) return '';
+  if (parts.every((p) => p === parts[0])) return parts[0];
+  return parts.join(', ');
 }
 
 type Node =
@@ -127,6 +169,22 @@ function renderNodes(nodes: Node[], ctx: RenderContext, question: boolean): stri
         out += n.filters.length ? '' : `<span class="missing">{{${escapeHtml(n.name)}}}</span>`;
         continue;
       }
+      // {{type:Field}}, with optional nc / ci / cloze modifiers in any
+      // order ({{type:nc:ci:Field}}, {{type:cloze:Text}}). Renders the
+      // slot the study screen fills; the expected value travels in the
+      // spec, never in the question HTML.
+      if (n.filters[0] === 'type' && n.filters.slice(1).every((f) => f === 'nc' || f === 'ci' || f === 'cloze')) {
+        if (question && ctx.typeAnswerClaimed) continue;
+        if (question) ctx.typeAnswerClaimed = true;
+        ctx.onTypeAnswer?.({
+          field: n.name,
+          expected: n.filters.includes('cloze') ? extractClozeForTyping(v, ctx.clozeOrd ?? 1) : v,
+          combining: !n.filters.includes('nc'),
+          ignoreCase: n.filters.includes('ci'),
+        });
+        out += TYPEANS_SLOT;
+        continue;
+      }
       for (const f of [...n.filters].reverse()) {
         if (f === 'cloze') v = renderCloze(v, ctx.clozeOrd ?? 1, question);
         else if (f === 'text') v = escapeHtml(stripHtml(v));
@@ -163,6 +221,7 @@ function compiled(tpl: string): Node[] {
 }
 
 export function renderTemplate(tpl: string, ctx: RenderContext, question: boolean): string {
+  ctx.typeAnswerClaimed = false;
   return renderNodes(compiled(tpl), ctx, question);
 }
 
@@ -266,6 +325,8 @@ export function fieldMap(nt: Notetype, values: string[]): Record<string, string>
 export interface RenderedCard {
   question: string;
   answer: string;
+  /** The card's `{{type:…}}` comparison, when either template has one. */
+  typeAnswer?: TypeAnswerSpec;
 }
 
 export function renderCard(
@@ -275,16 +336,22 @@ export function renderCard(
   extras: { tags: string[]; deck: string },
 ): RenderedCard {
   const tpl = nt.kind === 'cloze' ? nt.templates[0] : nt.templates[ord] ?? nt.templates[0];
+  let typeAnswer: TypeAnswerSpec | undefined;
   const ctx: RenderContext = {
     fields: fieldMap(nt, values),
     tags: extras.tags,
     deck: extras.deck,
     cardName: nt.kind === 'cloze' ? `Cloze ${ord + 1}` : tpl.name,
     clozeOrd: nt.kind === 'cloze' ? ord + 1 : undefined,
+    // First type: tag wins: the question side's, or the answer side's
+    // when the question has none.
+    onTypeAnswer: (spec) => {
+      typeAnswer ??= spec;
+    },
   };
   const question = renderTemplate(tpl.qfmt, ctx, true);
   const answer = renderTemplate(tpl.afmt, { ...ctx, frontSide: question }, false);
-  return { question, answer };
+  return { question, answer, typeAnswer };
 }
 
 /** Which card ordinals a note should have. */
@@ -302,9 +369,14 @@ export function cardOrdinals(nt: Notetype, values: string[]): number[] {
   const empty = nt.fields.map(() => '');
   nt.templates.forEach((_t, i) => {
     const ctx = { tags: [], deck: '' };
-    const filled = stripHtml(renderCard(nt, values, i, ctx).question).replace(/\s+/g, '');
+    const rendered = renderCard(nt, values, i, ctx);
+    const filled = stripHtml(rendered.question).replace(/\s+/g, '');
     const blank = stripHtml(renderCard(nt, empty, i, ctx).question).replace(/\s+/g, '');
-    if (filled && filled !== blank) ords.push(i);
+    // A {{type:Field}} slot renders identically filled or blank (the
+    // expected value must not leak into the question), so a non-empty
+    // expected field also generates the card.
+    const typed = stripHtml(rendered.typeAnswer?.expected ?? '').trim();
+    if ((filled && filled !== blank) || typed) ords.push(i);
   });
   return ords;
 }

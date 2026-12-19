@@ -17,6 +17,14 @@ const BASE_CSS = `
 .card .missing { color: #c00; font-size: .8em; }
 .card table { border-collapse: collapse; margin: 0 auto; }
 .card td, .card th { border: 1px solid #8886; padding: 4px 8px; }
+/* Type-in-the-answer ({{type:Field}}): input on the question side,
+   comparison on the answer side. Note-type CSS comes after this and
+   can override, as in Anki (code#typeans, .typeGood/.typeBad/.typeMissed). */
+.card input#typeans { display: block; width: 100%; max-width: 32em; box-sizing: border-box; margin: .6em auto; padding: .5em .7em; font: inherit; text-align: center; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 10px; }
+.card code#typeans { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .typeGood { background: rgba(46, 160, 67, .35); }
+.card .typeBad { background: rgba(248, 81, 73, .45); }
+.card .typeMissed { background: rgba(128, 128, 128, .4); }
 `;
 
 const OVERRIDES_LIGHT = `.card { background: transparent !important; }`;
@@ -47,7 +55,7 @@ function soundTags(html: string, withControls: boolean): string {
 export function sanitize(html: string, opts?: { audioControls?: boolean }): string {
   return DOMPurify.sanitize(soundTags(html, opts?.audioControls !== false), {
     ADD_TAGS: ['audio', 'source', 'details', 'summary', 'ruby', 'rb', 'rt'],
-    ADD_ATTR: ['controls', 'preload', 'data-cloze', 'target'],
+    ADD_ATTR: ['controls', 'preload', 'data-cloze', 'data-typeans', 'target'],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'style', 'link', 'meta'],
   });
 }
@@ -63,8 +71,26 @@ export function CardView(props: {
    * except the study card, where the Listen button is the only control.
    */
   audioControls?: boolean;
+  /**
+   * Type-in-the-answer input for a `{{type:…}}` slot in the HTML. Only
+   * the study screen passes this; previews render no box, as in Anki.
+   * The input element is created here with DOM APIs, never from card
+   * HTML: sanitize() forbids `input`, so imported cards cannot inject
+   * their own fields.
+   */
+  typeAnswer?: {
+    value: string;
+    disabled?: boolean;
+    onInput: (value: string) => void;
+    onSubmit: () => void;
+  };
 }) {
   const host = useRef<HTMLDivElement>(null);
+  // Latest type-answer props for the input's listeners, so typing (which
+  // re-renders the study screen) never rebuilds the shadow DOM and the
+  // input keeps focus and caret.
+  const typeAnswerRef = useRef(props.typeAnswer);
+  typeAnswerRef.current = props.typeAnswer;
   useEffect(() => {
     const el = host.current;
     if (!el) return;
@@ -86,6 +112,30 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
+    const slot = card.querySelector('.typeans-slot');
+    if (slot && typeAnswerRef.current) {
+      const input = document.createElement('input');
+      input.id = 'typeans';
+      input.type = 'text';
+      input.className = 'typeans-input';
+      input.value = typeAnswerRef.current.value;
+      input.disabled = !!typeAnswerRef.current.disabled;
+      input.setAttribute('aria-label', 'Type your answer');
+      input.autocomplete = 'off';
+      input.autocapitalize = 'off';
+      input.spellcheck = false;
+      input.enterKeyHint = 'done';
+      input.addEventListener('input', () => typeAnswerRef.current?.onInput(input.value));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          typeAnswerRef.current?.onSubmit();
+        }
+      });
+      slot.replaceWith(input);
+      if (!input.disabled) input.focus({ preventScroll: true });
+    }
     root.querySelectorAll('a[href]').forEach((a) => {
       a.setAttribute('target', '_blank');
       a.setAttribute('rel', 'noopener noreferrer');
@@ -116,6 +166,18 @@ export function CardView(props: {
       cancelled = true;
     };
   }, [props.html, props.css, props.className, props.autoplay, props.audioControls]);
+  // Keep the live input in step without rebuilding the shadow DOM:
+  // clearing between cards, and disabling + blurring on reveal so the
+  // 1-4 grading keys reach the study screen instead of the hidden box.
+  const typeValue = props.typeAnswer?.value;
+  const typeDisabled = props.typeAnswer?.disabled;
+  useEffect(() => {
+    const input = host.current?.shadowRoot?.querySelector<HTMLInputElement>('input#typeans');
+    if (!input) return;
+    if (typeValue !== undefined && input.value !== typeValue) input.value = typeValue;
+    input.disabled = !!typeDisabled;
+    if (typeDisabled) input.blur();
+  }, [typeValue, typeDisabled]);
   return <div ref={host} class="card-host" />;
 }
 

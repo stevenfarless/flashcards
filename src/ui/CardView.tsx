@@ -127,7 +127,9 @@ export function CardView(props: {
       input.enterKeyHint = 'done';
       input.addEventListener('input', () => typeAnswerRef.current?.onInput(input.value));
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
+        // Enter confirming an IME composition commits the candidate; it
+        // must not reveal the answer.
+        if (e.key === 'Enter' && !e.isComposing) {
           e.preventDefault();
           e.stopPropagation();
           typeAnswerRef.current?.onSubmit();
@@ -171,12 +173,18 @@ export function CardView(props: {
   // 1-4 grading keys reach the study screen instead of the hidden box.
   const typeValue = props.typeAnswer?.value;
   const typeDisabled = props.typeAnswer?.disabled;
+  const typeWasDisabled = useRef<boolean | undefined>(undefined);
   useEffect(() => {
     const input = host.current?.shadowRoot?.querySelector<HTMLInputElement>('input#typeans');
     if (!input) return;
     if (typeValue !== undefined && input.value !== typeValue) input.value = typeValue;
     input.disabled = !!typeDisabled;
     if (typeDisabled) input.blur();
+    // Re-enabled for the next card: when its HTML is identical to the
+    // last card's, the shadow DOM is not rebuilt, so refocus here or
+    // keyboard typing goes nowhere until a tap/click.
+    else if (typeWasDisabled.current) input.focus({ preventScroll: true });
+    typeWasDisabled.current = !!typeDisabled;
   }, [typeValue, typeDisabled]);
   return <div ref={host} class="card-host" />;
 }

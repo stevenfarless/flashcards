@@ -327,6 +327,8 @@ export interface RenderedCard {
   answer: string;
   /** The card's `{{type:…}}` comparison, when either template has one. */
   typeAnswer?: TypeAnswerSpec;
+  /** True when the winning `type:` tag rendered on the question side. */
+  typeAnswerInQuestion?: boolean;
 }
 
 export function renderCard(
@@ -337,6 +339,8 @@ export function renderCard(
 ): RenderedCard {
   const tpl = nt.kind === 'cloze' ? nt.templates[0] : nt.templates[ord] ?? nt.templates[0];
   let typeAnswer: TypeAnswerSpec | undefined;
+  let typeAnswerInQuestion = false;
+  let inQuestion = true;
   const ctx: RenderContext = {
     fields: fieldMap(nt, values),
     tags: extras.tags,
@@ -346,12 +350,16 @@ export function renderCard(
     // First type: tag wins: the question side's, or the answer side's
     // when the question has none.
     onTypeAnswer: (spec) => {
-      typeAnswer ??= spec;
+      if (!typeAnswer) {
+        typeAnswer = spec;
+        typeAnswerInQuestion = inQuestion;
+      }
     },
   };
   const question = renderTemplate(tpl.qfmt, ctx, true);
+  inQuestion = false;
   const answer = renderTemplate(tpl.afmt, { ...ctx, frontSide: question }, false);
-  return { question, answer, typeAnswer };
+  return { question, answer, typeAnswer, typeAnswerInQuestion };
 }
 
 /** Which card ordinals a note should have. */
@@ -374,8 +382,12 @@ export function cardOrdinals(nt: Notetype, values: string[]): number[] {
     const blank = stripHtml(renderCard(nt, empty, i, ctx).question).replace(/\s+/g, '');
     // A {{type:Field}} slot renders identically filled or blank (the
     // expected value must not leak into the question), so a non-empty
-    // expected field also generates the card.
-    const typed = stripHtml(rendered.typeAnswer?.expected ?? '').trim();
+    // expected field also generates the card — but only when the tag
+    // actually rendered on the question side, not when it sits in a
+    // false conditional or only in the answer template.
+    const typed = rendered.typeAnswerInQuestion
+      ? stripHtml(rendered.typeAnswer?.expected ?? '').trim()
+      : '';
     if ((filled && filled !== blank) || typed) ords.push(i);
   });
   return ords;

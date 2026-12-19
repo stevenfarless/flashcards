@@ -153,6 +153,12 @@ describe('{{type:…}} template rendering', () => {
     const nt = notetype('{{type:Back}}', '{{Back}}');
     expect(cardOrdinals(nt, ['hello', 'hola'])).toEqual([0]);
     expect(cardOrdinals(nt, ['hello', ''])).toEqual([]);
+    // A type: tag that never renders on the question side generates
+    // nothing: answer-template only, or inside a false conditional.
+    expect(cardOrdinals(notetype('static', '{{type:Back}}'), ['hello', 'hola'])).toEqual([]);
+    expect(
+      cardOrdinals(notetype('{{#Back}}{{type:Front}}{{/Back}}', '{{Front}}'), ['hello', '']),
+    ).toEqual([]);
   });
 });
 
@@ -193,7 +199,9 @@ describe('study screen type-in-the-answer', () => {
     });
     const deck = col.getOrCreateDeck('Typed deck');
     col.addNote(nt.id, ['hello', 'hola'], [], deck.id);
-    col.addNote(nt.id, ['goodbye', 'adios'], [], deck.id);
+    // Identical second card: its question HTML matches the first, so
+    // the shadow DOM is not rebuilt between cards.
+    col.addNote(nt.id, ['hello', 'hola'], [], deck.id);
 
     render(h(Study, { deckId: deck.id }), root);
     await tick();
@@ -214,6 +222,19 @@ describe('study screen type-in-the-answer', () => {
     expect(typeInput()).toBe(input);
     expect(input.value).toBe('hols');
 
+    // Enter confirming an IME composition must not reveal.
+    input.dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+        isComposing: true,
+      }),
+    );
+    await tick();
+    expect(root.querySelector('.show-answer')).not.toBeNull();
+
     input.dispatchEvent(
       new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true }),
     );
@@ -231,6 +252,12 @@ describe('study screen type-in-the-answer', () => {
     await tick();
     await tick();
     expect(root.querySelector('.show-answer')).not.toBeNull();
-    expect(typeInput().value).toBe('');
+    const next = typeInput();
+    expect(next.value).toBe('');
+    expect(next.disabled).toBe(false);
+    // Identical HTML means no shadow rebuild; the box must still be
+    // refocused for keyboard typing.
+    const host = root.querySelector('.card-front .card-host') as HTMLElement;
+    expect(host.shadowRoot?.activeElement).toBe(next);
   });
 });

@@ -138,3 +138,11 @@ work touches terms; scheduler terms first (#87).
   carried in via `{{FrontSide}}`) with Anki's character diff
   (`code#typeans`, `typeGood`/`typeBad`/`typeMissed`). It never
   grades; the user still picks a rating (#40).
+- **Nested cloze**: a cloze deletion inside another deletion
+  (`{{c1::Canberra was {{c2::founded}}}} in 1913`, Anki 2.1.56+; no
+  partial overlaps). One card per distinct cloze number, inner
+  numbers included. The outer card hides everything inside it; the
+  inner card shows the outer text with only the inner deletion
+  hidden. Hints (`::hint`) belong to the deletion at whose nesting
+  level they appear. Unclosed markup is literal text, not a
+  deletion (#42).

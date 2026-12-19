@@ -38,11 +38,15 @@ const BASE_CSS = `
 .card .tts-voices { text-align: left; font-size: .85em; white-space: pre-line; }
 /* Image occlusion (Anki's stock template): the container is sized to
    the image by setupImageOcclusion below, the image fills it, and the
-   canvas overlays the masks. Mirrors Anki's review.scss. */
+   canvas overlays the masks. Mirrors Anki's review.scss; the height
+   cap there is only a fallback, since setupImageOcclusion also caps
+   the image to the study card's height so Toggle Masks and Back
+   Extra stay in view (#214). */
 .card #image-occlusion-container { position: relative; margin: 0 auto; max-height: calc(95vh - 40px); }
 .card #image-occlusion-container img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; max-width: unset; max-height: unset; }
 .card #image-occlusion-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
-.card button#toggle { margin: .6em auto; padding: .5em 1.1em; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
+/* min-height keeps Toggle Masks a comfortable touch target. */
+.card button#toggle { margin: .6em auto; padding: .5em 1.1em; min-height: 44px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
 .card .io-missing { padding: 18px 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; opacity: .8; }
 `;
 
@@ -197,6 +201,38 @@ function drawMask(ctx: CanvasRenderingContext2D, shape: MaskShape, w: number, h:
 }
 
 /**
+ * Space kept below the occlusion image inside a height-constrained
+ * card (the study screen), in card layout units: the Toggle Masks
+ * block (44px button plus its .6em margins at the stock 20px card
+ * font, about 68px) and one line of Back Extra (about 30px), so both
+ * are visible without scrolling inside the card and a longer Back
+ * Extra starts in view, making the scroll obvious (#214). Reserved
+ * on the question side too, even though the controls only render on
+ * the answer side, so the image is the same size on both faces and
+ * does not shrink when the card flips.
+ */
+export const OCCLUSION_ANSWER_RESERVE = 98;
+
+/**
+ * Height cap for the occlusion image. Anki caps it at 95vh, which is
+ * taller than this app's fixed-height study card, so a typical
+ * diagram pushed Toggle Masks and Back Extra below the card's fold.
+ * When the card sits in a height-constrained scroller (`hostHeight`
+ * given, in card layout units), the image also fits the host minus
+ * what sits above it (`above`: card top padding plus the Header)
+ * and the answer-controls reserve. Without a constrained host (the
+ * editor preview, which scrolls with the page) only the viewport
+ * cap applies. The 80px floor keeps a very short window's image
+ * recognisable; Toggle Masks may then need a scroll, which no cap
+ * can avoid once the card itself is that short.
+ */
+export function occlusionMaxHeight(viewportHeight: number, hostHeight: number | undefined, above: number): number {
+  const viewportCap = Math.max(160, viewportHeight * 0.95 - 40);
+  if (!hostHeight) return viewportCap;
+  return Math.min(viewportCap, Math.max(80, hostHeight - above - OCCLUSION_ANSWER_RESERVE));
+}
+
+/**
  * Draws image-occlusion masks over the card image, as Anki's reviewer
  * does (anki.imageOcclusion.setup): active masks in the active colour,
  * inactive masks covered only in Hide All mode, the answer side's
@@ -228,6 +264,7 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
   const shapes = maskShapes(card);
   let masksHidden = false;
   let lastWidth = 0;
+  let lastHostHeight = 0;
   let missingShown = false;
   // Media is local-only, so a synced note's image may not be on this
   // device. Say so instead of collapsing to a blank gap with no masks.
@@ -274,7 +311,31 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
     const available =
       card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight);
     if (available <= 0) return;
-    const maxHeight = Math.max(160, window.innerHeight * 0.95 - 40);
+    // In the study screen the host is the card's fixed-height
+    // scroller; cap the image to it so the answer controls stay in
+    // view (#214). Elsewhere (editor preview) the host grows with
+    // the content and only the viewport cap applies. The card is
+    // zoomed by the font-size setting, so convert the host height
+    // into card layout units.
+    const hostOverflow = getComputedStyle(host).overflowY;
+    const zoom = parseFloat((cardStyle as CSSStyleDeclaration & { zoom?: string }).zoom ?? '') || 1;
+    const hostHeight =
+      (hostOverflow === 'auto' || hostOverflow === 'scroll') && host.clientHeight > 0
+        ? host.clientHeight / zoom
+        : undefined;
+    // What sits above the image: card top padding plus preceding
+    // siblings (the Header; the hidden cloze div and empty error div
+    // contribute nothing).
+    let above = parseFloat(cardStyle.paddingTop) || 0;
+    for (let el = container.previousElementSibling; el; el = el.previousElementSibling) {
+      const siblingStyle = getComputedStyle(el);
+      if (siblingStyle.display === 'none') continue;
+      above +=
+        (el as HTMLElement).offsetHeight +
+        (parseFloat(siblingStyle.marginTop) || 0) +
+        (parseFloat(siblingStyle.marginBottom) || 0);
+    }
+    const maxHeight = occlusionMaxHeight(window.innerHeight, hostHeight, above);
     const ratio = Math.min(available / img.naturalWidth, maxHeight / img.naturalHeight);
     const width = Math.floor(img.naturalWidth * ratio);
     const height = Math.floor(img.naturalHeight * ratio);
@@ -314,6 +375,7 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
       }
     }
     lastWidth = available;
+    lastHostHeight = host.clientHeight;
   };
 
   const onLoad = () => draw();
@@ -356,7 +418,10 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
       : new ResizeObserver(() => {
     const cardStyle = getComputedStyle(card);
     const available = card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight);
-          if (Math.abs(available - lastWidth) > 1) draw();
+          // Height matters as well as width now: rotating the phone
+          // or resizing the window changes the host height the image
+          // is capped to, even at the same width.
+          if (Math.abs(available - lastWidth) > 1 || Math.abs(host.clientHeight - lastHostHeight) > 1) draw();
         });
   observer?.observe(host);
   return () => {

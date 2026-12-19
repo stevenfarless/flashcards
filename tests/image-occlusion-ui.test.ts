@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
 import { builtinNotetypes, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { renderCard } from '../src/core/template';
-import { CardView, sanitize } from '../src/ui/CardView';
+import { CardView, OCCLUSION_ANSWER_RESERVE, occlusionMaxHeight, sanitize } from '../src/ui/CardView';
 import { ImageOcclusionEditor } from '../src/ui/ImageOcclusionEditor';
 import { col } from '../src/ui/state';
 
@@ -28,6 +28,42 @@ describe('image occlusion sanitizer', () => {
     expect(clean).toContain('id="toggle"');
     expect(clean).not.toContain('<script');
     expect(clean).not.toContain('anki.imageOcclusion');
+  });
+});
+
+// #214: the image height cap must leave Toggle Masks and a line of
+// Back Extra inside the fixed-height study card. Geometry from
+// src/styles.css: desktop study card is 480px tall with 34px face
+// padding top and bottom, so the scrolling host is 412px; the phone
+// card is 460px, host 392px. Above the image sit the card's 22px top
+// padding and a one-line Header (about 24px at the stock 20px font).
+describe('image occlusion answer fold (#214)', () => {
+  it('desktop: image plus header plus answer reserve exactly fills the host', () => {
+    const cap = occlusionMaxHeight(959, 412, 46);
+    expect(cap).toBe(268);
+    expect(46 + cap + OCCLUSION_ANSWER_RESERVE).toBe(412);
+    // The reserve covers the 44px Toggle Masks button with its
+    // margins (about 68px) and a line of Back Extra.
+    expect(OCCLUSION_ANSWER_RESERVE).toBeGreaterThanOrEqual(68 + 24);
+  });
+
+  it('phone 390px: a typical 4:3 diagram is width-limited, not height-capped', () => {
+    const cap = occlusionMaxHeight(844, 392, 46);
+    expect(cap).toBe(248);
+    // Available width at 390px is about 254px (390 - 40 study padding
+    // - 60 face padding - 36 card padding); a 4:3 diagram is then
+    // about 190px tall, under the cap, so it keeps full width and
+    // Toggle Masks still fits below it.
+    expect(cap).toBeGreaterThan(190);
+    expect(46 + 190 + OCCLUSION_ANSWER_RESERVE).toBeLessThanOrEqual(392);
+  });
+
+  it('without a constrained host only the viewport cap applies (editor preview)', () => {
+    expect(occlusionMaxHeight(959, undefined, 46)).toBeCloseTo(959 * 0.95 - 40);
+  });
+
+  it('a very short host still leaves a recognisable image', () => {
+    expect(occlusionMaxHeight(400, 200, 46)).toBe(80);
   });
 });
 

@@ -47,6 +47,9 @@ describe('image occlusion UI', () => {
   });
 
   it('CardView wires Toggle Masks only when inactive masks are covered', async () => {
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+    await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
     const toggleDisplay = () =>
       root.querySelector('.card-host')?.shadowRoot?.querySelector<HTMLButtonElement>('button#toggle')?.style.display;
     const waitFor = async (want: (display: string | undefined) => boolean) => {

@@ -43,7 +43,7 @@ export interface OcclusionShape {
   /** Hide All, Guess One: inactive masks stay covered. */
   occludeInactive: boolean;
   /** Properties this app does not understand, preserved verbatim. */
-  extraProps?: [string, string][];
+  extraProps?: [string, string | null][];
 }
 
 /**
@@ -57,7 +57,12 @@ export function isImageOcclusionNotetype(
 ): boolean {
   if (nt.kind !== 'cloze') return false;
   if (nt.originalStockKind === ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION) return true;
-  if (nt.fieldTags?.includes(0) && nt.fieldTags?.includes(1)) return true;
+  // A different stock kind vetoes: Anki's stock Cloze also tags its
+  // fields (Text 0, Back Extra 1), so tags alone do not mean IO.
+  if (nt.originalStockKind) return false;
+  // Tag-based recognition needs the full IO tag set; IO types have at
+  // least four fields (Occlusion, Image, Header, Back Extra).
+  if (nt.fieldTags && [0, 1, 2, 3].every((tag) => nt.fieldTags!.includes(tag))) return true;
   return (
     nt.fields.length >= 2 &&
     nt.fields[0].toLowerCase() === 'occlusion' &&
@@ -122,14 +127,19 @@ function num(value: string | undefined): number {
  * undefined for an unknown shape type, as Anki's reviewer ignores
  * shapes it does not know.
  */
-const KNOWN_PROPS = new Set(['left', 'top', 'angle', 'fill', 'width', 'height', 'rx', 'ry', 'points', 'text', 'scale', 'fs', 'oi']);
+const KNOWN_PROPS: Record<string, Set<string>> = {
+  rect: new Set(['left', 'top', 'angle', 'fill', 'width', 'height', 'oi']),
+  ellipse: new Set(['left', 'top', 'angle', 'fill', 'rx', 'ry', 'oi']),
+  polygon: new Set(['left', 'top', 'angle', 'fill', 'points', 'oi']),
+  text: new Set(['left', 'top', 'angle', 'fill', 'text', 'scale', 'fs', 'oi']),
+};
 
 export function parseOcclusionShape(ordinal: number, body: string): OcclusionShape | undefined {
   const cut = body.indexOf(':');
   const type = cut === -1 ? body : body.slice(0, cut);
   if (!type) return undefined;
   const props = new Map<string, string>();
-  const extraProps: [string, string][] = [];
+  const extraProps: [string, string | null][] = [];
   if (cut !== -1) {
     for (const part of splitOnUnescapedColon(body.slice(cut + 1))) {
       const eq = part.indexOf('=');
@@ -138,9 +148,10 @@ export function parseOcclusionShape(ordinal: number, body: string): OcclusionSha
         const value = unescapeValue(part.slice(eq + 1));
         props.set(name, value);
         // Unknown shape types keep every property; known types keep
-        // the ones this app does not model. Either way an edit in the
-        // mask editor never silently discards imported data.
-        if (!SHAPE_TYPES.has(type) || !KNOWN_PROPS.has(name)) extraProps.push([name, value]);
+        // the ones this app does not model for that type.
+        if (!KNOWN_PROPS[type]?.has(name)) extraProps.push([name, value]);
+      } else if (part) {
+        extraProps.push([part, null]);
       }
     }
   }
@@ -206,14 +217,16 @@ export function serializeOcclusion(shape: OcclusionShape): string {
   if (!SHAPE_TYPES.has(shape.type)) {
     // Unknown shape type: write its properties back as parsed, with
     // left/top/oi reflecting any move or mode change in the editor.
-    const pairs = (shape.extraProps ?? []).map(([k, v]): [string, string] => {
+    const pairs = (shape.extraProps ?? []).map(([k, v]): [string, string | null] => {
       if (k === 'left') return [k, floatToDisplay(shape.left)];
       if (k === 'top') return [k, floatToDisplay(shape.top)];
       if (k === 'oi') return [k, shape.occludeInactive ? '1' : '0'];
       return [k, v];
     });
+    if (!pairs.some(([k]) => k === 'left')) pairs.unshift(['left', floatToDisplay(shape.left)]);
+    if (!pairs.some(([k]) => k === 'top')) pairs.splice(1, 0, ['top', floatToDisplay(shape.top)]);
     if (!pairs.some(([k]) => k === 'oi') && shape.occludeInactive) pairs.push(['oi', '1']);
-    const body = pairs.map(([k, v]) => `:${k}=${escapeValue(v)}`).join('');
+    const body = pairs.map(([k, v]) => (v === null ? `:${k}` : `:${k}=${escapeValue(v)}`)).join('');
     return `{{c${shape.ordinal}::image-occlusion:${shape.type}${body}}}<br>`;
   }
   const pairs: [string, string][] = [
@@ -236,10 +249,10 @@ export function serializeOcclusion(shape: OcclusionShape): string {
   } else {
     pairs.push(['text', shape.text ?? '']);
     if (shape.scale) pairs.push(['scale', floatToDisplay(shape.scale)]);
-    if (shape.fontSize) pairs.push(['fs', String(shape.fontSize)]);
+    if (shape.fontSize) pairs.push(['fs', floatToDisplay(shape.fontSize)]);
   }
   if (shape.fill) pairs.push(['fill', shape.fill]);
-  for (const [k, v] of shape.extraProps ?? []) pairs.push([k, v]);
+  for (const [k, v] of shape.extraProps ?? []) pairs.push([k, v ?? '']);
   if (shape.occludeInactive) pairs.push(['oi', '1']);
   const body = pairs.map(([k, v]) => `:${k}=${escapeValue(v)}`).join('');
   return `{{c${shape.ordinal}::image-occlusion:${shape.type}${body}}}<br>`;
@@ -264,9 +277,10 @@ export function imageFieldSrc(field: string): string | undefined {
  * edits instead of silently discarding it.
  */
 export function occlusionFieldRemainder(field: string): string {
-  const rest = field
-    .replace(/\{\{c\d+::image-occlusion:[\s\S]*?\}\}/g, '')
-    .replace(/<br\s*\/?>/gi, '')
-    .trim();
-  return rest;
+  // Remove each parseable shape deletion and the <br> separator Anki
+  // writes after it. Everything else — internal line breaks, other
+  // cloze deletions, even unparseable shape markup — survives.
+  return field
+    .replace(/\{\{c\d+::image-occlusion:[^:}]+(?::[\s\S]*?)?\}\}(?:<br\s*\/?>)?/g, '')
+    .replace(/^(?:<br\s*\/?>|\s)+|(?:<br\s*\/?>|\s)+$/gi, '');
 }

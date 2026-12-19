@@ -271,9 +271,23 @@ export function ImageOcclusionEditor(props: {
     } else if (moves[e.key]) {
       e.preventDefault();
       const [dx, dy] = moves[e.key];
-      emit(
-        shapesRef.current.map((s, i) => (i === selected ? moveShape(s, dx, dy) : s)),
-      );
+      if (e.altKey) {
+        // Alt+arrows resize the selected mask.
+        emit(
+          shapesRef.current.map((s, i) => {
+            if (i !== selected) return s;
+            if (s.type === 'ellipse') {
+              return { ...s, rx: Math.max(0.005, (s.rx ?? 0) + dx / 2), ry: Math.max(0.005, (s.ry ?? 0) + dy / 2) };
+            }
+            if (s.type === 'rect') {
+              return { ...s, width: Math.max(0.01, (s.width ?? 0) + dx), height: Math.max(0.01, (s.height ?? 0) + dy) };
+            }
+            return s;
+          }),
+        );
+      } else {
+        emit(shapesRef.current.map((s, i) => (i === selected ? moveShape(s, dx, dy) : s)));
+      }
     }
   };
 
@@ -281,6 +295,7 @@ export function ImageOcclusionEditor(props: {
     if (selected === null) return;
     emit(shapesRef.current.filter((_, i) => i !== selected));
     setSelected(null);
+    stageRef.current?.focus();
   };
 
   const setSelectedOrdinal = (ordinal: number) => {
@@ -435,6 +450,22 @@ export function ImageOcclusionEditor(props: {
                 Hide one, guess one
               </button>
             </div>
+            <button
+              type="button"
+              class="btn small"
+              onClick={() => {
+                const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
+                const next = [
+                  ...shapesRef.current,
+                  { ordinal, type: 'rect' as const, left: 0.4, top: 0.4, width: 0.2, height: 0.1, occludeInactive: hideAll },
+                ];
+                emit(next);
+                setSelected(next.length - 1);
+                stageRef.current?.focus();
+              }}
+            >
+              Add mask
+            </button>
             <button type="button" class="btn small" onClick={() => fileRef.current?.click()}>
               Replace image
             </button>
@@ -471,8 +502,9 @@ export function ImageOcclusionEditor(props: {
             </div>
           ) : (
             <p class="hint-text">
-              Drag on the image to draw a mask. Each mask becomes a card; tap a mask to move it, resize it, or put it
-              on the same card as another mask.
+              Drag on the image to draw a mask, or use Add mask. Each mask becomes a card; tap a mask to move it,
+              resize it, or put it on the same card as another mask. Arrow keys move a selected mask, Alt+arrows
+              resize it.
               {cardCount > 0 && ` ${cardCount} card${cardCount === 1 ? '' : 's'} so far.`}
             </p>
           )}

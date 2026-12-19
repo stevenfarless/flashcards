@@ -180,10 +180,9 @@ function drawMask(ctx: CanvasRenderingContext2D, shape: MaskShape, w: number, h:
     ctx.restore();
   } else if (shape.type === 'text' && shape.text) {
     const rotated = rotate();
-    // Anki draws annotations at their stored font size scaled by the
-    // shape scale, relative to the canvas; fs is in image pixels at
-    // the editor's scale, so scale it with the displayed width.
-    const fontSize = (shape.fontSize || 40) * shape.scale * (w / 1000);
+    // Anki stores fs normalized by image height (Text.toNormal), so
+    // the displayed size is fs * displayed height, times shape scale.
+    const fontSize = (shape.fontSize ? shape.fontSize * h : 40 * (h / 1000)) * shape.scale;
     ctx.font = `${fontSize}px Arial, sans-serif`;
     ctx.textBaseline = 'top';
     const lines = shape.text.split('\n');
@@ -216,6 +215,8 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
     note.textContent =
       "This note has no image, so its masks cannot be shown. Choose an image in the editor.";
     container.appendChild(note);
+    const toggle = card.querySelector<HTMLButtonElement>('button#toggle');
+    if (toggle) toggle.style.display = 'none';
     return undefined;
   }
   let canvas = container.querySelector<HTMLCanvasElement>('#image-occlusion-canvas');
@@ -242,9 +243,12 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
     note.textContent =
       "This note's image is not on this device, so its masks cannot be shown. Images do not sync; import the package here or choose the image again in the editor.";
     container.appendChild(note);
+    const toggle = card.querySelector<HTMLButtonElement>('button#toggle');
+    if (toggle) toggle.style.display = 'none';
   };
   const initialSrc = img.getAttribute('src') ?? '';
-  if (initialSrc && !/^(https?:|data:|blob:)/i.test(initialSrc)) {
+  if (!initialSrc) showMissing();
+  else if (!/^(https?:|data:|blob:)/i.test(initialSrc)) {
     let mediaName = initialSrc;
     try {
       mediaName = decodeURIComponent(initialSrc);
@@ -255,9 +259,12 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
     else {
       // Listed but the blob is gone (storage eviction): the media
       // swap will find nothing, so explain instead of blanking.
-      void col.getMedia(mediaName).then((blob) => {
-        if (!blob) showMissing();
-      });
+      void col
+        .getMedia(mediaName)
+        .then((blob) => {
+          if (!blob) showMissing();
+        })
+        .catch(() => showMissing());
     }
   }
 
@@ -289,7 +296,14 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
     const activeBorder = border('--active-shape-border', 1, '#212121');
     const inactiveBorder = border('--inactive-shape-border', 1, '#212121');
     const highlightBorder = border('--highlight-shape-border', 1, '#ff8e8e');
-    for (const shape of shapes) {
+    // Anki's draw order: active, then inactive, then highlight, so
+    // the answer outline is never covered by an overlapping mask.
+    const ordered = [
+      ...shapes.filter((shape) => shape.role === 'active'),
+      ...shapes.filter((shape) => shape.role === 'inactive'),
+      ...shapes.filter((shape) => shape.role === 'highlight'),
+    ];
+    for (const shape of ordered) {
       if (masksHidden && shape.type !== 'text') continue;
       if (shape.role === 'active') {
         drawMask(ctx, shape, width, height, colour('--active-shape-color', '#ff8e8e'), activeBorder.colour, activeBorder.width);
@@ -313,15 +327,24 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
   if (img.complete) draw();
 
   const toggle = card.querySelector<HTMLButtonElement>('button#toggle');
+  let onKeyDown: ((e: KeyboardEvent) => void) | undefined;
   if (toggle) {
     if (shapes.some((shape) => shape.occludeInactive)) {
+      const flip = () => {
+        masksHidden = !masksHidden;
+        draw();
+      };
       toggle.addEventListener('pointerdown', (e) => e.stopPropagation());
       toggle.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        masksHidden = !masksHidden;
-        draw();
+        flip();
       });
+      // Anki's reviewer toggles masks with the M key.
+      onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'M' && toggle.style.display !== 'none') flip();
+      };
+      window.addEventListener('keydown', onKeyDown);
     } else {
       toggle.style.display = 'none';
     }
@@ -339,6 +362,7 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
   return () => {
     img.removeEventListener('load', onLoad);
     img.removeEventListener('error', onError);
+    if (onKeyDown) window.removeEventListener('keydown', onKeyDown);
     observer?.disconnect();
   };
 }

@@ -26,7 +26,7 @@ const OCCLUSION =
   '{{c2::image-occlusion:rect:left=.5:top=.2:width=.1:height=.05:oi=1}}<br>' +
   '{{c2::image-occlusion:ellipse:left=.7:top=.6:rx=.05:ry=.03:oi=1}}<br>' +
   '{{c3::image-occlusion:polygon:left=.1:top=.8:points=.1,.8 .3,.8 .2,.95:oi=1}}<br>' +
-  '{{c0::image-occlusion:text:left=.05:top=.05:text=Heart:scale=.5:oi=1}}<br>';
+  '{{c0::image-occlusion:text:left=.05:top=.05:text=Heart:scale=.5:fs=.05:oi=1}}<br>';
 const FIELDS = [OCCLUSION, '<img src="heart.png">', 'Label the heart', 'The aorta is at the top.', 'private note'];
 
 const ioNt = builtinNotetypes(0).find((nt) => nt.id === NT_IMAGE_OCCLUSION)!;
@@ -48,7 +48,7 @@ describe('image occlusion format (Anki fixture)', () => {
       { x: 0.3, y: 0.8 },
       { x: 0.2, y: 0.95 },
     ]);
-    expect(shapes[4]).toMatchObject({ text: 'Heart', scale: 0.5 });
+    expect(shapes[4]).toMatchObject({ text: 'Heart', scale: 0.5, fontSize: 0.05 });
   });
 
   it('serializes back byte-for-byte the way Anki writes it', () => {
@@ -189,8 +189,20 @@ describe('image occlusion field identity and preservation', () => {
     // Renamed with no tags: distinct positional fallbacks, never both 0.
     expect(imageOcclusionFieldIndexes({ fields: ['Masks', 'Picture'] })).toEqual({ occlusion: 0, image: 1 });
     expect(
-      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Masks', 'Picture'], fieldTags: [0, 1] }),
+      isImageOcclusionNotetype({
+        kind: 'cloze',
+        fields: ['Masks', 'Picture', 'Head', 'Extra'],
+        fieldTags: [0, 1, 2, 3],
+      }),
     ).toBe(true);
+    // Anki's stock Cloze tags Text 0 / Back Extra 1 and is stock kind
+    // 5: never image occlusion, with or without the stock kind.
+    expect(
+      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Text', 'Back Extra'], fieldTags: [0, 1], originalStockKind: 5 }),
+    ).toBe(false);
+    expect(
+      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Text', 'Back Extra'], fieldTags: [0, 1] }),
+    ).toBe(false);
   });
 
   it('preserves unknown shape types and unknown properties through an edit round-trip', () => {
@@ -210,6 +222,9 @@ describe('image occlusion residuals', () => {
   it('keeps non-shape Occlusion content identifiable for preservation', () => {
     expect(occlusionFieldRemainder(OCCLUSION)).toBe('');
     expect(occlusionFieldRemainder(`${OCCLUSION}remember the {{c9::aorta}}<br>`)).toBe('remember the {{c9::aorta}}');
+    // Internal line breaks and unparseable shape markup survive.
+    expect(occlusionFieldRemainder(`${OCCLUSION}remember<br>this<br>`)).toBe('remember<br>this');
+    expect(occlusionFieldRemainder('{{c1::image-occlusion:}}<br>')).toBe('{{c1::image-occlusion:}}');
   });
 
   it('an untagged field in a tagged IO type can be removed; tagged stock fields cannot', async () => {

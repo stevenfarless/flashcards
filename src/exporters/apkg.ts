@@ -504,14 +504,20 @@ function modelJson(nt: Notetype): Record<string, unknown> {
       // Image Occlusion fields carry tags (Occlusion 0, Image 1, Header 2,
       // Back Extra 3, Comments 4) and the first four cannot be deleted in
       // Anki; without them its mask editor does not recognise the type.
-      ...(stockKind === ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION
-        ? (() => {
-            // Tag follows field identity when stored; stock position
-            // is the fallback for types recognised by field pair.
-            const tag = nt.fieldTags ? (nt.fieldTags[i] ?? null) : i < 5 ? i : null;
-            return tag === null ? {} : { tag, preventDeletion: tag < 4 };
-          })()
-        : {}),
+      ...(() => {
+        // Tag follows field identity when stored; stock position is
+        // the fallback for IO types recognised by field pair. Tags
+        // are written for any tagged type (stock Cloze included).
+        const tag = nt.fieldTags
+          ? (nt.fieldTags[i] ?? null)
+          : stockKind === ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION && i < 5
+            ? i
+            : null;
+        if (tag === null) return {};
+        return stockKind === ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION
+          ? { tag, preventDeletion: tag < 4 }
+          : { tag };
+      })(),
     })),
     css: nt.css,
     // 6 = Image Occlusion; Anki keys its mask editor off this value.

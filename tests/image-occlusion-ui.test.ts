@@ -103,3 +103,44 @@ describe('image occlusion UI', () => {
     expect(root.textContent).toContain('Mask on card 1');
   });
 });
+
+describe('image occlusion missing image and polygon offset', () => {
+  let root: HTMLElement;
+  const tick = () => new Promise<void>((r) => setTimeout(r, 50));
+
+  beforeEach(async () => {
+    await col.wipe();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+  });
+
+  afterEach(() => {
+    render(null, root);
+    root.remove();
+  });
+
+  it('study view explains when the image is not on this device', async () => {
+    const card = renderCard(ioNt, FIELDS, 0, { tags: [], deck: '' });
+    render(h(CardView, { html: card.question, css: ioNt.css }), root);
+    await tick();
+    const shadow = root.querySelector('.card-host')!.shadowRoot!;
+    expect(shadow.querySelector('.io-missing')?.textContent).toContain('not on this device');
+  });
+
+  it('editor draws a moved polygon at its offset position', async () => {
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+    await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+    // Polygon drawn at .1,.1 then moved in Anki: left/top changed,
+    // points did not. The editor must show it at .3,.4, where the
+    // card covers it.
+    const occlusion = '{{c1::image-occlusion:polygon:left=.3:top=.4:points=.1,.1 .3,.1 .2,.25:oi=1}}<br>';
+    render(
+      h(ImageOcclusionEditor, { occlusion, image: '<img src="heart.png">', onChange: () => {} }),
+      root,
+    );
+    await tick();
+    const polygon = root.querySelector('polygon')!;
+    expect(polygon.getAttribute('points')).toBe('30.0000,40.0000 50.0000,40.0000 40.0000,55.0000');
+  });
+});

@@ -205,6 +205,8 @@ interface AnkiNotetype {
   sortField: number;
   /** Anki stock kind (6 = Image Occlusion), when the package records it. */
   originalStockKind?: number;
+  /** Anki field tags by position (Image Occlusion identity), when recorded. */
+  fieldTags?: (number | null)[];
 }
 
 interface AnkiDeck {
@@ -284,6 +286,9 @@ function readLegacy(db: Database): { notetypes: AnkiNotetype[]; decks: AnkiDeck[
     name: String(m.name ?? 'Imported'),
     cloze: m.type === 1,
     fields: [...(m.flds ?? [])].sort((a: Json, b: Json) => a.ord - b.ord).map((f: Json) => String(f.name)),
+    fieldTags: [...(m.flds ?? [])]
+      .sort((a: Json, b: Json) => a.ord - b.ord)
+      .map((f: Json) => (typeof f.tag === 'number' ? f.tag : null)),
     templates: [...(m.tmpls ?? [])]
       .sort((a: Json, b: Json) => a.ord - b.ord)
       .map((t: Json) => ({ name: String(t.name), qfmt: String(t.qfmt ?? ''), afmt: String(t.afmt ?? '') })),
@@ -330,7 +335,10 @@ function readModern(
 ): { notetypes: AnkiNotetype[]; decks: AnkiDeck[]; configs: ModernDeckConfig[]; crt: number } {
   const col = rows<{ crt: number }>(db, 'SELECT crt FROM col LIMIT 1')[0];
   if (!col) throw new Error('Not an Anki collection: col table is empty');
-  const fieldRows = rows<{ ntid: number; ord: number; name: string }>(db, 'SELECT ntid, ord, name FROM fields ORDER BY ntid, ord');
+  const fieldRows = rows<{ ntid: number; ord: number; name: string; config: Uint8Array | null }>(
+    db,
+    'SELECT ntid, ord, name, config FROM fields ORDER BY ntid, ord',
+  );
   const tmplRows = rows<{ ntid: number; ord: number; name: string; config: Uint8Array }>(
     db,
     'SELECT ntid, ord, name, config FROM templates ORDER BY ntid, ord',
@@ -345,6 +353,15 @@ function readModern(
       name: n.name,
       cloze: protoVarint(cfg, 1) === 1,
       fields: fieldRows.filter((f) => f.ntid === n.id).map((f) => f.name),
+      // Field.Config.tag (field 10): Image Occlusion field identity.
+      fieldTags: fieldRows
+        .filter((f) => f.ntid === n.id)
+        .map((f) => {
+          if (!f.config?.length) return null;
+          const cfg = readProtoStrict(f.config, `A field config of note type "${n.name}"`);
+          const tag = cfg.find((x) => x.field === 10 && x.wire === 0);
+          return tag ? (tag.value as number) : null;
+        }),
       templates: tmplRows
         .filter((t) => t.ntid === n.id)
         .map((t) => {
@@ -750,6 +767,8 @@ function notetypeDifferences(existing: Notetype, incoming: AnkiNotetype): string
   if (existing.css !== incoming.css) diffs.push('styling');
   if (existing.sortField !== sortField) diffs.push('sort field');
   if ((existing.originalStockKind ?? 0) !== (incoming.originalStockKind ?? 0)) diffs.push('stock kind');
+  const incomingTags = incoming.fieldTags?.some((t) => t !== null) ? incoming.fieldTags : undefined;
+  if (JSON.stringify(existing.fieldTags ?? null) !== JSON.stringify(incomingTags ?? null)) diffs.push('field tags');
   return diffs;
 }
 
@@ -1185,6 +1204,7 @@ export async function importApkg(
           css: a.css,
           sortField: a.sortField < a.fields.length ? a.sortField : 0,
           ...(a.originalStockKind ? { originalStockKind: a.originalStockKind } : {}),
+          ...(a.fieldTags?.some((t) => t !== null) ? { fieldTags: a.fieldTags } : {}),
           mod: now,
         };
         api.putNotetype(nt);

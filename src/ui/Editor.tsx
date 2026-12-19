@@ -5,7 +5,7 @@ import { clozeNumbers, renderCard } from '../core/template';
 import { CardView, sanitize } from './CardView';
 import { DEFAULT_DECK_ID } from '../core/collection';
 import { NT_BASIC } from '../core/notetypes';
-import { imageFieldSrc, isImageOcclusionNotetype, parseOcclusions } from '../core/imageOcclusion';
+import { imageFieldSrc, imageOcclusionFieldIndexes, isImageOcclusionNotetype, parseOcclusions } from '../core/imageOcclusion';
 import { ImageOcclusionEditor } from './ImageOcclusionEditor';
 
 function FieldEditor(props: {
@@ -138,8 +138,7 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   };
 
   const isIO = isImageOcclusionNotetype(nt);
-  const occlusionIdx = Math.max(0, nt.fields.findIndex((f) => f.toLowerCase() === 'occlusion'));
-  const imageIdx = Math.max(0, nt.fields.findIndex((f) => f.toLowerCase() === 'image'));
+  const { occlusion: occlusionIdx, image: imageIdx } = imageOcclusionFieldIndexes(nt);
 
   const save = () => {
     if (isIO) {

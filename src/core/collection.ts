@@ -4117,7 +4117,14 @@ export class Collection {
   }
 
   saveNotetype(nt: Notetype) {
-    this.transact('Edit note type', () => this.put('notetypes', { ...nt, mod: this.clock() }));
+    // Field tags stay aligned with fields when a field is added in
+    // the editor (new fields are untagged).
+    const fieldTags = nt.fieldTags
+      ? nt.fields.map((_, i) => nt.fieldTags?.[i] ?? null)
+      : undefined;
+    this.transact('Edit note type', () =>
+      this.put('notetypes', { ...nt, ...(fieldTags ? { fieldTags } : {}), mod: this.clock() }),
+    );
   }
 
   putNotetype(nt: Notetype) {
@@ -4140,8 +4147,10 @@ export class Collection {
     if (fieldIndex < 0 || fieldIndex >= nt.fields.length) throw new Error('Unknown field');
     if (nt.fields.length === 1) throw new Error('A note type needs at least one field');
     // Anki marks the first four Image Occlusion fields preventDeletion:
-    // removing one breaks the mask editor and card rendering.
-    if (isImageOcclusionNotetype(nt) && fieldIndex < 4) {
+    // removing one breaks the mask editor and card rendering. Identity
+    // follows the field tag when stored, else the stock position.
+    const ioTag = nt.fieldTags?.[fieldIndex] ?? (isImageOcclusionNotetype(nt) ? fieldIndex : null);
+    if (isImageOcclusionNotetype(nt) && ioTag !== null && ioTag < 4) {
       throw new Error(`The ${nt.fields[fieldIndex]} field cannot be removed from an Image Occlusion note type`);
     }
     const field = nt.fields[fieldIndex];
@@ -4152,6 +4161,7 @@ export class Collection {
         this.put('notetypes', {
           ...nt,
           fields: nt.fields.filter((_, i) => i !== fieldIndex),
+          ...(nt.fieldTags ? { fieldTags: nt.fieldTags.filter((_, i) => i !== fieldIndex) } : {}),
           templates: nt.templates.map((t) => ({
             ...t,
             qfmt: stripFieldReferences(t.qfmt, field, nt.fields),

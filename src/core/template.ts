@@ -142,12 +142,9 @@ export function clozeNumbers(text: string): number[] {
  */
 function renderOcclusionShape(shape: OcclusionShape, question: boolean, active: boolean): string {
   const cls = (question && active) || shape.ordinal === 0 ? 'cloze' : active ? 'cloze-highlight' : 'cloze-inactive';
-  const attrs: [string, string][] = [
-    ['data-ordinal', String(shape.ordinal)],
-    ['data-shape', shape.type],
-    ['data-left', String(shape.left)],
-    ['data-top', String(shape.top)],
-  ];
+  const attrs: [string, string][] = [['data-ordinal', String(shape.ordinal)]];
+  if (['rect', 'ellipse', 'polygon', 'text'].includes(shape.type)) attrs.push(['data-shape', shape.type]);
+  attrs.push(['data-left', String(shape.left)], ['data-top', String(shape.top)]);
   if (shape.angle) attrs.push(['data-angle', String(Math.round((shape.angle / 360) * 10000))]);
   if (shape.fill) attrs.push(['data-fill', shape.fill]);
   if (shape.type === 'rect') {

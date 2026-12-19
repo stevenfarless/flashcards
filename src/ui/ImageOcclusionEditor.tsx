@@ -15,15 +15,16 @@ function bounds(shape: OcclusionShape): { left: number; top: number; width: numb
     return { left: shape.left, top: shape.top, width: (shape.rx ?? 0) * 2, height: (shape.ry ?? 0) * 2 };
   }
   if (shape.type === 'polygon' && shape.points?.length) {
+    // Points are stored where first drawn; left/top is the current
+    // bounding-box origin, and rendering offsets points by
+    // left-minX (Anki semantics after a polygon is moved).
     const xs = shape.points.map((p) => p.x);
     const ys = shape.points.map((p) => p.y);
-    const minX = Math.min(...xs);
-    const minY = Math.min(...ys);
     return {
-      left: shape.left - minX + minX,
-      top: shape.top - minY + minY,
-      width: Math.max(...xs) - minX,
-      height: Math.max(...ys) - minY,
+      left: shape.left,
+      top: shape.top,
+      width: Math.max(...xs) - Math.min(...xs),
+      height: Math.max(...ys) - Math.min(...ys),
     };
   }
   return { left: shape.left, top: shape.top, width: shape.width ?? 0, height: shape.height ?? 0 };
@@ -33,11 +34,9 @@ function moveShape(shape: OcclusionShape, dx: number, dy: number): OcclusionShap
   const b = bounds(shape);
   const clampedDx = Math.min(Math.max(dx, -b.left), 1 - b.left - b.width);
   const clampedDy = Math.min(Math.max(dy, -b.top), 1 - b.top - b.height);
-  const moved = { ...shape, left: shape.left + clampedDx, top: shape.top + clampedDy };
-  if (shape.type === 'polygon' && shape.points) {
-    moved.points = shape.points.map((p) => ({ x: p.x + clampedDx, y: p.y + clampedDy }));
-  }
-  return moved;
+  // Polygons move by left/top alone; their points stay where drawn
+  // and rendering applies the offset, as in Anki.
+  return { ...shape, left: shape.left + clampedDx, top: shape.top + clampedDy };
 }
 
 type Drag =
@@ -90,12 +89,17 @@ export function ImageOcclusionEditor(props: {
     }
   }, [props.occlusion]);
 
-  const emit = (next: OcclusionShape[], nextHideAll: boolean, image = props.image) => {
-    const withMode = next.map((s) => ({ ...s, occludeInactive: nextHideAll }));
-    const serialized = serializeOcclusions(withMode);
+  // Emitting preserves each shape's own occludeInactive flag; only
+  // the mode toggle rewrites it, so mixed imported flags survive edits.
+  const emit = (next: OcclusionShape[], image = props.image) => {
+    const serialized = serializeOcclusions(next);
     emittedRef.current = serialized;
-    setShapes(withMode);
+    setShapes(next);
     props.onChange(serialized, image);
+  };
+  const setMode = (nextHideAll: boolean) => {
+    setHideAll(nextHideAll);
+    emit(shapesRef.current.map((s) => ({ ...s, occludeInactive: nextHideAll })));
   };
 
   const src = imageFieldSrc(props.image);
@@ -109,7 +113,14 @@ export function ImageOcclusionEditor(props: {
       setImageUrl(src);
       return;
     }
-    void col.getMedia(decodeURIComponent(src)).then((blob) => {
+    let mediaName = src;
+    try {
+      mediaName = decodeURIComponent(src);
+    } catch {
+      // A bare % in an imported filename is not valid encoding; the
+      // raw name is still the media key to try.
+    }
+    void col.getMedia(mediaName).then((blob) => {
       if (cancelled) return;
       if (!blob) {
         setImageMissing(true);
@@ -137,7 +148,7 @@ export function ImageOcclusionEditor(props: {
       toast('The image could not be saved on this device');
       return;
     }
-    emit(shapesRef.current, hideAllRef.current, `<img src="${name}">`);
+    emit(shapesRef.current, `<img src="${name}">`);
   };
 
   // Paste an image from the clipboard, as Anki's editor allows. Text
@@ -160,7 +171,7 @@ export function ImageOcclusionEditor(props: {
   };
 
   const onStagePointerDown = (e: PointerEvent) => {
-    if (!imageUrl || e.button > 0) return;
+    if (!imageUrl || e.button > 0 || dragRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.io-mask, .io-handle')) return;
     const point = stagePoint(e);
@@ -170,8 +181,9 @@ export function ImageOcclusionEditor(props: {
   };
 
   const onMaskPointerDown = (index: number) => (e: PointerEvent) => {
-    if (e.button > 0) return;
+    if (e.button > 0 || dragRef.current) return;
     e.stopPropagation();
+    stageRef.current?.focus();
     const point = stagePoint(e);
     dragRef.current = { kind: 'move', pointerId: e.pointerId, index, lastX: point.x, lastY: point.y };
     stageRef.current!.setPointerCapture(e.pointerId);
@@ -179,8 +191,9 @@ export function ImageOcclusionEditor(props: {
   };
 
   const onHandlePointerDown = (index: number) => (e: PointerEvent) => {
-    if (e.button > 0) return;
+    if (e.button > 0 || dragRef.current) return;
     e.stopPropagation();
+    stageRef.current?.focus();
     dragRef.current = { kind: 'resize', pointerId: e.pointerId, index };
     stageRef.current!.setPointerCapture(e.pointerId);
     setSelected(index);
@@ -209,7 +222,7 @@ export function ImageOcclusionEditor(props: {
       drag.lastY = point.y;
       if (dx || dy) {
         const next = shapesRef.current.map((s, i) => (i === drag.index ? moveShape(s, dx, dy) : s));
-        emit(next, hideAllRef.current);
+        emit(next);
       }
     } else {
       const next = shapesRef.current.map((s, i) => {
@@ -219,7 +232,7 @@ export function ImageOcclusionEditor(props: {
         }
         return { ...s, width: Math.max(0.01, point.x - s.left), height: Math.max(0.01, point.y - s.top) };
       });
-      emit(next, hideAllRef.current);
+      emit(next);
     }
   };
 
@@ -230,7 +243,7 @@ export function ImageOcclusionEditor(props: {
     if (drag.kind === 'draw' && draft && (draft.width ?? 0) >= 0.01 && (draft.height ?? 0) >= 0.01) {
       const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
       const next = [...shapesRef.current, { ...draft, ordinal }];
-      emit(next, hideAllRef.current);
+      emit(next);
       setSelected(next.length - 1);
     }
     setDraft(null);
@@ -253,17 +266,13 @@ export function ImageOcclusionEditor(props: {
       const [dx, dy] = moves[e.key];
       emit(
         shapesRef.current.map((s, i) => (i === selected ? moveShape(s, dx, dy) : s)),
-        hideAllRef.current,
       );
     }
   };
 
   const deleteSelected = () => {
     if (selected === null) return;
-    emit(
-      shapesRef.current.filter((_, i) => i !== selected),
-      hideAllRef.current,
-    );
+    emit(shapesRef.current.filter((_, i) => i !== selected));
     setSelected(null);
   };
 
@@ -271,7 +280,6 @@ export function ImageOcclusionEditor(props: {
     if (selected === null || ordinal < 1) return;
     emit(
       shapesRef.current.map((s, i) => (i === selected ? { ...s, ordinal } : s)),
-      hideAllRef.current,
     );
   };
 
@@ -317,7 +325,12 @@ export function ImageOcclusionEditor(props: {
             onPointerDown={onStagePointerDown}
             onPointerMove={onStagePointerMove}
             onPointerUp={onStagePointerUp}
-            onPointerCancel={onStagePointerUp}
+            onPointerCancel={() => {
+              // A cancelled gesture (scroll takeover, second touch)
+              // discards the draft instead of committing a mask.
+              dragRef.current = null;
+              setDraft(null);
+            }}
             onKeyDown={onStageKeyDown}
           >
             {imageUrl && <img src={imageUrl} alt="" draggable={false} />}
@@ -330,7 +343,12 @@ export function ImageOcclusionEditor(props: {
                   <svg key={i} class="io-polygon" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={label}>
                     <polygon
                       class={`io-mask-shape${i === selected ? ' selected' : ''}`}
-                      points={(shape.points ?? []).map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
+                      points={(shape.points ?? [])
+                        .map(
+                          (p) =>
+                            `${((p.x + shape.left - Math.min(...(shape.points ?? []).map((q) => q.x))) * 100).toFixed(4)},${((p.y + shape.top - Math.min(...(shape.points ?? []).map((q) => q.y))) * 100).toFixed(4)}`,
+                        )
+                        .join(' ')}
                       onPointerDown={onMaskPointerDown(i)}
                     />
                   </svg>
@@ -342,7 +360,17 @@ export function ImageOcclusionEditor(props: {
                   class={`io-mask${shape.type === 'ellipse' ? ' ellipse' : ''}${shape.type === 'text' ? ' text' : ''}${i === selected ? ' selected' : ''}`}
                   style={style}
                   role="button"
+                  tabIndex={0}
                   aria-label={label}
+                  aria-pressed={i === selected}
+                  onFocus={() => setSelected(i)}
+                  onKeyDown={(e: KeyboardEvent) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelected(i);
+                      stageRef.current?.focus();
+                    }
+                  }}
                   onPointerDown={onMaskPointerDown(i)}
                 >
                   {shape.type === 'text' ? (
@@ -369,10 +397,7 @@ export function ImageOcclusionEditor(props: {
                 type="button"
                 class={hideAll ? 'active' : ''}
                 aria-pressed={hideAll}
-                onClick={() => {
-                  setHideAll(true);
-                  emit(shapesRef.current, true);
-                }}
+                onClick={() => setMode(true)}
               >
                 Hide all, guess one
               </button>
@@ -380,10 +405,7 @@ export function ImageOcclusionEditor(props: {
                 type="button"
                 class={!hideAll ? 'active' : ''}
                 aria-pressed={!hideAll}
-                onClick={() => {
-                  setHideAll(false);
-                  emit(shapesRef.current, false);
-                }}
+                onClick={() => setMode(false)}
               >
                 Hide one, guess one
               </button>

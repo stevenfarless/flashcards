@@ -4,6 +4,7 @@ import { MemoryPersistence } from '../src/core/db';
 import {
   floatToDisplay,
   imageFieldSrc,
+  imageOcclusionFieldIndexes,
   isImageOcclusionNotetype,
   parseOcclusions,
   serializeOcclusions,
@@ -169,8 +170,37 @@ describe('image occlusion in the collection', () => {
     expect(note?.fields).toEqual(FIELDS);
     const nt = target.notetypes.get(note!.notetypeId)!;
     expect(nt.originalStockKind).toBe(6);
+    expect(nt.fieldTags).toEqual([0, 1, 2, 3, 4]);
     expect(isImageOcclusionNotetype(nt)).toBe(true);
     expect(target.cardsOfNote(note!.id).map((c) => c.ord).sort()).toEqual([0, 1, 2]);
   });
 });
 
+
+describe('image occlusion field identity and preservation', () => {
+  it('finds Occlusion/Image by tag when fields are renamed or reordered', () => {
+    expect(
+      imageOcclusionFieldIndexes({ fields: ['Masks', 'Picture', 'Header'], fieldTags: [0, 1, 2] }),
+    ).toEqual({ occlusion: 0, image: 1 });
+    expect(
+      imageOcclusionFieldIndexes({ fields: ['Picture', 'Masks'], fieldTags: [1, 0] }),
+    ).toEqual({ occlusion: 1, image: 0 });
+    // Renamed with no tags: distinct positional fallbacks, never both 0.
+    expect(imageOcclusionFieldIndexes({ fields: ['Masks', 'Picture'] })).toEqual({ occlusion: 0, image: 1 });
+    expect(
+      isImageOcclusionNotetype({ kind: 'cloze', fields: ['Masks', 'Picture'], fieldTags: [0, 1] }),
+    ).toBe(true);
+  });
+
+  it('preserves unknown shape types and unknown properties through an edit round-trip', () => {
+    const field =
+      '{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:future=xyz:oi=1}}<br>' +
+      '{{c2::image-occlusion:star:left=.5:top=.5:points=.5,.5:oi=1}}<br>';
+    const shapes = parseOcclusions(field);
+    expect(shapes).toHaveLength(2);
+    expect(serializeOcclusions(shapes)).toBe(field);
+    // Moving the unknown shape updates left/top and keeps the rest.
+    const moved = shapes.map((shape, i) => (i === 1 ? { ...shape, left: 0.6 } : shape));
+    expect(serializeOcclusions(moved)).toContain('image-occlusion:star:left=.6:top=.5:points=.5,.5:oi=1');
+  });
+});

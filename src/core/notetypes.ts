@@ -176,6 +176,7 @@ export function builtinNotetypes(now: number): Notetype[] {
       css: IMAGE_OCCLUSION_CSS,
       sortField: 0,
       originalStockKind: ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION,
+      fieldTags: [0, 1, 2, 3, 4],
       mod: now,
     },
   ];

@@ -43,6 +43,7 @@ const BASE_CSS = `
 .card #image-occlusion-container img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; max-width: unset; max-height: unset; }
 .card #image-occlusion-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
 .card button#toggle { margin: .6em auto; padding: .5em 1.1em; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
+.card .io-missing { padding: 18px 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; opacity: .8; }
 `;
 
 const OVERRIDES_LIGHT = `.card { background: transparent !important; }`;
@@ -218,6 +219,32 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
   const shapes = maskShapes(card);
   let masksHidden = false;
   let lastWidth = 0;
+  let missingShown = false;
+  // Media is local-only, so a synced note's image may not be on this
+  // device. Say so instead of collapsing to a blank gap with no masks.
+  const showMissing = () => {
+    if (missingShown) return;
+    missingShown = true;
+    img.style.display = 'none';
+    canvas!.style.display = 'none';
+    container.style.width = '';
+    container.style.height = '';
+    const note = document.createElement('div');
+    note.className = 'io-missing';
+    note.textContent =
+      "This note's image is not on this device, so its masks cannot be shown. Images do not sync; import the package here or choose the image again in the editor.";
+    container.appendChild(note);
+  };
+  const initialSrc = img.getAttribute('src') ?? '';
+  if (initialSrc && !/^(https?:|data:|blob:)/i.test(initialSrc)) {
+    let mediaName = initialSrc;
+    try {
+      mediaName = decodeURIComponent(initialSrc);
+    } catch {
+      // Bare % in an imported filename; try the raw name.
+    }
+    if (!col.mediaNames.has(mediaName)) showMissing();
+  }
 
   const draw = () => {
     if (!img.naturalWidth || !img.naturalHeight) return;
@@ -261,7 +288,13 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
   };
 
   const onLoad = () => draw();
+  const onError = () => {
+    // The initial relative filename 404s before the media swap; only
+    // a failed blob/data/http source means the image is really absent.
+    if (/^(https?:|data:|blob:)/i.test(img.getAttribute('src') ?? '')) showMissing();
+  };
   img.addEventListener('load', onLoad);
+  img.addEventListener('error', onError);
   if (img.complete) draw();
 
   const toggle = card.querySelector<HTMLButtonElement>('button#toggle');
@@ -290,6 +323,7 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
   observer?.observe(host);
   return () => {
     img.removeEventListener('load', onLoad);
+    img.removeEventListener('error', onError);
     observer?.disconnect();
   };
 }
@@ -432,7 +466,12 @@ export function CardView(props: {
     media.forEach((m) => {
       const src = m.getAttribute('src') ?? '';
       if (/^(https?:|data:|blob:)/i.test(src)) return;
-      const name = decodeURIComponent(src);
+      let name = src;
+      try {
+        name = decodeURIComponent(src);
+      } catch {
+        // Bare % in an imported filename; try the raw name.
+      }
       void mediaUrl(name).then((url) => {
         if (!cancelled && url) m.setAttribute('src', url);
       });

@@ -169,18 +169,15 @@ export function CardView(props: {
       button.type = 'button';
       button.className = 'tts-btn';
       button.setAttribute('aria-label', spec.lang ? `Listen (${spec.lang})` : 'Listen');
-      button.setAttribute('aria-pressed', 'false');
       button.innerHTML =
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
       button.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
         button.classList.add('speaking');
-        button.setAttribute('aria-pressed', 'true');
         const stop = () => {
           button.classList.remove('speaking');
-          button.setAttribute('aria-pressed', 'false');
-        };
+            };
         if (!speakTts([spec], stop)) stop();
       });
       button.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -192,11 +189,13 @@ export function CardView(props: {
       const fill = () => {
         const voices = availableVoices();
         list.textContent = voices.length
-          ? voices.map((v) => `${v.name} (${v.lang.replace('-', '_')})`).join('\n')
+          ? voices.map((v) => `${v.name} (${v.lang.replace(/-/g, '_')})`).join('\n')
           : 'No text-to-speech voices are available in this browser.';
       };
       fill();
-      if (!availableVoices().length) onVoicesReady(fill);
+      // Chrome reports voices asynchronously; refill when they arrive,
+      // unless this card has already been replaced.
+      if (!availableVoices().length) onVoicesReady(() => list.isConnected && fill());
       slotEl.replaceWith(list);
     });
     root.querySelectorAll('a[href]').forEach((a) => {

@@ -81,7 +81,7 @@ export interface TtsSpec {
   text: string;
   /** BCP 47 language tag (`en-US`), or '' for the browser default. */
   lang: string;
-  /** Preferred voice names, in order, as written in the template. */
+  /** Preferred voice names, in order (matched case-insensitively). */
   voices: string[];
   /** Speech rate multiplier (`speed=`), when the template sets one. */
   speed?: number;
@@ -280,11 +280,18 @@ function renderNodes(nodes: Node[], ctx: RenderContext, question: boolean): stri
       // the sentence with deletions filled in) after it. Renders the
       // slot the card view turns into a speaker button; an empty field
       // renders nothing, as there is nothing to speak.
-      if (n.filters[0] === 'tts' || n.filters[0]?.startsWith('tts ')) {
+      if (n.filters[0] === 'tts' || /^tts\s/.test(n.filters[0] ?? '')) {
         const rest = n.filters.slice(1);
+        const ruby = rest.find((f) => f === 'furigana' || f === 'kanji' || f === 'kana');
         const spoken = rest.includes('cloze-only')
           ? ttsText(extractClozeForTyping(v, ctx.clozeOrd ?? 1))
-          : ttsText(rest.includes('cloze') ? renderCloze(v, ctx.clozeOrd ?? 1, false) : v);
+          : ttsText(
+              rest.includes('cloze')
+                ? renderCloze(v, ctx.clozeOrd ?? 1, false)
+                : ruby
+                  ? furigana(v, ruby)
+                  : v,
+            );
         if (spoken) {
           const spec: TtsSpec = { text: spoken, ...parseTtsArgs(n.filters[0].slice(3)) };
           out += ttsSlot(ctx.onTts?.(spec) ?? -1);

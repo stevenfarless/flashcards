@@ -243,6 +243,38 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     speak();
   }, [speak]);
 
+  /**
+   * Speaks template TTS for a face, sequenced after any recorded audio
+   * on that face instead of over it: Anki plays a side's audio and TTS
+   * through one queue. If the recording is not actually playing
+   * (missing media, autoplay blocked, already finished), speech starts
+   * immediately. The card check keeps a late `ended` from speaking the
+   * previous card's text after advancing.
+   */
+  const speakAfterAudio = useCallback(
+    (specs: typeof questionTts, face: 0 | 1) => {
+      if (!specs.length) return;
+      const hosts = cardRef.current?.querySelectorAll('.card-host');
+      const host = hosts?.[face] as HTMLElement | undefined;
+      const audio = host?.shadowRoot?.querySelector('audio');
+      if (!audio || audio.paused || audio.ended) {
+        speakTts(specs);
+        return;
+      }
+      const cardId = cur()?.id;
+      const go = () => {
+        audio.removeEventListener('ended', go);
+        audio.removeEventListener('error', go);
+        if (cur()?.id === cardId) speakTts(specs);
+      };
+      audio.addEventListener('ended', go);
+      audio.addEventListener('error', go);
+    },
+    // cur/questionTts are read fresh through refs and the current render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rendered],
+  );
+
   // Autoplay the spoken word, only when the Settings switch is on, the
   // card is Spanish with no recorded audio, and the tour is not running.
   // The 450ms delay lets the card settle after the flip-in.
@@ -270,7 +302,8 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     if (tourStep !== null || !col.settings.autoplayAudio || !rendered) return;
     const specs = (showAnswer ? rendered.answerTts : rendered.questionTts).map((i) => rendered.tts[i]);
     if (!specs.length) return;
-    const t = setTimeout(() => speakTts(specs), 450);
+    const face = showAnswer ? 1 : 0;
+    const t = setTimeout(() => speakAfterAudio(specs, face as 0 | 1), 450);
     return () => clearTimeout(t);
     // ttsAutoplayKey names the card, side, and tags; rendered/showAnswer
     // are read through it so typing in a type-answer box (which
@@ -432,9 +465,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     edit: () => card && setOverlay({ kind: 'edit', card }),
     info: () => card && setOverlay({ kind: 'info', card }),
     replay: () => {
-      if (replayAudio(cardRef.current, showRef.current ? 1 : 0)) return;
+      const face = showRef.current ? 1 : 0;
+      replayAudio(cardRef.current, face);
       const specs = showRef.current ? [...questionTts, ...answerTts] : questionTts;
-      if (specs.length) speakTts(specs);
+      speakAfterAudio(specs, face as 0 | 1);
     },
     deleteNote: async () => {
       if (!card) return;

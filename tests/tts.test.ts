@@ -271,6 +271,48 @@ describe('study screen text-to-speech', () => {
     expect(host.shadowRoot?.textContent).toContain('Buenos días');
   });
 
+  it('autoplays after recorded audio ends, not over it, and replay includes TTS', async () => {
+    const { speak, FakeUtterance } = stubSpeech();
+    col.saveSettings({ autoplayAudio: true });
+    const nt = col.createNotetype('Audio plus TTS');
+    col.saveNotetype({
+      ...nt,
+      templates: [
+        {
+          name: 'Card 1',
+          qfmt: '{{Front}} [sound:word.mp3]<br>{{tts es_ES:Back}}',
+          afmt: '{{FrontSide}}<hr id=answer>{{Back}}',
+        },
+      ],
+    });
+    const deck = col.getOrCreateDeck('Audio TTS deck');
+    col.addNote(nt.id, ['hola', 'Buenos días'], [], deck.id);
+    render(h(Study, { deckId: deck.id }), root);
+    await tick();
+    await tick();
+
+    const host = root.querySelector('.card-front .card-host') as HTMLElement;
+    const audio = host.shadowRoot?.querySelector('audio') as HTMLAudioElement;
+    expect(audio, 'recorded audio element').not.toBeNull();
+    // Pretend the recording is playing when the autoplay delay elapses.
+    Object.defineProperty(audio, 'paused', { value: false, configurable: true });
+    Object.defineProperty(audio, 'ended', { value: false, configurable: true });
+    await new Promise<void>((r) => setTimeout(r, 600));
+    expect(speak).not.toHaveBeenCalled();
+
+    audio.dispatchEvent(new window.Event('ended'));
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect((speak.mock.calls[0][0] as InstanceType<typeof FakeUtterance>).text).toBe('Buenos días');
+
+    // Replay (R) replays the recording and then the TTS, not just audio.
+    Object.defineProperty(audio, 'paused', { value: true, configurable: true });
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(2);
+    expect((speak.mock.calls[1][0] as InstanceType<typeof FakeUtterance>).text).toBe('Buenos días');
+  });
+
   it('lists voices for {{tts-voices:}} in a preview', async () => {
     stubSpeech();
     vi.stubGlobal('speechSynthesis', {

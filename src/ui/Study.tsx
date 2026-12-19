@@ -3,7 +3,8 @@ import { col, navigate, toast, useCol } from './state';
 import { isQuotaError } from '../core/storage';
 import { type Card, CardState, FLAG_COLORS, FLAG_NAMES, type GestureAction, type Rating } from '../core/types';
 import type { NextCard, StudySession } from '../core/collection';
-import { renderCard } from '../core/template';
+import { renderCard, TYPEANS_SLOT } from '../core/template';
+import { compareTypeAnswer } from '../core/typeanswer';
 import { formatInterval, dayStart } from '../core/time';
 import { CardView, replayAudio } from './CardView';
 import { actionSheet, choose, confirm, Icon, prompt } from './components';
@@ -24,6 +25,19 @@ function textOf(html: string): string {
   const div = document.createElement('div');
   div.innerHTML = html.replace(/\[sound:[^\]]+\]/g, ' ');
   return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * True when an event started on an interactive element inside the card.
+ * The type-answer input lives in CardView's shadow root, so e.target is
+ * retargeted to the host div; composedPath() still names the real node.
+ */
+function eventInInteractive(
+  e: Event,
+  selector = 'a, audio, details, summary, button, input, textarea, select, [contenteditable]',
+): boolean {
+  const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+  return path.some((n) => n instanceof Element && n.matches(selector));
 }
 
 function buzz(pattern: number | number[]) {
@@ -101,7 +115,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
 
   const card = next.kind === 'card' ? col.cards.get(next.card.id) ?? next.card : null;
 
+  // Type-in-the-answer text for the shown card; cleared whenever a
+  // (possibly identical) card is shown again.
+  const [typed, setTyped] = useState('');
   const advance = useCallback(() => {
+    setTyped('');
     setNext(col.nextCard(session));
     setShowAnswer(false);
     shownAt.current = Date.now();
@@ -148,6 +166,19 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     const d = col.decks.get(card.odid ?? card.deckId);
     return renderCard(nt, note.fields, card.ord, { tags: note.tags, deck: d?.name ?? '' });
   }, [card?.id, note?.mod, nt?.mod, card?.ord]);
+
+  // On reveal, every {{type:…}} slot on the answer side (its own, or
+  // the question's carried in via {{FrontSide}}) becomes the comparison.
+  const answerHtml = useMemo(() => {
+    if (!rendered) return '';
+    if (!showAnswer || !rendered.typeAnswer) return rendered.answer;
+    const spec = rendered.typeAnswer;
+    const comparison = compareTypeAnswer(spec.expected, typed, {
+      combining: spec.combining,
+      ignoreCase: spec.ignoreCase,
+    });
+    return rendered.answer.split(TYPEANS_SLOT).join(comparison);
+  }, [rendered, showAnswer, typed]);
 
   const previews = useMemo(() => (card ? col.previews(card) : null), [card?.id, card?.mod, showAnswer]);
   const counts = col.counts(deckId, session);
@@ -278,6 +309,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       }
     }
     if (entry.cardId && col.cards.has(entry.cardId)) {
+      setTyped('');
       setNext({ kind: 'card', card: col.cards.get(entry.cardId)!, queue: 'review' });
       setShowAnswer(false);
       shownAt.current = Date.now();
@@ -462,8 +494,9 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     const onKey = (e: KeyboardEvent) => {
       if (tourStepRef.current !== null) return;
       if (overlay || document.querySelector('.backdrop')) return;
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      // Typing in the type-answer box (shadow DOM: e.target is the host)
+      // must not trigger flip/grade shortcuts.
+      if (eventInInteractive(e, 'input, textarea, select, [contenteditable]')) return;
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && /^[0-7]$/.test(k)) {
         e.preventDefault();
@@ -521,8 +554,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   const onPointerDown = (e: PointerEvent) => {
     if (exitingRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target?.closest?.('a, audio, details, summary, button, input')) return;
+    if (eventInInteractive(e)) return;
     dragRef.current = { x: e.clientX, y: e.clientY, t: Date.now(), active: false };
     try {
       (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -547,8 +579,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     dragRef.current = null;
     setDrag(null);
     if (!d || !card || exitingRef.current) return;
-    const target = e.target as HTMLElement;
-    if (target?.closest?.('a, audio, details, summary, button, input')) return;
+    if (eventInInteractive(e)) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     const horiz = Math.abs(dx) > SWIPE_GRADE_PX && Math.abs(dx) >= Math.abs(dy);
@@ -696,6 +727,9 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                 setDrag(null);
               }}
               onKeyDown={(e: KeyboardEvent) => {
+                // Space/Enter typed into the answer box are text (Enter
+                // submits from the input itself), not a flip.
+                if (eventInInteractive(e, 'input, textarea, select, [contenteditable]')) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   e.stopPropagation();
@@ -729,6 +763,16 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     // effect dep in CardView), so the word plays once for the
                     // real study session.
                     autoplay={tourStep === null}
+                    typeAnswer={
+                      rendered.typeAnswer
+                        ? {
+                            value: typed,
+                            disabled: showAnswer || tourStep !== null,
+                            onInput: setTyped,
+                            onSubmit: reveal,
+                          }
+                        : undefined
+                    }
                   />
                   {showListen && (
                     <button
@@ -749,7 +793,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                 </div>
                 <div class="card-face back-face">
                   <CardView
-                    html={rendered.answer}
+                    html={answerHtml}
                     css={nt.css}
                     className={`card${card.ord + 1}`}
                     audioControls={false}

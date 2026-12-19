@@ -90,6 +90,10 @@ links starter decks if you're starting from scratch, including a free
 - Cloze deletions (`{{c1::text::hint}}`), Anki templates (`{{Field}}`, `{{FrontSide}}`,
   conditionals, `cloze:`, `hint:`, `text:`, `furigana:`), and note type CSS isolated in a
   shadow DOM.
+- Type-in-the-answer cards (`{{type:Field}}`, including `type:nc:` to ignore diacritics,
+  `type:ci:` to ignore case, and `{{type:cloze:Text}}` on cloze types): type on the
+  question side, Enter or Show answer reveals Anki's character comparison
+  (`typeGood`/`typeBad`/`typeMissed`). Grading stays manual, as in Anki.
 - Images and `[sound:…]` audio from imported packages.
 
 **Browse and edit**
@@ -220,8 +224,8 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 
 - Sync with AnkiWeb is not implemented.
 - Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
-- Image occlusion, type-in-the-answer comparison, TTS, LaTeX/MathJax rendering, and card
-  JavaScript (scripts are stripped for safety).
+- Image occlusion, TTS, LaTeX/MathJax rendering, and card JavaScript (scripts are
+  stripped for safety).
 - Nested cloze deletions.
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.

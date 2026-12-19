@@ -311,9 +311,9 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
         {previewHtml && (
           <div class="group" style="padding:0">
             <div class="group-title" style="margin:10px 16px 0">Front</div>
-            <CardView html={previewHtml.question} css={nt.css} />
+            <CardView html={previewHtml.question} tts={previewHtml.tts} css={nt.css} />
             <div class="group-title" style="margin:10px 16px 0">Back</div>
-            <CardView html={previewHtml.answer} css={nt.css} />
+            <CardView html={previewHtml.answer} tts={previewHtml.tts} css={nt.css} />
           </div>
         )}
 

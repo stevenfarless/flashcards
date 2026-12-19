@@ -105,9 +105,14 @@ work touches terms; scheduler terms first (#87).
   types have a single template; their cards differ by cloze number.
 - **Note-type deletion**: deleting a note type deletes every note of
   the type and their cards, as in Anki; the confirmation states the
-  exact counts. Cards record delete events and the notes, cards, and
+  exact counts, including notes held only in a pending deck delete's
+  Undo snapshot, which are purged from that snapshot so Undo cannot
+  resurrect them. Cards record delete events and the notes, cards, and
   note type record journal as tombstoned removals, so a second device
-  converges. Built-in types (Basic, Cloze, and friends) cannot be
+  converges. A note created on another device while the type was being
+  deleted is deleted by cascade when that device pulls the note-type
+  tombstone, with journaled cleanup that removes its server docs on
+  the next push. Built-in types (Basic, Cloze, and friends) cannot be
   deleted: they are seeded defaults re-added on load when missing.
   The last remaining note type cannot be deleted either. Not undoable;
   earlier undo history is cleared.

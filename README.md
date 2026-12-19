@@ -98,12 +98,14 @@ links starter decks if you're starting from scratch, including a free
   `note:`, `card:`, `nid:`, `cid:`, `re:`, `w:`, `field:value`, wildcards, `or`, `-`, parentheses.
 - Sort by date added, due, sort field, interval, ease, reviews, lapses or modified. Toggle
   between a cards view and a notes view.
-- Bulk actions: suspend, bury, flag, change deck, add / remove tags, mark, set due date (also as
-  a range), reposition, forget, delete, export, and creating a filtered deck from the selection.
+- Bulk actions: suspend, bury, flag, change deck, change note type, add / remove tags, mark, set
+  due date (also as a range), reposition, forget, delete, export, and creating a filtered deck
+  from the selection.
 - Add and edit notes with Basic, Basic (and reversed card), Cloze, or any imported note type,
   with a cloze button, a tag input with autocomplete and a live preview.
 - Tags screen: rename (child tags are renamed too) and delete.
-- Note type editor: rename and add fields, edit templates and CSS, add card types, clone.
+- Note type editor: rename, add and remove fields, edit templates and CSS, add and remove card
+  types, clone, and delete note types (with their notes and cards).
 
 **Decks**
 - Deleting a deck shows an Undo button for a few seconds. Nothing is

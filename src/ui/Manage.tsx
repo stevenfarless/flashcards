@@ -239,13 +239,15 @@ export function NotetypeEditor({ id }: { id: number }) {
             onClick={async () => {
               if (col.notetypes.size === 1) return toast('The last note type cannot be deleted');
               if (isBuiltinNotetype(nt)) return toast('Built-in note types cannot be deleted');
-              const noteIds = new Set([...col.notes.values()].filter((n) => n.notetypeId === id).map((n) => n.id));
-              const cards = [...col.cards.values()].filter((c) => noteIds.has(c.noteId)).length;
+              // Core counts include notes held only in a pending deck
+              // delete's Undo snapshot, so the confirmation cannot
+              // undercount what the deletion destroys.
+              const counts = col.notetypeDeletionCounts(id);
               const ok = await confirm(
                 `Delete “${nt.name}”?`,
-                noteIds.size === 0
+                counts.notes === 0
                   ? 'This note type is not used by any notes. It will be permanently deleted. This cannot be undone.'
-                  : `${noteIds.size} note(s) and ${cards} card(s) using this note type will be permanently deleted, including their scheduling. To keep the notes, change their note type first. This cannot be undone.`,
+                  : `${counts.notes} note(s) and ${counts.cards} card(s) using this note type will be permanently deleted, including their scheduling. To keep the notes, change their note type first. This cannot be undone.`,
                 'Delete',
                 true,
               );

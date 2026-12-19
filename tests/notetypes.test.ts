@@ -585,6 +585,179 @@ describe('deleting a note type (#45)', () => {
     expect(other.syncJournal.size).toBe(0);
   });
 
+  it('deletes notes held in a pending deck delete, so Undo cannot resurrect them', async () => {
+    const { col } = await setup();
+    const deck = col.getOrCreateDeck('Words');
+    const nt = col.createNotetype('Vocabulary');
+    const inDeck = col.addNote(nt.id, ['hola', 'hello'], [], deck.id);
+    const elsewhere = col.addNote(nt.id, ['adios', 'bye'], [], DEFAULT_DECK_ID);
+    const basic = [...col.notetypes.values()].find((t) => t.name === 'Basic')!;
+    const survivor = col.addNote(basic.id, ['x', 'y'], [], deck.id);
+    const inDeckCards = col.cardsOfNote(inDeck.id);
+    const survivorCards = col.cardsOfNote(survivor.id);
+
+    // The deck delete is inside its Undo window: its notes and cards are
+    // out of the live maps, held only in the pending snapshot.
+    expect(col.beginDeckDelete(deck.id)).toBe(true);
+    expect(col.notes.has(inDeck.id)).toBe(false);
+    // The confirmation counts include the snapshot note and card.
+    expect(col.notetypeDeletionCounts(nt.id)).toEqual({ notes: 2, cards: 2 });
+    col.syncJournal.clear();
+
+    const summary = col.deleteNotetype(nt.id);
+
+    expect(summary).toEqual({ notes: 2, cards: 2 });
+    expect(col.notetypes.has(nt.id)).toBe(false);
+    expect(col.notes.has(elsewhere.id)).toBe(false);
+    // The snapshot records get the same journaled cleanup as live ones.
+    for (const card of inDeckCards) {
+      expect(
+        [...col.events.values()].some((e) => e.cardUid === card.uid && e.manual?.action === 'delete'),
+      ).toBe(true);
+      expect(col.syncJournal.has(`cards:${card.id}`)).toBe(true);
+      expect(col.peekDeletedUid('cards', card.id)).toBe(card.uid);
+    }
+    expect(col.syncJournal.has(`notes:${inDeck.id}`)).toBe(true);
+    expect(col.peekDeletedUid('notes', inDeck.id)).toBe(inDeck.uid);
+
+    // Undoing the deck delete restores the deck and the other type's
+    // note, but not the deleted type's note or card: no orphan pointing
+    // at a type that no longer exists.
+    expect(col.cancelDeckDelete(deck.id)).toBe(true);
+    expect(col.decks.has(deck.id)).toBe(true);
+    expect(col.notes.has(survivor.id)).toBe(true);
+    for (const card of survivorCards) expect(col.cards.has(card.id)).toBe(true);
+    expect(col.notes.has(inDeck.id)).toBe(false);
+    for (const card of inDeckCards) expect(col.cards.has(card.id)).toBe(false);
+    for (const note of col.notes.values()) expect(col.notetypes.has(note.notetypeId)).toBe(true);
+  });
+
+  it('finalizing a pending deck delete after note-type deletion records no second delete event', async () => {
+    const { col } = await setup();
+    const deck = col.getOrCreateDeck('Words');
+    const nt = col.createNotetype('Vocabulary');
+    const inDeck = col.addNote(nt.id, ['hola', 'hello'], [], deck.id);
+    const basic = [...col.notetypes.values()].find((t) => t.name === 'Basic')!;
+    const survivor = col.addNote(basic.id, ['x', 'y'], [], deck.id);
+    const inDeckCards = col.cardsOfNote(inDeck.id);
+    const survivorCards = col.cardsOfNote(survivor.id);
+
+    expect(col.beginDeckDelete(deck.id)).toBe(true);
+    col.deleteNotetype(nt.id);
+    expect(col.finalizeDeckDelete(deck.id)).toBe(true);
+
+    expect(col.decks.has(deck.id)).toBe(false);
+    const deleteEvents = [...col.events.values()].filter((e) => e.manual?.action === 'delete');
+    for (const card of [...inDeckCards, ...survivorCards]) {
+      expect(deleteEvents.filter((e) => e.cardUid === card.uid)).toHaveLength(1);
+    }
+    expect(col.notes.has(inDeck.id)).toBe(false);
+    expect(col.notes.has(survivor.id)).toBe(false);
+  });
+
+  it('cascades on a pulled note-type tombstone to a concurrently created note, with journaled cleanup', async () => {
+    // Device A holds the type; device B holds the same type record.
+    const { col: a } = await setup();
+    const nt = a.createNotetype('Vocabulary');
+    const b = new Collection(new MemoryPersistence());
+    b.clock = () => T0;
+    await b.load();
+    b.bulk('seed', (api) => {
+      api.putNotetype(structuredClone(a.notetypes.get(nt.id)!));
+    });
+    b.syncJournal.clear();
+
+    // B creates a note of the type offline while A deletes the type.
+    // Push-before-pull: B's note/card docs reach the server first, so
+    // A's deletion never saw them and no tombstones exist for them.
+    const note = b.addNote(nt.id, ['hola', 'hello'], [], DEFAULT_DECK_ID);
+    const cards = b.cardsOfNote(note.id);
+    const pushedNote = structuredClone(b.notes.get(note.id)!);
+    const pushedCards = cards.map((c) => structuredClone(c));
+    b.syncJournal.clear();
+
+    a.deleteNotetype(nt.id);
+    const notetypeUid = a.peekDeletedUid('notetypes', nt.id)!;
+
+    // B pulls the note-type tombstone: the orphan note and card are
+    // deleted locally, with delete events and journaled tombstoned
+    // removals so B's next push removes their server docs.
+    b.beginRemoteApply();
+    try {
+      expect(b.applyTombstone({ store: 'notetypes', uid: notetypeUid, deletedAt: T0 })).toBe(true);
+    } finally {
+      b.endRemoteApply();
+    }
+    expect(b.notetypes.has(nt.id)).toBe(false);
+    expect(b.notes.has(note.id)).toBe(false);
+    for (const card of cards) {
+      expect(b.cards.has(card.id)).toBe(false);
+      const deleteEvent = [...b.events.values()].find(
+        (e) => e.cardUid === card.uid && e.manual?.action === 'delete',
+      );
+      expect(deleteEvent?.delivery).toBe('pending');
+      expect(b.syncJournal.has(`cards:${card.id}`)).toBe(true);
+      expect(b.peekDeletedUid('cards', card.id)).toBe(card.uid);
+      expect(b.pendingChanges(10)).toContainEqual(
+        expect.objectContaining({ store: 'cards', id: String(card.id), data: null }),
+      );
+    }
+    expect(b.syncJournal.has(`notes:${note.id}`)).toBe(true);
+    expect(b.peekDeletedUid('notes', note.id)).toBe(note.uid);
+    // The note-type tombstone itself is not journaled for re-push.
+    expect(b.syncJournal.has(`notetypes:${nt.id}`)).toBe(false);
+
+    // A pulls B's already-pushed note/card docs (orphans there until
+    // the cleanup lands), then B's cleanup tombstones: A converges.
+    a.beginRemoteApply();
+    try {
+      expect(a.applyFirestoreRecord('notes', pushedNote as unknown as Record<string, unknown>)).toBe(true);
+      for (const card of pushedCards) {
+        expect(a.applyFirestoreRecord('cards', card as unknown as Record<string, unknown>)).toBe(true);
+      }
+      expect(a.notes.has(note.id)).toBe(true);
+      for (const card of cards) {
+        expect(a.applyTombstone({ store: 'cards', uid: card.uid, deletedAt: T0 })).toBe(true);
+      }
+      expect(a.applyTombstone({ store: 'notes', uid: note.uid, deletedAt: T0 })).toBe(true);
+    } finally {
+      a.endRemoteApply();
+    }
+    expect(a.notes.has(note.id)).toBe(false);
+    for (const card of cards) expect(a.cards.has(card.id)).toBe(false);
+    for (const n of a.notes.values()) expect(a.notetypes.has(n.notetypeId)).toBe(true);
+  });
+
+  it('cascades in the snapshot guard when the type is absent but its note is still live', async () => {
+    const { col } = await setup();
+    const nt = col.createNotetype('Vocabulary');
+    const note = col.addNote(nt.id, ['hola', 'hello'], [], DEFAULT_DECK_ID);
+    const cards = col.cardsOfNote(note.id);
+    col.syncJournal.clear();
+
+    // The type was deleted and its tombstone compacted while this
+    // device was offline; the concurrently created note is still in
+    // the live snapshot.
+    const live = new Map<string, Set<string>>([
+      ['notetypes', new Set([...col.notetypes.values()].filter((t) => t.id !== nt.id).map((t) => t.uid))],
+      ['notes', new Set([note.uid])],
+      ['cards', new Set(cards.map((c) => c.uid))],
+    ]);
+    col.applySnapshotGuard(live, new Set());
+
+    expect(col.notetypes.has(nt.id)).toBe(false);
+    expect(col.notes.has(note.id)).toBe(false);
+    for (const card of cards) {
+      expect(col.cards.has(card.id)).toBe(false);
+      expect(col.syncJournal.has(`cards:${card.id}`)).toBe(true);
+      expect(col.peekDeletedUid('cards', card.id)).toBe(card.uid);
+    }
+    expect(col.syncJournal.has(`notes:${note.id}`)).toBe(true);
+    expect(col.peekDeletedUid('notes', note.id)).toBe(note.uid);
+    // The guard-removed type itself is never re-pushed.
+    expect(col.syncJournal.has(`notetypes:${nt.id}`)).toBe(false);
+  });
+
   it('refuses built-in types, the last remaining type, and unknown types', async () => {
     const { col } = await setup();
     expect(() => col.deleteNotetype(999999)).toThrow('Unknown note type');

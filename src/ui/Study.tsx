@@ -119,13 +119,25 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // Type-in-the-answer text for the shown card; cleared whenever a
   // (possibly identical) card is shown again.
   const [typed, setTyped] = useState('');
+  // Template TTS waiting for a recording to end (see speakAfterAudio).
+  // Tracked so reveal/advance/replay can drop it instead of letting a
+  // late `ended` speak the wrong side's text or stack listeners.
+  const pendingTtsRef = useRef<{ audio: HTMLAudioElement; go: () => void } | null>(null);
+  const cancelPendingTts = useCallback(() => {
+    const pending = pendingTtsRef.current;
+    if (!pending) return;
+    pending.audio.removeEventListener('ended', pending.go);
+    pending.audio.removeEventListener('error', pending.go);
+    pendingTtsRef.current = null;
+  }, []);
   const advance = useCallback(() => {
     cancelSpeech();
+    cancelPendingTts();
     setTyped('');
     setNext(col.nextCard(session));
     setShowAnswer(false);
     shownAt.current = Date.now();
-  }, [session]);
+  }, [session, cancelPendingTts]);
 
   // Re-check when waiting for learning cards.
   useEffect(() => {
@@ -261,18 +273,20 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
         speakTts(specs);
         return;
       }
+      cancelPendingTts();
       const cardId = cur()?.id;
       const go = () => {
-        audio.removeEventListener('ended', go);
-        audio.removeEventListener('error', go);
-        if (cur()?.id === cardId) speakTts(specs);
+        cancelPendingTts();
+        // Only speak if this face is still the one showing.
+        if (cur()?.id === cardId && showRef.current === (face === 1)) speakTts(specs);
       };
+      pendingTtsRef.current = { audio, go };
       audio.addEventListener('ended', go);
       audio.addEventListener('error', go);
     },
     // cur/questionTts are read fresh through refs and the current render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rendered],
+    [rendered, cancelPendingTts],
   );
 
   // Autoplay the spoken word, only when the Settings switch is on, the
@@ -496,6 +510,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   const reveal = () => {
     if (!showRef.current) {
       cancelSpeech();
+      cancelPendingTts();
       buzz(6);
       setShowAnswer(true);
     }

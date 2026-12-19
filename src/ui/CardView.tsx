@@ -177,7 +177,7 @@ export function CardView(props: {
         button.classList.add('speaking');
         const stop = () => {
           button.classList.remove('speaking');
-            };
+        };
         if (!speakTts([spec], stop)) stop();
       });
       button.addEventListener('pointerdown', (e) => e.stopPropagation());

@@ -289,7 +289,7 @@ function renderNodes(nodes: Node[], ctx: RenderContext, question: boolean): stri
               rest.includes('cloze')
                 ? renderCloze(v, ctx.clozeOrd ?? 1, false)
                 : ruby
-                  ? furigana(v, ruby)
+                  ? furigana(v, ruby === 'furigana' ? 'kana' : ruby)
                   : v,
             );
         if (spoken) {

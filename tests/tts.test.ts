@@ -118,6 +118,21 @@ describe('tts template rendering (Anki syntax)', () => {
     expect(r.answer).toContain('data-tts="1"');
   });
 
+  it('speaks the reading for furigana/kana chains, the base for kanji', () => {
+    const field = '漢字[かんじ]';
+    for (const [filter, expected] of [
+      ['furigana', 'かんじ'],
+      ['kana', 'かんじ'],
+      ['kanji', '漢字'],
+    ] as const) {
+      const r = renderCard(notetype(`{{tts ja_JP:${filter}:Front}}`, '{{Back}}'), [field, ''], 0, {
+        tags: [],
+        deck: '',
+      });
+      expect(r.tts[0].text).toBe(expected);
+    }
+  });
+
   it('renders the tts-voices slot and survives sanitizing', () => {
     const r = renderCard(notetype('{{tts-voices:}}', '{{Back}}'), ['hello', ''], 0, { tags: [], deck: '' });
     expect(r.question).toContain('data-tts-voices="1"');

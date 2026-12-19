@@ -47,22 +47,23 @@ describe('image occlusion UI', () => {
   });
 
   it('CardView wires Toggle Masks only when inactive masks are covered', async () => {
+    const toggleDisplay = () =>
+      root.querySelector('.card-host')?.shadowRoot?.querySelector<HTMLButtonElement>('button#toggle')?.style.display;
+    const waitFor = async (want: (display: string | undefined) => boolean) => {
+      for (let i = 0; i < 40 && !want(toggleDisplay()); i++) await tick();
+      expect(want(toggleDisplay())).toBe(true);
+    };
     const hideAll = renderCard(ioNt, FIELDS, 0, { tags: [], deck: '' });
     render(h(CardView, { html: hideAll.answer, css: ioNt.css }), root);
-    await tick();
-    const host = root.querySelector('.card-host')!;
-    const toggle = host.shadowRoot!.querySelector<HTMLButtonElement>('button#toggle')!;
-    expect(toggle.style.display).not.toBe('none');
-    expect(host.shadowRoot!.querySelector('#image-occlusion-canvas')).not.toBeNull();
+    await waitFor((display) => display !== undefined && display !== 'none');
+    expect(root.querySelector('.card-host')!.shadowRoot!.querySelector('#image-occlusion-canvas')).not.toBeNull();
 
     const hideOne = renderCard(ioNt, [OCCLUSION.replaceAll(':oi=1', ''), ...FIELDS.slice(1)], 0, {
       tags: [],
       deck: '',
     });
     render(h(CardView, { html: hideOne.answer, css: ioNt.css }), root);
-    await tick();
-    const toggle2 = root.querySelector('.card-host')!.shadowRoot!.querySelector<HTMLButtonElement>('button#toggle')!;
-    expect(toggle2.style.display).toBe('none');
+    await waitFor((display) => display === 'none');
   });
 
   it('the editor draws a mask by dragging and emits Anki format', async () => {

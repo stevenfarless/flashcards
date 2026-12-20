@@ -3978,14 +3978,17 @@ export class Collection {
    * ordinal has no cloze number in the note's fields. Ordinals stay
    * tied to cloze numbers, as in Anki: deleting c2 leaves c1 and c3
    * with their own scheduling, and nothing is renumbered. A note whose
-   * type is being changed by the caller is exempt (updateNote captures
-   * that before saving and threads it through generateMissingCards);
-   * changeNotetype owns card reconciliation for that path.
+   * type is being changed by the caller is exempt, but that exemption
+   * is the caller's to apply: updateNote captures it before saving and
+   * threads it through generateMissingCards, because once the note is
+   * stored the type change is no longer visible here. This check
+   * itself is purely fields-versus-cards, so it gives the same answer
+   * before and after the save, including for a note not currently
+   * stored whose cards are.
    */
   private orphanedClozeCards(note: Note): Card[] {
     const nt = this.notetypes.get(note.notetypeId);
     if (!nt || nt.kind !== 'cloze') return [];
-    if (this.notes.get(note.id)?.notetypeId !== note.notetypeId) return [];
     const valid = new Set(cardOrdinals(nt, note.fields));
     return this.cardsOfNote(note.id).filter((c) => !valid.has(c.ord));
   }

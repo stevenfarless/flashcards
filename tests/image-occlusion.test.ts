@@ -364,6 +364,28 @@ describe('image occlusion in the collection', () => {
     expect(cards[0].uid).not.toBe(original.uid);
     expect(collection.cards.has(original.id)).toBe(false);
   });
+
+  // Saving a note that is not currently stored, but whose cards are,
+  // reconciles with the same non-undoable treatment as any deleting
+  // save.
+  it('saving an unstored note with orphan cards is not undoable', async () => {
+    const source = new Collection(new MemoryPersistence());
+    await source.load();
+    const note = source.addNote(NT_CLOZE, ['{{c1::hola}} {{c2::hello}}', ''], [], DEFAULT_DECK_ID);
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    for (const card of source.cardsOfNote(note.id)) {
+      expect(
+        collection.applyFirestoreRecord('cards', { ...card } as unknown as Record<string, unknown>),
+      ).toBe(true);
+    }
+    expect(collection.notes.has(note.id)).toBe(false);
+    collection.updateNote({ ...note, fields: ['{{c1::hola}}', ''] });
+    expect(collection.cardsOfNote(note.id).map((c) => c.ord)).toEqual([0]);
+    expect(collection.undoLabel).toBeUndefined();
+    expect(collection.undo()).toBeUndefined();
+    expect(collection.cardsOfNote(note.id).map((c) => c.ord)).toEqual([0]);
+  });
 });
 
 

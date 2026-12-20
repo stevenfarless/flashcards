@@ -49,8 +49,10 @@ type Drag =
 type Tool = 'rect' | 'ellipse' | 'polygon' | 'text';
 
 /** Rotation applies to rect/ellipse/text, as in Anki; a polygon's
- * angle is not applied by the card renderer, so it is not offered. */
-const rotatable = (shape: OcclusionShape) => shape.type !== 'polygon';
+ * angle is not applied by the card renderer, and unknown imported
+ * shape types do not persist a new angle, so neither is offered. */
+const rotatable = (shape: OcclusionShape) =>
+  shape.type === 'rect' || shape.type === 'ellipse' || shape.type === 'text';
 
 function withAngle(shape: OcclusionShape, degrees: number): OcclusionShape {
   const normalized = ((Math.round(degrees) % 360) + 360) % 360;
@@ -90,6 +92,7 @@ export function ImageOcclusionEditor(props: {
   const [polygonHover, setPolygonHover] = useState<{ x: number; y: number } | null>(null);
   const [pendingText, setPendingText] = useState<{ x: number; y: number } | null>(null);
   const [textDraft, setTextDraft] = useState('');
+  const annotationTextBeforeEditRef = useRef('');
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
   const [imageMissing, setImageMissing] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -142,10 +145,18 @@ export function ImageOcclusionEditor(props: {
     setTextDraft('');
   };
 
-  const polygonBigEnough = (points: { x: number; y: number }[]) =>
-    points.length >= 3 &&
-    Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x)) >= 0.01 &&
-    Math.max(...points.map((p) => p.y)) - Math.min(...points.map((p) => p.y)) >= 0.01;
+  const polygonBigEnough = (points: { x: number; y: number }[]) => {
+    if (points.length < 3) return false;
+    const width = Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x));
+    const height = Math.max(...points.map((p) => p.y)) - Math.min(...points.map((p) => p.y));
+    // Shoelace area, so collinear points do not make a zero-area card.
+    let twiceArea = 0;
+    points.forEach((p, i) => {
+      const q = points[(i + 1) % points.length];
+      twiceArea += p.x * q.y - q.x * p.y;
+    });
+    return width >= 0.01 && height >= 0.01 && Math.abs(twiceArea) / 2 >= 0.000025;
+  };
 
   const finishPolygon = (points: { x: number; y: number }[]) => {
     if (!polygonBigEnough(points)) return;
@@ -165,6 +176,7 @@ export function ImageOcclusionEditor(props: {
     setSelected(next.length - 1);
     setPolygonPoints([]);
     setPolygonHover(null);
+    stageRef.current?.focus();
   };
 
   // Cloze delimiters cannot appear in annotation text: the field
@@ -193,6 +205,7 @@ export function ImageOcclusionEditor(props: {
     setSelected(next.length - 1);
     setPendingText(null);
     setTextDraft('');
+    stageRef.current?.focus();
   };
 
   const src = imageFieldSrc(props.image);
@@ -603,16 +616,21 @@ export function ImageOcclusionEditor(props: {
                   {i === selected && (shape.type === 'rect' || shape.type === 'ellipse') && (
                     <span class="io-handle" aria-hidden="true" onPointerDown={onHandlePointerDown(i)} />
                   )}
-                  {i === selected && rotatable(shape) && (
-                    <span
-                      class={`io-rotate-handle${(stageRef.current?.clientHeight ?? 0) > 0 && b.top * stageRef.current!.clientHeight < 56 ? ' below' : ''}`}
-                      aria-hidden="true"
-                      onPointerDown={onRotateHandlePointerDown(i)}
-                    />
-                  )}
                 </div>
               );
             })}
+            {selectedShape && selected !== null && rotatable(selectedShape) &&
+              (() => {
+                const b = bounds(selectedShape);
+                return (
+                  <span
+                    class="io-rotate-handle"
+                    aria-hidden="true"
+                    style={`left:clamp(24px, ${(b.left + b.width / 2) * 100}%, calc(100% - 24px));top:clamp(24px, calc(${b.top * 100}% - 30px), calc(100% - 24px))`}
+                    onPointerDown={onRotateHandlePointerDown(selected)}
+                  />
+                );
+              })()}
             {draft &&
               (() => {
                 const b = bounds(draft);
@@ -687,6 +705,7 @@ export function ImageOcclusionEditor(props: {
                 onClick={() => {
                   setPolygonPoints([]);
                   setPolygonHover(null);
+                  stageRef.current?.focus();
                 }}
               >
                 Cancel polygon
@@ -722,6 +741,7 @@ export function ImageOcclusionEditor(props: {
                 onClick={() => {
                   setPendingText(null);
                   setTextDraft('');
+                  stageRef.current?.focus();
                 }}
               >
                 Cancel
@@ -754,7 +774,9 @@ export function ImageOcclusionEditor(props: {
                 const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
                 const next = [
                   ...shapesRef.current,
-                  { ordinal, type: 'rect' as const, left: 0.4, top: 0.4, width: 0.2, height: 0.1, occludeInactive: hideAll },
+                  tool === 'ellipse'
+                    ? { ordinal, type: 'ellipse' as const, left: 0.4, top: 0.4, rx: 0.1, ry: 0.05, occludeInactive: hideAll }
+                    : { ordinal, type: 'rect' as const, left: 0.4, top: 0.4, width: 0.2, height: 0.1, occludeInactive: hideAll },
                 ];
                 emit(next);
                 setSelected(next.length - 1);
@@ -831,6 +853,18 @@ export function ImageOcclusionEditor(props: {
                   class="io-text-input"
                   aria-label="Annotation text"
                   value={selectedShape.text ?? ''}
+                  onFocus={(e) => {
+                    annotationTextBeforeEditRef.current = (e.target as HTMLInputElement).value;
+                  }}
+                  onBlur={() => {
+                    if (!(selectedShape.text ?? '').trim() && annotationTextBeforeEditRef.current.trim()) {
+                      emit(
+                        shapesRef.current.map((s, i) =>
+                          i === selected ? { ...s, text: annotationTextBeforeEditRef.current } : s,
+                        ),
+                      );
+                    }
+                  }}
                   onInput={(e) =>
                     emit(
                       shapesRef.current.map((s, i) =>

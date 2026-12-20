@@ -411,14 +411,26 @@ describe('image occlusion editor shape tools (#212)', () => {
     expect(root.textContent).not.toContain('Rotate');
     expect(root.querySelector('.io-rotate-handle')).toBeNull();
   });
-  it('flips the rotate handle below a mask at the image top edge', async () => {
-    const { stage } = await setup(
-      '{{c1::image-occlusion:rect:left=.1:top=.01:width=.25:height=.2:oi=1}}<br>',
-    );
-    Object.defineProperty(stage, 'clientHeight', { value: 300, configurable: true });
+  it('keeps the rotate handle clamped inside the stage at any edge', async () => {
+    await setup('{{c1::image-occlusion:rect:left=.1:top=.01:width=.8:height=.9:angle=5000:oi=1}}<br>');
     root.querySelector<HTMLElement>('.io-mask')!.focus();
     await tick();
-    expect(root.querySelector('.io-rotate-handle.below')).not.toBeNull();
+    const handle = root.querySelector<HTMLElement>('.io-rotate-handle')!;
+    expect(handle).not.toBeNull();
+    // A stage-level overlay, not a child of the rotated mask, with
+    // its center clamped a handle-radius inside every edge.
+    expect(handle.parentElement?.classList.contains('io-stage')).toBe(true);
+    expect(handle.getAttribute('style')).toContain('clamp(24px');
+    expect(handle.getAttribute('style')).toContain('100% - 24px');
+  });
+
+  it('offers no rotation for unknown imported shape types', async () => {
+    await setup('{{c1::image-occlusion:star:left=.5:top=.5:points=.5,.5:oi=1}}<br>');
+    root.querySelector<HTMLElement>('.io-mask')!.focus();
+    await tick();
+    expect(root.textContent).toContain('Mask on card 1');
+    expect(root.textContent).not.toContain('Rotate');
+    expect(root.querySelector('.io-rotate-handle')).toBeNull();
   });
 
   it('spaces out cloze delimiters in annotation text', async () => {
@@ -443,6 +455,18 @@ describe('image occlusion editor shape tools (#212)', () => {
     pointer('pointerdown', 40, 30);
     pointer('pointerdown', 52, 30);
     pointer('pointerdown', 46, 32);
+    await tick();
+    expect(button('Finish polygon').disabled).toBe(true);
+    expect(field()).toBe('');
+  });
+
+  it('refuses a zero-area collinear polygon', async () => {
+    const { pointer, button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 120, 90);
+    pointer('pointerdown', 200, 150);
     await tick();
     expect(button('Finish polygon').disabled).toBe(true);
     expect(field()).toBe('');

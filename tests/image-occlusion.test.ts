@@ -216,6 +216,7 @@ describe('image occlusion in the collection', () => {
     expect(deleteEvents[0].cardUid).toBe(before[1].uid);
     expect([...collection.revlog.values()].filter((r) => r.cardId === before[1].id)).toHaveLength(1);
     expect(collection.syncJournal.has(`cards:${before[1].id}`)).toBe(true);
+    expect(collection.peekDeletedUid('cards', before[1].id)).toBe(before[1].uid);
     // Deletion is final: the edit is not undoable and stale undo
     // history is gone, so undo cannot restore the deleted mask's card.
     expect(collection.undoLabel).toBeUndefined();
@@ -309,6 +310,59 @@ describe('image occlusion in the collection', () => {
     collection.updateNote({ ...collection.notes.get(note.id)!, tags: ['tagged'] });
     expect(collection.cardsOfNote(note.id)).toHaveLength(0);
     expect(collection.notes.has(note.id)).toBe(true);
+  });
+
+  // A save that also changes the note's type must not reconcile: the
+  // exemption is captured before the note is stored under its new
+  // type, so cards the new type would orphan are kept (changeNotetype
+  // is the path that reconciles type changes).
+  it('a type-changing save does not delete cards', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const note = collection.addNote(NT_BASIC, ['front', 'back'], [], DEFAULT_DECK_ID);
+    const original = collection.cardsOfNote(note.id)[0];
+    collection.updateNote({
+      ...collection.notes.get(note.id)!,
+      notetypeId: NT_CLOZE,
+      fields: ['{{c2::hola}}', ''],
+    });
+    const cards = collection.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    expect(cards.map((c) => c.ord)).toEqual([0, 1]);
+    expect(cards[0].uid).toBe(original.uid);
+    expect(collection.undoLabel).toBe('Edit note');
+  });
+
+  // A deleting save nested in another transaction makes that whole
+  // transaction non-undoable and clears earlier history.
+  it('a nested deleting save makes the outer transaction non-undoable', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const note = collection.addNote(NT_CLOZE, ['{{c1::hola}} {{c2::hello}}', ''], [], DEFAULT_DECK_ID);
+    const orphan = collection.cardsOfNote(note.id).find((c) => c.ord === 1)!;
+    collection.transact('Bulk edit', () => {
+      collection.updateNote({ ...collection.notes.get(note.id)!, fields: ['{{c1::hola}}', ''] });
+    });
+    expect(collection.cards.has(orphan.id)).toBe(false);
+    expect(collection.undoLabel).toBeUndefined();
+    expect(collection.undo()).toBeUndefined();
+    expect(collection.cards.has(orphan.id)).toBe(false);
+  });
+
+  // Renumbering the only deletion (c1 becomes c2) deletes the old card
+  // and generates the new one in the same deck.
+  it('renumbering c1 to c2 regenerates the card in the same deck', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const deck = collection.getOrCreateDeck('Spanish');
+    const note = collection.addNote(NT_CLOZE, ['{{c1::hola}}', ''], [], deck.id);
+    const original = collection.cardsOfNote(note.id)[0];
+    collection.updateNote({ ...collection.notes.get(note.id)!, fields: ['{{c2::hola}}', ''] });
+    const cards = collection.cardsOfNote(note.id);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].ord).toBe(1);
+    expect(cards[0].deckId).toBe(deck.id);
+    expect(cards[0].uid).not.toBe(original.uid);
+    expect(collection.cards.has(original.id)).toBe(false);
   });
 });
 

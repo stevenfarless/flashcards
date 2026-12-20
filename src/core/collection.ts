@@ -195,6 +195,12 @@ interface UndoEntry {
   cardId?: number;
   /** In-flight answer intent key; undoing the answer frees the tap to be re-answered. */
   intentKey?: string;
+  /**
+   * Set by a nested operation that deleted cards (#217 reconciliation):
+   * the outer transaction must not become undoable, however it was
+   * opened, because undo cannot restore a deleted card.
+   */
+  nonUndoable?: boolean;
 }
 
 type Listener = () => void;
@@ -1019,7 +1025,7 @@ export class Collection {
       if (op.before.size && !['Answer', 'Mark', 'Unmark', 'Flag', 'Collapse'].includes(label)) {
         this.queueGeneration++;
       }
-      if (opts.undoable !== false && op.before.size) {
+      if (opts.undoable !== false && !op.nonUndoable && op.before.size) {
         this.undoStack.push(op);
         if (this.undoStack.length > 30) this.undoStack.shift();
       }
@@ -3942,14 +3948,25 @@ export class Collection {
    */
   updateNote(note: Note, deckIdForNewCards?: number, opts: { reconcileCards?: boolean } = {}) {
     const reconcile = opts.reconcileCards !== false;
-    const deletesCards = reconcile && this.orphanedClozeCards(note).length > 0;
+    // Capture the type-change exemption before the note is saved: once
+    // put() lands, the stored type equals the incoming type and the
+    // exemption would no longer be visible to generateMissingCards.
+    const stored = this.notes.get(note.id);
+    const typeChanging = !!stored && stored.notetypeId !== note.notetypeId;
+    const deletesCards = reconcile && !typeChanging && this.orphanedClozeCards(note).length > 0;
     const outermost = !this.op;
+    if (deletesCards && this.op) {
+      // Nested inside another transaction: that transaction must not
+      // become undoable, and earlier history is already stale.
+      this.op.nonUndoable = true;
+      this.undoStack = [];
+    }
     this.transact(
       'Edit note',
       () => {
         const clean = { ...note, tags: normalizeTags(note.tags), mod: this.clock() };
         this.put('notes', clean);
-        if (reconcile) this.generateMissingCards(clean, deckIdForNewCards);
+        if (reconcile) this.generateMissingCards(clean, deckIdForNewCards, !typeChanging);
       },
       { undoable: !deletesCards },
     );
@@ -3961,8 +3978,9 @@ export class Collection {
    * ordinal has no cloze number in the note's fields. Ordinals stay
    * tied to cloze numbers, as in Anki: deleting c2 leaves c1 and c3
    * with their own scheduling, and nothing is renumbered. A note whose
-   * type is being changed by the caller is exempt; changeNotetype owns
-   * card reconciliation for that path.
+   * type is being changed by the caller is exempt (updateNote captures
+   * that before saving and threads it through generateMissingCards);
+   * changeNotetype owns card reconciliation for that path.
    */
   private orphanedClozeCards(note: Note): Card[] {
     const nt = this.notetypes.get(note.notetypeId);
@@ -3972,7 +3990,7 @@ export class Collection {
     return this.cardsOfNote(note.id).filter((c) => !valid.has(c.ord));
   }
 
-  private generateMissingCards(note: Note, deckId?: number) {
+  private generateMissingCards(note: Note, deckId?: number, deleteOrphans = true) {
     const nt = this.notetypes.get(note.notetypeId);
     if (!nt) return;
     const existing = this.cardsOfNote(note.id);
@@ -3980,7 +3998,7 @@ export class Collection {
     // (c1 becomes c2) deletes its only card and generates the new one
     // in the same deck.
     const target = deckId ?? existing[0]?.odid ?? existing[0]?.deckId ?? DEFAULT_DECK_ID;
-    const orphans = this.orphanedClozeCards(note);
+    const orphans = deleteOrphans ? this.orphanedClozeCards(note) : [];
     if (orphans.length) {
       this.deleteCardsAndOrphanNotes(
         orphans.map((c) => c.id),

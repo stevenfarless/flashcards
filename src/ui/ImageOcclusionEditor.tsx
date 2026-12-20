@@ -133,15 +133,22 @@ export function ImageOcclusionEditor(props: {
   };
 
   const setTool = (next: Tool) => {
+    if (next === tool) return;
     setToolState(next);
+    setSelected(null);
     setPolygonPoints([]);
     setPolygonHover(null);
     setPendingText(null);
     setTextDraft('');
   };
 
+  const polygonBigEnough = (points: { x: number; y: number }[]) =>
+    points.length >= 3 &&
+    Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x)) >= 0.01 &&
+    Math.max(...points.map((p) => p.y)) - Math.min(...points.map((p) => p.y)) >= 0.01;
+
   const finishPolygon = (points: { x: number; y: number }[]) => {
-    if (points.length < 3) return;
+    if (!polygonBigEnough(points)) return;
     const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
     const next = [
       ...shapesRef.current,
@@ -160,8 +167,13 @@ export function ImageOcclusionEditor(props: {
     setPolygonHover(null);
   };
 
+  // Cloze delimiters cannot appear in annotation text: the field
+  // format ends the shape at the first }}, silently dropping the
+  // rest, so they are spaced out as the user types.
+  const sanitizeAnnotationText = (text: string) => text.replace(/\}\}/g, '} }').replace(/\{\{/g, '{ {');
+
   const addTextAnnotation = () => {
-    const text = textDraft.trim();
+    const text = sanitizeAnnotationText(textDraft).trim();
     if (!pendingText || !text) return;
     const next = [
       ...shapesRef.current,
@@ -414,7 +426,7 @@ export function ImageOcclusionEditor(props: {
       setPendingText(null);
       return;
     }
-    if (e.key === 'Enter' && polygonPoints.length >= 3) {
+    if (e.key === 'Enter' && polygonBigEnough(polygonPoints)) {
       e.preventDefault();
       finishPolygon(polygonPoints);
       return;
@@ -592,7 +604,11 @@ export function ImageOcclusionEditor(props: {
                     <span class="io-handle" aria-hidden="true" onPointerDown={onHandlePointerDown(i)} />
                   )}
                   {i === selected && rotatable(shape) && (
-                    <span class="io-rotate-handle" aria-hidden="true" onPointerDown={onRotateHandlePointerDown(i)} />
+                    <span
+                      class={`io-rotate-handle${(stageRef.current?.clientHeight ?? 0) > 0 && b.top * stageRef.current!.clientHeight < 56 ? ' below' : ''}`}
+                      aria-hidden="true"
+                      onPointerDown={onRotateHandlePointerDown(i)}
+                    />
                   )}
                 </div>
               );
@@ -660,7 +676,7 @@ export function ImageOcclusionEditor(props: {
               <button
                 type="button"
                 class="btn small primary"
-                disabled={polygonPoints.length < 3}
+                disabled={!polygonBigEnough(polygonPoints)}
                 onClick={() => finishPolygon(polygonPoints)}
               >
                 Finish polygon
@@ -685,9 +701,8 @@ export function ImageOcclusionEditor(props: {
                 aria-label="Annotation text"
                 placeholder="Annotation text"
                 value={textDraft}
-                // eslint-disable-next-line jsx-a11y/no-autofocus -- the user just tapped to place text
                 autoFocus
-                onInput={(e) => setTextDraft((e.target as HTMLInputElement).value)}
+                onInput={(e) => setTextDraft(sanitizeAnnotationText((e.target as HTMLInputElement).value))}
                 onKeyDown={(e: KeyboardEvent) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -819,7 +834,7 @@ export function ImageOcclusionEditor(props: {
                   onInput={(e) =>
                     emit(
                       shapesRef.current.map((s, i) =>
-                        i === selected ? { ...s, text: (e.target as HTMLInputElement).value } : s,
+                        i === selected ? { ...s, text: sanitizeAnnotationText((e.target as HTMLInputElement).value) } : s,
                       ),
                     )
                   }

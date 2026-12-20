@@ -96,7 +96,7 @@ links starter decks if you're starting from scratch, including a free
   question side, Enter or Show answer reveals Anki's character comparison
   (`typeGood`/`typeBad`/`typeMissed`). Grading stays manual, as in Anki.
 - Image occlusion (Anki's built-in note type): draw rectangle, ellipse, and
-  polygon masks on an image, add text annotations, rotate masks, group masks
+  polygon masks on an image, add text annotations, rotate rectangle, ellipse, and text shapes, group masks
   onto one card, Hide All or Hide One mode, Header and Back Extra fields,
   and a Toggle Masks button on the answer side. Imported Anki
   image-occlusion notes study the same way, and notes created here open in

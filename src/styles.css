@@ -949,3 +949,6 @@ pre.code { white-space: pre-wrap; font-size: 12.5px; background: var(--bg-sunk);
 .io-draft-shape { fill: rgb(255 142 142 / 35%); stroke: var(--accent); stroke-width: 0.4; }
 .io-draft-point { fill: var(--accent); stroke: #fff; stroke-width: 0.3; }
 .io-text-input { flex: 1 1 160px; width: auto; }
+.io-rotate-handle.below { top: calc(100% + 8px); }
+.io-rotate-handle.below::after { top: -8px; }
+.io-toolbar .btn.small { min-height: 44px; }

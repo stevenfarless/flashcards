@@ -411,4 +411,40 @@ describe('image occlusion editor shape tools (#212)', () => {
     expect(root.textContent).not.toContain('Rotate');
     expect(root.querySelector('.io-rotate-handle')).toBeNull();
   });
+  it('flips the rotate handle below a mask at the image top edge', async () => {
+    const { stage } = await setup(
+      '{{c1::image-occlusion:rect:left=.1:top=.01:width=.25:height=.2:oi=1}}<br>',
+    );
+    Object.defineProperty(stage, 'clientHeight', { value: 300, configurable: true });
+    root.querySelector<HTMLElement>('.io-mask')!.focus();
+    await tick();
+    expect(root.querySelector('.io-rotate-handle.below')).not.toBeNull();
+  });
+
+  it('spaces out cloze delimiters in annotation text', async () => {
+    const { pointer, button, field } = await setup();
+    button('Text').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    await tick();
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Annotation text"]')!;
+    input.value = 'a}}b {{c1::x}}';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    button('Add text').click();
+    await tick();
+    expect(field()).toContain('text=a} }b { {c1\\:\\:x} }:fs=.04');
+  });
+
+  it('refuses a near-invisible polygon', async () => {
+    const { pointer, button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 52, 30);
+    pointer('pointerdown', 46, 32);
+    await tick();
+    expect(button('Finish polygon').disabled).toBe(true);
+    expect(field()).toBe('');
+  });
 });

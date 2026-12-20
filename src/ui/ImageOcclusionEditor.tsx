@@ -41,18 +41,30 @@ function moveShape(shape: OcclusionShape, dx: number, dy: number): OcclusionShap
 }
 
 type Drag =
-  | { kind: 'draw'; pointerId: number; startX: number; startY: number }
+  | { kind: 'draw'; pointerId: number; shapeType: 'rect' | 'ellipse'; startX: number; startY: number }
   | { kind: 'move'; pointerId: number; index: number; lastX: number; lastY: number }
-  | { kind: 'resize'; pointerId: number; index: number };
+  | { kind: 'resize'; pointerId: number; index: number }
+  | { kind: 'rotate'; pointerId: number; index: number; grabOffset: number };
+
+type Tool = 'rect' | 'ellipse' | 'polygon' | 'text';
+
+/** Rotation applies to rect/ellipse/text, as in Anki; a polygon's
+ * angle is not applied by the card renderer, so it is not offered. */
+const rotatable = (shape: OcclusionShape) => shape.type !== 'polygon';
+
+function withAngle(shape: OcclusionShape, degrees: number): OcclusionShape {
+  const normalized = ((Math.round(degrees) % 360) + 360) % 360;
+  return { ...shape, angle: normalized || undefined };
+}
 
 /**
  * Mask editor for Image Occlusion notes: pick an image (stored as
- * local media, like imported media), drag to draw rectangular masks,
- * drag a mask to move it, drag its corner to resize, and assign masks
- * to cards (masks sharing a card number hide and reveal together).
- * Ellipse, polygon, and text shapes from imported notes are shown and
- * can be moved, regrouped, or deleted; drawing new ones is not
- * supported yet. Pointer events cover mouse and touch alike.
+ * local media, like imported media), draw rectangle, ellipse, and
+ * polygon masks, add text annotations (ordinal 0, always shown),
+ * drag a mask to move it, drag its corner to resize, rotate
+ * rectangular/elliptical/text shapes, and assign masks to cards
+ * (masks sharing a card number hide and reveal together). Pointer
+ * events cover mouse and touch alike.
  */
 export function ImageOcclusionEditor(props: {
   occlusion: string;
@@ -66,6 +78,18 @@ export function ImageOcclusionEditor(props: {
   });
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<OcclusionShape | null>(null);
+  const [tool, setToolState] = useState<Tool>('rect');
+  const [polygonPoints, setPolygonPointsState] = useState<{ x: number; y: number }[]>([]);
+  // Taps can land before a re-render; the ref keeps the in-progress
+  // polygon current for the tap handler.
+  const polygonPointsRef = useRef<{ x: number; y: number }[]>([]);
+  const setPolygonPoints = (points: { x: number; y: number }[]) => {
+    polygonPointsRef.current = points;
+    setPolygonPointsState(points);
+  };
+  const [polygonHover, setPolygonHover] = useState<{ x: number; y: number } | null>(null);
+  const [pendingText, setPendingText] = useState<{ x: number; y: number } | null>(null);
+  const [textDraft, setTextDraft] = useState('');
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
   const [imageMissing, setImageMissing] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -89,6 +113,8 @@ export function ImageOcclusionEditor(props: {
       setShapes(parsed);
       setHideAll(parsed.length ? parsed.some((s) => s.occludeInactive) : true);
       setSelected(null);
+      setPolygonPoints([]);
+      setPendingText(null);
     }
   }, [props.occlusion]);
 
@@ -104,6 +130,57 @@ export function ImageOcclusionEditor(props: {
   const setMode = (nextHideAll: boolean) => {
     setHideAll(nextHideAll);
     emit(shapesRef.current.map((s) => ({ ...s, occludeInactive: nextHideAll })));
+  };
+
+  const setTool = (next: Tool) => {
+    setToolState(next);
+    setPolygonPoints([]);
+    setPolygonHover(null);
+    setPendingText(null);
+    setTextDraft('');
+  };
+
+  const finishPolygon = (points: { x: number; y: number }[]) => {
+    if (points.length < 3) return;
+    const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
+    const next = [
+      ...shapesRef.current,
+      {
+        ordinal,
+        type: 'polygon' as const,
+        left: Math.min(...points.map((p) => p.x)),
+        top: Math.min(...points.map((p) => p.y)),
+        points,
+        occludeInactive: hideAllRef.current,
+      },
+    ];
+    emit(next);
+    setSelected(next.length - 1);
+    setPolygonPoints([]);
+    setPolygonHover(null);
+  };
+
+  const addTextAnnotation = () => {
+    const text = textDraft.trim();
+    if (!pendingText || !text) return;
+    const next = [
+      ...shapesRef.current,
+      {
+        ordinal: 0,
+        type: 'text' as const,
+        left: Math.min(pendingText.x, 0.95),
+        top: Math.min(pendingText.y, 0.95),
+        text,
+        // Anki stores fs normalized by image height; 4% matches the
+        // card renderer's default size.
+        fontSize: 0.04,
+        occludeInactive: hideAllRef.current,
+      },
+    ];
+    emit(next);
+    setSelected(next.length - 1);
+    setPendingText(null);
+    setTextDraft('');
   };
 
   const src = imageFieldSrc(props.image);
@@ -177,12 +254,41 @@ export function ImageOcclusionEditor(props: {
     return { x: clamp01((e.clientX - rect.left) / rect.width), y: clamp01((e.clientY - rect.top) / rect.height) };
   };
 
+  /** Tap handling for the polygon and text tools, on empty stage or
+   * over an existing mask alike. */
+  const onToolTap = (point: { x: number; y: number }) => {
+    if (tool === 'text') {
+      setPendingText(point);
+      setSelected(null);
+      return;
+    }
+    if (tool !== 'polygon') return;
+    const rect = stageRef.current!.getBoundingClientRect();
+    const pxDistance = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot((a.x - b.x) * rect.width, (a.y - b.y) * rect.height);
+    // Tapping near the first point closes the polygon.
+    const points = polygonPointsRef.current;
+    if (points.length >= 3 && pxDistance(point, points[0]) < 24) {
+      finishPolygon(points);
+      return;
+    }
+    const last = points[points.length - 1];
+    if (last && pxDistance(point, last) < 4) return;
+    setPolygonPoints([...points, point]);
+    setSelected(null);
+  };
+
   const onStagePointerDown = (e: PointerEvent) => {
     if (!imageUrl || e.button > 0 || dragRef.current) return;
     const target = e.target as HTMLElement;
-    if (target.closest('.io-mask, .io-handle')) return;
+    if (target.closest('.io-mask, .io-handle, .io-rotate-handle')) return;
     const point = stagePoint(e);
-    dragRef.current = { kind: 'draw', pointerId: e.pointerId, startX: point.x, startY: point.y };
+    if (tool === 'polygon' || tool === 'text') {
+      stageRef.current?.focus();
+      onToolTap(point);
+      return;
+    }
+    dragRef.current = { kind: 'draw', pointerId: e.pointerId, shapeType: tool, startX: point.x, startY: point.y };
     stageRef.current!.setPointerCapture(e.pointerId);
     setSelected(null);
   };
@@ -192,6 +298,10 @@ export function ImageOcclusionEditor(props: {
     e.stopPropagation();
     stageRef.current?.focus();
     const point = stagePoint(e);
+    if (tool === 'polygon' || tool === 'text') {
+      onToolTap(point);
+      return;
+    }
     dragRef.current = { kind: 'move', pointerId: e.pointerId, index, lastX: point.x, lastY: point.y };
     stageRef.current!.setPointerCapture(e.pointerId);
     setSelected(index);
@@ -206,22 +316,47 @@ export function ImageOcclusionEditor(props: {
     setSelected(index);
   };
 
+  /** Pointer angle around a shape's left/top corner, in stage pixels:
+   * Anki rotates shapes about that corner, and the card renderer and
+   * this editor's CSS transform-origin follow it. */
+  const pointerAngle = (shape: OcclusionShape, point: { x: number; y: number }) => {
+    const rect = stageRef.current!.getBoundingClientRect();
+    return (Math.atan2((point.y - shape.top) * rect.height, (point.x - shape.left) * rect.width) * 180) / Math.PI;
+  };
+
+  const onRotateHandlePointerDown = (index: number) => (e: PointerEvent) => {
+    if (e.button > 0 || dragRef.current) return;
+    e.stopPropagation();
+    stageRef.current?.focus();
+    const shape = shapesRef.current[index];
+    dragRef.current = {
+      kind: 'rotate',
+      pointerId: e.pointerId,
+      index,
+      grabOffset: pointerAngle(shape, stagePoint(e)) - (shape.angle ?? 0),
+    };
+    stageRef.current!.setPointerCapture(e.pointerId);
+    setSelected(index);
+  };
+
   const onStagePointerMove = (e: PointerEvent) => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!drag) {
+      if (tool === 'polygon' && polygonPoints.length) setPolygonHover(stagePoint(e));
+      return;
+    }
+    if (drag.pointerId !== e.pointerId) return;
     const point = stagePoint(e);
     if (drag.kind === 'draw') {
       const left = Math.min(drag.startX, point.x);
       const top = Math.min(drag.startY, point.y);
-      setDraft({
-        ordinal: 0,
-        type: 'rect',
-        left,
-        top,
-        width: Math.abs(point.x - drag.startX),
-        height: Math.abs(point.y - drag.startY),
-        occludeInactive: hideAllRef.current,
-      });
+      const width = Math.abs(point.x - drag.startX);
+      const height = Math.abs(point.y - drag.startY);
+      setDraft(
+        drag.shapeType === 'ellipse'
+          ? { ordinal: 0, type: 'ellipse', left, top, rx: width / 2, ry: height / 2, occludeInactive: hideAllRef.current }
+          : { ordinal: 0, type: 'rect', left, top, width, height, occludeInactive: hideAllRef.current },
+      );
     } else if (drag.kind === 'move') {
       const dx = point.x - drag.lastX;
       const dy = point.y - drag.lastY;
@@ -231,13 +366,25 @@ export function ImageOcclusionEditor(props: {
         const next = shapesRef.current.map((s, i) => (i === drag.index ? moveShape(s, dx, dy) : s));
         emit(next);
       }
+    } else if (drag.kind === 'rotate') {
+      const shape = shapesRef.current[drag.index];
+      const angle = pointerAngle(shape, point) - drag.grabOffset;
+      emit(shapesRef.current.map((s, i) => (i === drag.index ? withAngle(s, angle) : s)));
     } else {
+      // Resize in the shape's own frame, so a rotated mask grows
+      // along its rotated axes rather than the stage's.
+      const rect = stageRef.current!.getBoundingClientRect();
       const next = shapesRef.current.map((s, i) => {
         if (i !== drag.index) return s;
+        const dxPx = (point.x - s.left) * rect.width;
+        const dyPx = (point.y - s.top) * rect.height;
+        const rad = -((s.angle ?? 0) * Math.PI) / 180;
+        const width = (dxPx * Math.cos(rad) - dyPx * Math.sin(rad)) / rect.width;
+        const height = (dxPx * Math.sin(rad) + dyPx * Math.cos(rad)) / rect.height;
         if (s.type === 'ellipse') {
-          return { ...s, rx: Math.max(0.005, (point.x - s.left) / 2), ry: Math.max(0.005, (point.y - s.top) / 2) };
+          return { ...s, rx: Math.max(0.005, width / 2), ry: Math.max(0.005, height / 2) };
         }
-        return { ...s, width: Math.max(0.01, point.x - s.left), height: Math.max(0.01, point.y - s.top) };
+        return { ...s, width: Math.max(0.01, width), height: Math.max(0.01, height) };
       });
       emit(next);
     }
@@ -247,17 +394,40 @@ export function ImageOcclusionEditor(props: {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     dragRef.current = null;
-    if (drag.kind === 'draw' && draft && (draft.width ?? 0) >= 0.01 && (draft.height ?? 0) >= 0.01) {
-      const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
-      const next = [...shapesRef.current, { ...draft, ordinal }];
-      emit(next);
-      setSelected(next.length - 1);
+    if (drag.kind === 'draw' && draft) {
+      const b = bounds(draft);
+      if (b.width >= 0.01 && b.height >= 0.01) {
+        const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
+        const next = [...shapesRef.current, { ...draft, ordinal }];
+        emit(next);
+        setSelected(next.length - 1);
+      }
     }
     setDraft(null);
   };
 
   const onStageKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && (polygonPoints.length || pendingText)) {
+      e.preventDefault();
+      setPolygonPoints([]);
+      setPolygonHover(null);
+      setPendingText(null);
+      return;
+    }
+    if (e.key === 'Enter' && polygonPoints.length >= 3) {
+      e.preventDefault();
+      finishPolygon(polygonPoints);
+      return;
+    }
     if (selected === null) return;
+    if ((e.key === '[' || e.key === ']') && rotatable(shapesRef.current[selected])) {
+      e.preventDefault();
+      const delta = (e.key === ']' ? 1 : -1) * (e.shiftKey ? 15 : 5);
+      emit(
+        shapesRef.current.map((s, i) => (i === selected ? withAngle(s, (s.angle ?? 0) + delta) : s)),
+      );
+      return;
+    }
     const step = e.shiftKey ? 0.02 : 0.005;
     const moves: Record<string, [number, number]> = {
       ArrowLeft: [-step, 0],
@@ -343,7 +513,7 @@ export function ImageOcclusionEditor(props: {
             class="io-stage"
             tabIndex={0}
             role="group"
-            aria-label="Image with masks. Drag on the image to draw a mask."
+            aria-label="Image with masks. Drag on the image to draw a mask, or tap points for a polygon or text annotation."
             onPointerDown={onStagePointerDown}
             onPointerMove={onStagePointerMove}
             onPointerUp={onStagePointerUp}
@@ -414,23 +584,135 @@ export function ImageOcclusionEditor(props: {
                   onPointerDown={onMaskPointerDown(i)}
                 >
                   {shape.type === 'text' ? (
-                    <span class="io-mask-text">{shape.text}</span>
+                    <span class="io-mask-text">{shape.text || 'Text'}</span>
                   ) : (
                     <span class="io-badge">{shape.ordinal}</span>
                   )}
                   {i === selected && (shape.type === 'rect' || shape.type === 'ellipse') && (
                     <span class="io-handle" aria-hidden="true" onPointerDown={onHandlePointerDown(i)} />
                   )}
+                  {i === selected && rotatable(shape) && (
+                    <span class="io-rotate-handle" aria-hidden="true" onPointerDown={onRotateHandlePointerDown(i)} />
+                  )}
                 </div>
               );
             })}
-            {draft && (
+            {draft &&
+              (() => {
+                const b = bounds(draft);
+                return (
+                  <div
+                    class={`io-mask draft${draft.type === 'ellipse' ? ' ellipse' : ''}`}
+                    style={`left:${b.left * 100}%;top:${b.top * 100}%;width:${b.width * 100}%;height:${b.height * 100}%`}
+                  />
+                );
+              })()}
+            {polygonPoints.length > 0 && (
+              <svg class="io-polygon" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <polygon
+                  class="io-draft-shape"
+                  points={[...polygonPoints, ...(polygonHover ? [polygonHover] : [])]
+                    .map((p) => `${(p.x * 100).toFixed(4)},${(p.y * 100).toFixed(4)}`)
+                    .join(' ')}
+                />
+                {polygonPoints.map((p, i) => (
+                  <circle key={i} class="io-draft-point" cx={p.x * 100} cy={p.y * 100} r={i === 0 ? 1.6 : 1.1} />
+                ))}
+              </svg>
+            )}
+            {pendingText && (
               <div
-                class="io-mask draft"
-                style={`left:${draft.left * 100}%;top:${draft.top * 100}%;width:${(draft.width ?? 0) * 100}%;height:${(draft.height ?? 0) * 100}%`}
-              />
+                class="io-mask text draft"
+                style={`left:${pendingText.x * 100}%;top:${pendingText.y * 100}%`}
+                aria-hidden="true"
+              >
+                <span class="io-mask-text">{textDraft.trim() || 'Text'}</span>
+              </div>
             )}
           </div>
+          <div class="io-toolbar">
+            <div class="io-mode" role="group" aria-label="Drawing tool">
+              {(
+                [
+                  ['rect', 'Rectangle'],
+                  ['ellipse', 'Ellipse'],
+                  ['polygon', 'Polygon'],
+                  ['text', 'Text'],
+                ] as [Tool, string][]
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  class={tool === value ? 'active' : ''}
+                  aria-pressed={tool === value}
+                  onClick={() => setTool(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {tool === 'polygon' && polygonPoints.length > 0 && (
+            <div class="io-toolbar">
+              <span class="io-selected-label">
+                Polygon: {polygonPoints.length} point{polygonPoints.length === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                class="btn small primary"
+                disabled={polygonPoints.length < 3}
+                onClick={() => finishPolygon(polygonPoints)}
+              >
+                Finish polygon
+              </button>
+              <button
+                type="button"
+                class="btn small"
+                onClick={() => {
+                  setPolygonPoints([]);
+                  setPolygonHover(null);
+                }}
+              >
+                Cancel polygon
+              </button>
+            </div>
+          )}
+          {pendingText && (
+            <div class="io-toolbar">
+              <input
+                type="text"
+                class="io-text-input"
+                aria-label="Annotation text"
+                placeholder="Annotation text"
+                value={textDraft}
+                // eslint-disable-next-line jsx-a11y/no-autofocus -- the user just tapped to place text
+                autoFocus
+                onInput={(e) => setTextDraft((e.target as HTMLInputElement).value)}
+                onKeyDown={(e: KeyboardEvent) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addTextAnnotation();
+                  } else if (e.key === 'Escape') {
+                    setPendingText(null);
+                    setTextDraft('');
+                  }
+                }}
+              />
+              <button type="button" class="btn small primary" disabled={!textDraft.trim()} onClick={addTextAnnotation}>
+                Add text
+              </button>
+              <button
+                type="button"
+                class="btn small"
+                onClick={() => {
+                  setPendingText(null);
+                  setTextDraft('');
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
           <div class="io-toolbar">
             <div class="io-mode" role="group" aria-label="Occlusion mode">
               <button
@@ -496,15 +778,64 @@ export function ImageOcclusionEditor(props: {
                   </button>
                 </>
               )}
+              {rotatable(selectedShape) && (
+                <>
+                  <button
+                    type="button"
+                    class="btn small"
+                    aria-label="Rotate left 15 degrees"
+                    onClick={() =>
+                      emit(
+                        shapesRef.current.map((s, i) =>
+                          i === selected ? withAngle(s, (s.angle ?? 0) - 15) : s,
+                        ),
+                      )
+                    }
+                  >
+                    Rotate −
+                  </button>
+                  <button
+                    type="button"
+                    class="btn small"
+                    aria-label="Rotate right 15 degrees"
+                    onClick={() =>
+                      emit(
+                        shapesRef.current.map((s, i) =>
+                          i === selected ? withAngle(s, (s.angle ?? 0) + 15) : s,
+                        ),
+                      )
+                    }
+                  >
+                    Rotate +
+                  </button>
+                </>
+              )}
+              {selectedShape.type === 'text' && (
+                <input
+                  type="text"
+                  class="io-text-input"
+                  aria-label="Annotation text"
+                  value={selectedShape.text ?? ''}
+                  onInput={(e) =>
+                    emit(
+                      shapesRef.current.map((s, i) =>
+                        i === selected ? { ...s, text: (e.target as HTMLInputElement).value } : s,
+                      ),
+                    )
+                  }
+                />
+              )}
               <button type="button" class="btn small danger" onClick={deleteSelected}>
-                Delete mask
+                {selectedShape.ordinal > 0 ? 'Delete mask' : 'Delete annotation'}
               </button>
             </div>
           ) : (
             <p class="hint-text">
-              Drag on the image to draw a mask, or use Add mask. Each mask becomes a card; tap a mask to move it,
-              resize it, or put it on the same card as another mask. Arrow keys move a selected mask, Alt+arrows
-              resize it.
+              {tool === 'polygon'
+                ? 'Tap points on the image to outline a mask, then tap the first point or Finish polygon. Each mask becomes a card.'
+                : tool === 'text'
+                  ? 'Tap the image to place a text annotation. Annotations always show and make no card.'
+                  : `Drag on the image to draw a${tool === 'ellipse' ? 'n ellipse' : ' rectangular'} mask, or use Add mask. Each mask becomes a card; tap a mask to move it, resize it, rotate it, or put it on the same card as another mask. Arrow keys move a selected mask, Alt+arrows resize it, [ and ] rotate it.`}
               {cardCount > 0 && ` ${cardCount} card${cardCount === 1 ? '' : 's'} so far.`}
             </p>
           )}

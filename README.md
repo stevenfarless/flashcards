@@ -95,12 +95,12 @@ links starter decks if you're starting from scratch, including a free
   `type:ci:` to ignore case, and `{{type:cloze:Text}}` on cloze types): type on the
   question side, Enter or Show answer reveals Anki's character comparison
   (`typeGood`/`typeBad`/`typeMissed`). Grading stays manual, as in Anki.
-- Image occlusion (Anki's built-in note type): draw rectangular masks on an
-  image, group masks onto one card, Hide All or Hide One mode, Header and
-  Back Extra fields, and a Toggle Masks button on the answer side. Imported
-  Anki image-occlusion notes (rectangle, ellipse, polygon, and text shapes)
-  study the same way, and notes created here open in Anki's mask editor.
-  Images stay on the device, like other media.
+- Image occlusion (Anki's built-in note type): draw rectangle, ellipse, and
+  polygon masks on an image, add text annotations, rotate masks, group masks
+  onto one card, Hide All or Hide One mode, Header and Back Extra fields,
+  and a Toggle Masks button on the answer side. Imported Anki
+  image-occlusion notes study the same way, and notes created here open in
+  Anki's mask editor. Images stay on the device, like other media.
 - Images and `[sound:…]` audio from imported packages.
 - Text-to-speech in templates (`{{tts en_US:Front}}`, with Anki's `voices=` and
   `speed=` options, `{{tts en_US:cloze-only:Text}}`, the
@@ -239,9 +239,7 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 - Sync with AnkiWeb is not implemented.
 - Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
 - LaTeX/MathJax rendering and card JavaScript (scripts are stripped for
-  safety; image occlusion masks are drawn by the app instead). Drawing new
-  ellipse, polygon, or text occlusion shapes (imported ones display and can
-  be moved, regrouped, or deleted).
+  safety; image occlusion masks are drawn by the app instead).
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
 - Some advanced FSRS features: the retention simulator, rescheduling all cards when

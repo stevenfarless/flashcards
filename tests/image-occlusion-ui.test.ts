@@ -239,3 +239,249 @@ describe('image occlusion editor preservation and keyboard access', () => {
     expect(root.textContent).toContain('Mask on card 1');
   });
 });
+
+describe('image occlusion editor shape tools (#212)', () => {
+  let root: HTMLElement;
+  const tick = () => new Promise<void>((r) => setTimeout(r, 50));
+
+  beforeEach(async () => {
+    await col.wipe();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+    await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+  });
+
+  afterEach(() => {
+    render(null, root);
+    root.remove();
+  });
+
+  /** Renders the editor on a 400x300 stage; returns the live field. */
+  const setup = async (initial = '') => {
+    let occlusion = initial;
+    render(
+      h(ImageOcclusionEditor, {
+        occlusion,
+        image: '<img src="heart.png">',
+        onChange: (o: string) => (occlusion = o),
+      }),
+      root,
+    );
+    await tick();
+    const stage = root.querySelector<HTMLElement>('.io-stage')!;
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    stage.setPointerCapture = () => {};
+    const pointer = (type: string, x: number, y: number, target: HTMLElement = stage) =>
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    const button = (label: string) =>
+      [...root.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)!;
+    return { stage, pointer, button, field: () => occlusion };
+  };
+
+  it('draws an ellipse by dragging and emits Anki format', async () => {
+    const { pointer, button, field } = await setup();
+    button('Ellipse').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointermove', 140, 90);
+    await tick();
+    expect(root.querySelector('.io-mask.draft.ellipse')).not.toBeNull();
+    pointer('pointerup', 140, 90);
+    await tick();
+    expect(field()).toBe('{{c1::image-occlusion:ellipse:left=.1:top=.1:rx=.125:ry=.1:oi=1}}<br>');
+    expect(root.querySelector('.io-mask.ellipse')).not.toBeNull();
+  });
+
+  it('draws a polygon point by point and finishes with the button', async () => {
+    const { pointer, button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 120, 30);
+    await tick();
+    expect(button('Finish polygon').disabled).toBe(true);
+    pointer('pointerdown', 80, 90);
+    await tick();
+    expect(root.textContent).toContain('Polygon: 3 points');
+    button('Finish polygon').click();
+    await tick();
+    expect(field()).toBe('{{c1::image-occlusion:polygon:left=.1:top=.1:points=.1,.1 .3,.1 .2,.3:oi=1}}<br>');
+  });
+
+  it('closes a polygon by tapping the first point, including taps over a mask', async () => {
+    const { pointer, button, field } = await setup(
+      '{{c1::image-occlusion:rect:left=.5:top=.5:width=.2:height=.2:oi=1}}<br>',
+    );
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 120, 30);
+    // The third point lands on the existing mask; it still counts.
+    pointer('pointerdown', 80, 90, root.querySelector<HTMLElement>('.io-mask')!);
+    await tick();
+    pointer('pointerdown', 44, 34);
+    await tick();
+    expect(field()).toContain('{{c2::image-occlusion:polygon:left=.1:top=.1:points=.1,.1 .3,.1 .2,.3:oi=1}}');
+  });
+
+  it('cancels an unfinished polygon without emitting a mask', async () => {
+    const { pointer, button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 120, 30);
+    await tick();
+    button('Cancel polygon').click();
+    await tick();
+    expect(field()).toBe('');
+    expect(button('Finish polygon')).toBeUndefined();
+  });
+
+  it('places a text annotation that makes no card', async () => {
+    const { pointer, button, field } = await setup();
+    button('Text').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    await tick();
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Annotation text"]')!;
+    expect(input).not.toBeNull();
+    input.value = 'Heart';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    button('Add text').click();
+    await tick();
+    expect(field()).toBe('{{c0::image-occlusion:text:left=.1:top=.1:text=Heart:fs=.04:oi=1}}<br>');
+    expect(root.textContent).toContain('Annotation');
+    // The selected annotation's text stays editable.
+    const edit = root.querySelector<HTMLInputElement>('input[aria-label="Annotation text"]')!;
+    edit.value = 'Aorta';
+    edit.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(field()).toContain('text=Aorta');
+  });
+
+  it('rotates a selected mask by button and keyboard, back to no angle at zero', async () => {
+    const { stage, button, field } = await setup(
+      '{{c1::image-occlusion:rect:left=.1:top=.1:width=.25:height=.2:oi=1}}<br>',
+    );
+    root.querySelector<HTMLElement>('.io-mask')!.focus();
+    await tick();
+    button('Rotate right 15 degrees').click();
+    await tick();
+    button('Rotate right 15 degrees').click();
+    await tick();
+    // 30 degrees is 833 ten-thousandths of a turn, as Anki stores it.
+    expect(field()).toContain(':angle=833:');
+    button('Rotate left 15 degrees').click();
+    await tick();
+    button('Rotate left 15 degrees').click();
+    await tick();
+    expect(field()).toBe('{{c1::image-occlusion:rect:left=.1:top=.1:width=.25:height=.2:oi=1}}<br>');
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+    await tick();
+    expect(field()).toContain(':angle=139:');
+  });
+
+  it('rotates by dragging the rotate handle around the mask corner', async () => {
+    const { pointer, field } = await setup(
+      '{{c1::image-occlusion:rect:left=.1:top=.1:width=.25:height=.2:oi=1}}<br>',
+    );
+    root.querySelector<HTMLElement>('.io-mask')!.focus();
+    await tick();
+    const handle = root.querySelector<HTMLElement>('.io-rotate-handle')!;
+    expect(handle).not.toBeNull();
+    // Grab directly above the corner (.1,.1) = (40,30)px, drag to
+    // directly right of it: a quarter turn clockwise.
+    pointer('pointerdown', 40, 0, handle);
+    pointer('pointermove', 70, 30);
+    await tick();
+    pointer('pointerup', 70, 30);
+    await tick();
+    expect(field()).toContain(':angle=2500:');
+  });
+
+  it('offers no rotation for polygon masks', async () => {
+    await setup('{{c1::image-occlusion:polygon:left=.1:top=.1:points=.1,.1 .3,.1 .2,.3:oi=1}}<br>');
+    (root.querySelector('polygon') as unknown as HTMLElement).focus();
+    await tick();
+    expect(root.textContent).toContain('Mask on card 1');
+    expect(root.textContent).not.toContain('Rotate');
+    expect(root.querySelector('.io-rotate-handle')).toBeNull();
+  });
+  it('keeps the rotate handle clamped inside the stage at any edge', async () => {
+    await setup('{{c1::image-occlusion:rect:left=.1:top=.01:width=.8:height=.9:angle=5000:oi=1}}<br>');
+    root.querySelector<HTMLElement>('.io-mask')!.focus();
+    await tick();
+    const handle = root.querySelector<HTMLElement>('.io-rotate-handle')!;
+    expect(handle).not.toBeNull();
+    // A stage-level overlay, not a child of the rotated mask, with
+    // its center clamped a handle-radius inside every edge.
+    expect(handle.parentElement?.classList.contains('io-stage')).toBe(true);
+    expect(handle.getAttribute('style')).toContain('clamp(24px');
+    expect(handle.getAttribute('style')).toContain('100% - 24px');
+  });
+
+  it('offers no rotation for unknown imported shape types', async () => {
+    await setup('{{c1::image-occlusion:star:left=.5:top=.5:points=.5,.5:oi=1}}<br>');
+    root.querySelector<HTMLElement>('.io-mask')!.focus();
+    await tick();
+    expect(root.textContent).toContain('Mask on card 1');
+    expect(root.textContent).not.toContain('Rotate');
+    expect(root.querySelector('.io-rotate-handle')).toBeNull();
+  });
+
+  it('spaces out cloze delimiters in annotation text', async () => {
+    const { pointer, button, field } = await setup();
+    button('Text').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    await tick();
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Annotation text"]')!;
+    input.value = 'a}}}b {{{c1::x}}';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    button('Add text').click();
+    await tick();
+    expect(field()).toContain('text=a} } }b { { {c1\\:\\:x} }:fs=.04');
+  });
+
+  it('refuses a near-invisible polygon', async () => {
+    const { pointer, button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 52, 30);
+    pointer('pointerdown', 46, 32);
+    await tick();
+    expect(button('Finish polygon').disabled).toBe(true);
+    expect(field()).toBe('');
+  });
+
+  it('refuses a zero-area collinear polygon', async () => {
+    const { pointer, button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointerdown', 120, 90);
+    pointer('pointerdown', 200, 150);
+    await tick();
+    expect(button('Finish polygon').disabled).toBe(true);
+    expect(field()).toBe('');
+  });
+  it('Add mask creates the selected tool shape, for keyboard users', async () => {
+    const { button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    button('Add mask').click();
+    await tick();
+    expect(field()).toBe('{{c1::image-occlusion:polygon:left=.4:top=.4:points=.4,.4 .6,.4 .5,.55:oi=1}}<br>');
+    button('Text').click();
+    await tick();
+    button('Add annotation').click();
+    await tick();
+    expect(field()).toContain('{{c0::image-occlusion:text:left=.4:top=.4:text=Text:fs=.04:oi=1}}');
+  });
+});

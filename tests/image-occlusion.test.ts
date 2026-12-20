@@ -178,6 +178,43 @@ describe('image occlusion in the collection', () => {
 });
 
 
+describe('image occlusion editor shapes (#212)', () => {
+  // Shapes as the mask editor now creates them: a rotated rectangle,
+  // a drawn ellipse and polygon, and a c0 text annotation with the
+  // editor's default font size. Angle is ten-thousandths of a turn.
+  const EDITOR_FIELD =
+    '{{c1::image-occlusion:rect:left=.1:top=.1:angle=1250:width=.25:height=.2:oi=1}}<br>' +
+    '{{c2::image-occlusion:ellipse:left=.5:top=.2:rx=.125:ry=.1:oi=1}}<br>' +
+    '{{c3::image-occlusion:polygon:left=.1:top=.6:points=.1,.6 .3,.6 .2,.8:oi=1}}<br>' +
+    '{{c0::image-occlusion:text:left=.05:top=.05:text=Heart:fs=.04:oi=1}}<br>';
+
+  it('parses and serializes editor shapes byte-for-byte', () => {
+    const shapes = parseOcclusions(EDITOR_FIELD);
+    expect(shapes.map((s) => s.type)).toEqual(['rect', 'ellipse', 'polygon', 'text']);
+    expect(shapes[0].angle).toBe(45);
+    expect(shapes[3]).toMatchObject({ ordinal: 0, text: 'Heart', fontSize: 0.04 });
+    expect(serializeOcclusions(shapes)).toBe(EDITOR_FIELD);
+    expect(clozeNumbers(EDITOR_FIELD)).toEqual([1, 2, 3]);
+  });
+
+  it('exports and re-imports editor shapes intact', async () => {
+    const fields = [EDITOR_FIELD, '<img src="heart.png">', '', '', ''];
+    const source = new Collection(new MemoryPersistence());
+    await source.load();
+    await source.putMedia('heart.png', new NodeBlob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) as Blob);
+    source.addNote(NT_IMAGE_OCCLUSION, fields, [], DEFAULT_DECK_ID);
+    const exported = await exportApkg(source, DEFAULT_DECK_ID);
+
+    const target = new Collection(new MemoryPersistence());
+    await target.load();
+    const result = await importApkg(target, exported.bytes);
+    expect(result.partial).toBe(false);
+    const note = [...target.notes.values()].find((n) => n.fields[0].includes('image-occlusion'));
+    expect(note?.fields).toEqual(fields);
+    expect(target.cardsOfNote(note!.id).map((c) => c.ord).sort()).toEqual([0, 1, 2]);
+  });
+});
+
 describe('image occlusion field identity and preservation', () => {
   it('finds Occlusion/Image by tag when fields are renamed or reordered', () => {
     expect(

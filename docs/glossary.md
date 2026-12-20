@@ -159,3 +159,13 @@ work touches terms; scheduler terms first (#87).
   fields are also tagged 0/1) vetoes recognition. Rendering follows Anki: active masks
   covered in the active colour, the answer side reveals them with a
   highlight outline and a Toggle Masks button.
+- **Orphan card / card reconciliation**: a cloze-kind card (cloze or
+  image occlusion) whose cloze number no longer exists in the note's
+  fields, e.g. after deleting a mask. Saving the note reconciles its
+  cards against the cloze numbers present: missing cards are
+  generated, orphan cards are deleted through the journaled delete
+  path (delete event + tombstone, review history kept), and ordinals
+  stay tied to cloze numbers with no renumbering, as in Anki. An edit
+  that deletes cards is not undoable and clears undo history. Bulk
+  field maintenance (adding a field to a note type) does not
+  reconcile; orphans wait for the next save of the note (#217).

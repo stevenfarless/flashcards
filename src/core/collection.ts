@@ -195,6 +195,12 @@ interface UndoEntry {
   cardId?: number;
   /** In-flight answer intent key; undoing the answer frees the tap to be re-answered. */
   intentKey?: string;
+  /**
+   * Set by a nested operation that deleted cards (#217 reconciliation):
+   * the outer transaction must not become undoable, however it was
+   * opened, because undo cannot restore a deleted card.
+   */
+  nonUndoable?: boolean;
 }
 
 type Listener = () => void;
@@ -1019,7 +1025,7 @@ export class Collection {
       if (op.before.size && !['Answer', 'Mark', 'Unmark', 'Flag', 'Collapse'].includes(label)) {
         this.queueGeneration++;
       }
-      if (opts.undoable !== false && op.before.size) {
+      if (opts.undoable !== false && !op.nonUndoable && op.before.size) {
         this.undoStack.push(op);
         if (this.undoStack.length > 30) this.undoStack.shift();
       }
@@ -3919,21 +3925,90 @@ export class Collection {
     };
   }
 
-  /** Saves edited fields/tags and generates any newly required cards. */
-  updateNote(note: Note, deckIdForNewCards?: number) {
-    this.transact('Edit note', () => {
-      const clean = { ...note, tags: normalizeTags(note.tags), mod: this.clock() };
-      this.put('notes', clean);
-      this.generateMissingCards(clean, deckIdForNewCards);
-    });
+  /**
+   * Saves edited fields/tags, generates any newly required cards, and
+   * removes cloze cards whose cloze number no longer exists in the
+   * fields (#217: deleting an image occlusion mask, or a cloze
+   * deletion, left its generated card behind as an orphan). Removal
+   * goes through deleteCardsAndOrphanNotes, so each orphan records a
+   * manual 'delete' event and a deleted-uid tombstone and the deletion
+   * syncs; review history rows are preserved. Card deletion is final,
+   * so an edit that removes cards is not undoable and earlier undo
+   * history is cleared, like changeNotetype: a stale before-image must
+   * not restore fields whose card is gone. Standard notes are exempt:
+   * emptying a field keeps its cards, as before.
+   *
+   * `reconcileCards: false` skips card generation and orphan removal
+   * entirely, for bulk field-array maintenance that is not a note
+   * save: adding a field to a note type rewrites every note of the
+   * type inside one undoable transaction, and must not silently
+   * delete pre-existing orphan cards across the whole type (or break
+   * that transaction's undo). Orphans are removed on the next actual
+   * save of the note.
+   */
+  updateNote(note: Note, deckIdForNewCards?: number, opts: { reconcileCards?: boolean } = {}) {
+    const reconcile = opts.reconcileCards !== false;
+    // Capture the type-change exemption before the note is saved: once
+    // put() lands, the stored type equals the incoming type and the
+    // exemption would no longer be visible to generateMissingCards.
+    const stored = this.notes.get(note.id);
+    const typeChanging = !!stored && stored.notetypeId !== note.notetypeId;
+    const deletesCards = reconcile && !typeChanging && this.orphanedClozeCards(note).length > 0;
+    const outermost = !this.op;
+    if (deletesCards && this.op) {
+      // Nested inside another transaction: that transaction must not
+      // become undoable, and earlier history is already stale.
+      this.op.nonUndoable = true;
+      this.undoStack = [];
+    }
+    this.transact(
+      'Edit note',
+      () => {
+        const clean = { ...note, tags: normalizeTags(note.tags), mod: this.clock() };
+        this.put('notes', clean);
+        if (reconcile) this.generateMissingCards(clean, deckIdForNewCards, !typeChanging);
+      },
+      { undoable: !deletesCards },
+    );
+    if (deletesCards && outermost) this.undoStack = [];
   }
 
-  private generateMissingCards(note: Note, deckId?: number) {
+  /**
+   * Cards of a cloze-kind note (cloze and image occlusion alike) whose
+   * ordinal has no cloze number in the note's fields. Ordinals stay
+   * tied to cloze numbers, as in Anki: deleting c2 leaves c1 and c3
+   * with their own scheduling, and nothing is renumbered. A note whose
+   * type is being changed by the caller is exempt, but that exemption
+   * is the caller's to apply: updateNote captures it before saving and
+   * threads it through generateMissingCards, because once the note is
+   * stored the type change is no longer visible here. This check
+   * itself is purely fields-versus-cards, so it gives the same answer
+   * before and after the save, including for a note not currently
+   * stored whose cards are.
+   */
+  private orphanedClozeCards(note: Note): Card[] {
+    const nt = this.notetypes.get(note.notetypeId);
+    if (!nt || nt.kind !== 'cloze') return [];
+    const valid = new Set(cardOrdinals(nt, note.fields));
+    return this.cardsOfNote(note.id).filter((c) => !valid.has(c.ord));
+  }
+
+  private generateMissingCards(note: Note, deckId?: number, deleteOrphans = true) {
     const nt = this.notetypes.get(note.notetypeId);
     if (!nt) return;
     const existing = this.cardsOfNote(note.id);
-    const have = new Set(existing.map((c) => c.ord));
+    // Capture the deck before any orphan removal: a renumbered note
+    // (c1 becomes c2) deletes its only card and generates the new one
+    // in the same deck.
     const target = deckId ?? existing[0]?.odid ?? existing[0]?.deckId ?? DEFAULT_DECK_ID;
+    const orphans = deleteOrphans ? this.orphanedClozeCards(note) : [];
+    if (orphans.length) {
+      this.deleteCardsAndOrphanNotes(
+        orphans.map((c) => c.id),
+        { preserveNotes: true },
+      );
+    }
+    const have = new Set(this.cardsOfNote(note.id).map((c) => c.ord));
     let pos = 0;
     for (const ord of cardOrdinals(nt, note.fields)) {
       if (have.has(ord)) continue;
@@ -4134,8 +4209,9 @@ export class Collection {
   /**
    * Removes a field from a note type: the field's content is dropped from
    * every note of the type and references to it are stripped from the card
-   * templates (see stripFieldReferences). Cards are kept, matching how
-   * editing a note's fields never deletes its cards. Destructive and final
+   * templates (see stripFieldReferences). Cards are kept; field removal
+   * itself never deletes a card (a later note edit reconciles cloze
+   * cards against the surviving fields, #217). Destructive and final
    * (no undo, and earlier undo history is cleared), like card deletion;
    * the note type and each touched note
    * journal as ordinary record changes so the removal syncs. The last

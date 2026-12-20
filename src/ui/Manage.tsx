@@ -149,7 +149,8 @@ export function NotetypeEditor({ id }: { id: number }) {
               if (!name?.trim() || nt.fields.includes(name)) return;
               col.transact('Add field', () => {
                 save({ fields: [...nt.fields, name.trim()] });
-                for (const n of col.notes.values()) if (n.notetypeId === id) col.updateNote({ ...n, fields: [...n.fields, ''] });
+                for (const n of col.notes.values())
+                  if (n.notetypeId === id) col.updateNote({ ...n, fields: [...n.fields, ''] }, undefined, { reconcileCards: false });
               });
             }}
           >

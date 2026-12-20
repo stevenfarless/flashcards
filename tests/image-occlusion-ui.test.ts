@@ -440,12 +440,12 @@ describe('image occlusion editor shape tools (#212)', () => {
     pointer('pointerdown', 40, 30);
     await tick();
     const input = root.querySelector<HTMLInputElement>('input[aria-label="Annotation text"]')!;
-    input.value = 'a}}b {{c1::x}}';
+    input.value = 'a}}}b {{{c1::x}}';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     button('Add text').click();
     await tick();
-    expect(field()).toContain('text=a} }b { {c1\\:\\:x} }:fs=.04');
+    expect(field()).toContain('text=a} } }b { { {c1\\:\\:x} }:fs=.04');
   });
 
   it('refuses a near-invisible polygon', async () => {
@@ -470,5 +470,18 @@ describe('image occlusion editor shape tools (#212)', () => {
     await tick();
     expect(button('Finish polygon').disabled).toBe(true);
     expect(field()).toBe('');
+  });
+  it('Add mask creates the selected tool shape, for keyboard users', async () => {
+    const { button, field } = await setup();
+    button('Polygon').click();
+    await tick();
+    button('Add mask').click();
+    await tick();
+    expect(field()).toBe('{{c1::image-occlusion:polygon:left=.4:top=.4:points=.4,.4 .6,.4 .5,.55:oi=1}}<br>');
+    button('Text').click();
+    await tick();
+    button('Add annotation').click();
+    await tick();
+    expect(field()).toContain('{{c0::image-occlusion:text:left=.4:top=.4:text=Text:fs=.04:oi=1}}');
   });
 });

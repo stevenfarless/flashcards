@@ -118,6 +118,7 @@ export function ImageOcclusionEditor(props: {
       setSelected(null);
       setPolygonPoints([]);
       setPendingText(null);
+      setTextDraft('');
     }
   }, [props.occlusion]);
 
@@ -182,7 +183,8 @@ export function ImageOcclusionEditor(props: {
   // Cloze delimiters cannot appear in annotation text: the field
   // format ends the shape at the first }}, silently dropping the
   // rest, so they are spaced out as the user types.
-  const sanitizeAnnotationText = (text: string) => text.replace(/\}\}/g, '} }').replace(/\{\{/g, '{ {');
+  const sanitizeAnnotationText = (text: string) =>
+    text.replace(/\}(?=\})/g, '} ').replace(/\{(?=\{)/g, '{ ');
 
   const addTextAnnotation = () => {
     const text = sanitizeAnnotationText(textDraft).trim();
@@ -729,6 +731,7 @@ export function ImageOcclusionEditor(props: {
                   } else if (e.key === 'Escape') {
                     setPendingText(null);
                     setTextDraft('');
+                    stageRef.current?.focus();
                   }
                 }}
               />
@@ -772,18 +775,32 @@ export function ImageOcclusionEditor(props: {
               class="btn small"
               onClick={() => {
                 const ordinal = Math.max(0, ...shapesRef.current.map((s) => s.ordinal)) + 1;
-                const next = [
-                  ...shapesRef.current,
+                const shape: OcclusionShape =
                   tool === 'ellipse'
-                    ? { ordinal, type: 'ellipse' as const, left: 0.4, top: 0.4, rx: 0.1, ry: 0.05, occludeInactive: hideAll }
-                    : { ordinal, type: 'rect' as const, left: 0.4, top: 0.4, width: 0.2, height: 0.1, occludeInactive: hideAll },
-                ];
+                    ? { ordinal, type: 'ellipse', left: 0.4, top: 0.4, rx: 0.1, ry: 0.05, occludeInactive: hideAll }
+                    : tool === 'polygon'
+                      ? {
+                          ordinal,
+                          type: 'polygon',
+                          left: 0.4,
+                          top: 0.4,
+                          points: [
+                            { x: 0.4, y: 0.4 },
+                            { x: 0.6, y: 0.4 },
+                            { x: 0.5, y: 0.55 },
+                          ],
+                          occludeInactive: hideAll,
+                        }
+                      : tool === 'text'
+                        ? { ordinal: 0, type: 'text', left: 0.4, top: 0.4, text: 'Text', fontSize: 0.04, occludeInactive: hideAll }
+                        : { ordinal, type: 'rect', left: 0.4, top: 0.4, width: 0.2, height: 0.1, occludeInactive: hideAll };
+                const next = [...shapesRef.current, shape];
                 emit(next);
                 setSelected(next.length - 1);
                 stageRef.current?.focus();
               }}
             >
-              Add mask
+              {tool === 'text' ? 'Add annotation' : 'Add mask'}
             </button>
             <button type="button" class="btn small" onClick={() => fileRef.current?.click()}>
               Replace image

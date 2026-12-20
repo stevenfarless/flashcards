@@ -254,6 +254,62 @@ describe('image occlusion in the collection', () => {
     collection.updateNote({ ...collection.notes.get(basic.id)!, fields: ['', 'back'] });
     expect(collection.cardsOfNote(basic.id)).toHaveLength(1);
   });
+
+  // Adding a field rewrites every note of the type inside one undoable
+  // transaction (Manage.tsx); it is not a note save and must not delete
+  // pre-existing orphan cards or break that transaction's undo.
+  it('adding a field to a cloze type leaves orphan cards and undo intact', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const note = collection.addNote(NT_CLOZE, ['{{c1::hola}} {{c2::hello}}', ''], [], DEFAULT_DECK_ID);
+    expect(collection.cardsOfNote(note.id)).toHaveLength(2);
+    // A pre-existing orphan, as #217 or an import can leave: c2's text
+    // is gone but its card remains.
+    collection.updateNote(
+      { ...collection.notes.get(note.id)!, fields: ['{{c1::hola}}', ''] },
+      undefined,
+      { reconcileCards: false },
+    );
+
+    const nt = collection.notetypes.get(NT_CLOZE)!;
+    collection.transact('Add field', () => {
+      collection.saveNotetype({ ...nt, fields: [...nt.fields, 'Hint'] });
+      for (const n of collection.notes.values())
+        if (n.notetypeId === NT_CLOZE)
+          collection.updateNote({ ...n, fields: [...n.fields, ''] }, undefined, { reconcileCards: false });
+    });
+    expect(collection.cardsOfNote(note.id)).toHaveLength(2);
+    expect(collection.notes.get(note.id)!.fields).toHaveLength(3);
+    expect(collection.undoLabel).toBe('Add field');
+
+    collection.undo();
+    expect(collection.notetypes.get(NT_CLOZE)!.fields).toHaveLength(2);
+    expect(collection.notes.get(note.id)!.fields).toEqual(['{{c1::hola}}', '']);
+    expect(collection.cardsOfNote(note.id)).toHaveLength(2);
+
+    // The orphan is removed on the next actual save of the note.
+    collection.updateNote({ ...collection.notes.get(note.id)! });
+    expect(collection.cardsOfNote(note.id).map((c) => c.ord)).toEqual([0]);
+  });
+
+  // Orphans can also arise from a template edit (the template stops
+  // referencing the field holding the deletions); reconciliation is
+  // deferred to the next save of the note, by design.
+  it('a template edit orphans cards until the next note save', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const note = collection.addNote(NT_CLOZE, ['{{c1::hola}} {{c2::hello}}', 'extra'], [], DEFAULT_DECK_ID);
+    expect(collection.cardsOfNote(note.id)).toHaveLength(2);
+    const nt = collection.notetypes.get(NT_CLOZE)!;
+    collection.saveNotetype({
+      ...nt,
+      templates: nt.templates.map((t) => ({ ...t, qfmt: '{{cloze:Back Extra}}' })),
+    });
+    expect(collection.cardsOfNote(note.id)).toHaveLength(2);
+    collection.updateNote({ ...collection.notes.get(note.id)!, tags: ['tagged'] });
+    expect(collection.cardsOfNote(note.id)).toHaveLength(0);
+    expect(collection.notes.has(note.id)).toBe(true);
+  });
 });
 
 

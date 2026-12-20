@@ -3931,16 +3931,25 @@ export class Collection {
    * history is cleared, like changeNotetype: a stale before-image must
    * not restore fields whose card is gone. Standard notes are exempt:
    * emptying a field keeps its cards, as before.
+   *
+   * `reconcileCards: false` skips card generation and orphan removal
+   * entirely, for bulk field-array maintenance that is not a note
+   * save: adding a field to a note type rewrites every note of the
+   * type inside one undoable transaction, and must not silently
+   * delete pre-existing orphan cards across the whole type (or break
+   * that transaction's undo). Orphans are removed on the next actual
+   * save of the note.
    */
-  updateNote(note: Note, deckIdForNewCards?: number) {
-    const deletesCards = this.orphanedClozeCards(note).length > 0;
+  updateNote(note: Note, deckIdForNewCards?: number, opts: { reconcileCards?: boolean } = {}) {
+    const reconcile = opts.reconcileCards !== false;
+    const deletesCards = reconcile && this.orphanedClozeCards(note).length > 0;
     const outermost = !this.op;
     this.transact(
       'Edit note',
       () => {
         const clean = { ...note, tags: normalizeTags(note.tags), mod: this.clock() };
         this.put('notes', clean);
-        this.generateMissingCards(clean, deckIdForNewCards);
+        if (reconcile) this.generateMissingCards(clean, deckIdForNewCards);
       },
       { undoable: !deletesCards },
     );

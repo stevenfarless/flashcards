@@ -10,7 +10,7 @@ import {
   parseOcclusions,
   serializeOcclusions,
 } from '../src/core/imageOcclusion';
-import { builtinNotetypes, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
+import { builtinNotetypes, NT_BASIC, NT_CLOZE, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { cardOrdinals, clozeNumbers, renderCard } from '../src/core/template';
 import { exportApkg } from '../src/exporters/apkg';
 import { importApkg } from '../src/importers/apkg';
@@ -174,6 +174,85 @@ describe('image occlusion in the collection', () => {
     expect(nt.fieldTags).toEqual([0, 1, 2, 3, 4]);
     expect(isImageOcclusionNotetype(nt)).toBe(true);
     expect(target.cardsOfNote(note!.id).map((c) => c.ord).sort()).toEqual([0, 1, 2]);
+  });
+
+  // #217: deleting every mask of a group and saving must remove that
+  // group's card, journaled like any card deletion, without touching
+  // the surviving cards or renumbering them.
+  it('deleting a mask group removes its card on save, survivors untouched', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const note = collection.addNote(NT_IMAGE_OCCLUSION, FIELDS, [], DEFAULT_DECK_ID);
+    const before = collection.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    expect(before.map((c) => c.ord)).toEqual([0, 1, 2]);
+    await collection.answer(before[0].id, 3, 1000);
+    await collection.answer(before[2].id, 3, 1000);
+    const survivors = [before[0], before[2]].map((c) => ({ ...collection.cards.get(c.id)! }));
+    expect(survivors.map((c) => c.reps)).toEqual([1, 1]);
+
+    // Both c2 shapes deleted in the editor; c1, c3, and the c0 text
+    // annotation remain, with no renumbering.
+    const occlusion = parseOcclusions(FIELDS[0]).filter((s) => s.ordinal !== 2);
+    collection.updateNote({
+      ...collection.notes.get(note.id)!,
+      fields: [serializeOcclusions(occlusion), ...FIELDS.slice(1)],
+    });
+
+    const after = collection.cardsOfNote(note.id).sort((a, b) => a.ord - b.ord);
+    expect(after.map((c) => c.ord)).toEqual([0, 2]);
+    expect(after.map((c) => c.uid)).toEqual(survivors.map((c) => c.uid));
+    for (const [i, card] of after.entries()) {
+      expect(card.reps).toBe(survivors[i].reps);
+      expect(card.ivl).toBe(survivors[i].ivl);
+      expect(card.due).toBe(survivors[i].due);
+      expect(card.stability).toBe(survivors[i].stability);
+    }
+    expect(collection.notes.has(note.id)).toBe(true);
+    // The removal is journaled for sync exactly like a card deletion:
+    // one manual 'delete' event for the orphan, its Manual revlog row,
+    // and a sync-journal entry for the card record.
+    const deleteEvents = [...collection.events.values()].filter((e) => e.manual?.action === 'delete');
+    expect(deleteEvents).toHaveLength(1);
+    expect(deleteEvents[0].cardUid).toBe(before[1].uid);
+    expect([...collection.revlog.values()].filter((r) => r.cardId === before[1].id)).toHaveLength(1);
+    expect(collection.syncJournal.has(`cards:${before[1].id}`)).toBe(true);
+    // Deletion is final: the edit is not undoable and stale undo
+    // history is gone, so undo cannot restore the deleted mask's card.
+    expect(collection.undoLabel).toBeUndefined();
+    expect(collection.undo()).toBeUndefined();
+    expect(collection.cards.has(before[1].id)).toBe(false);
+  });
+
+  it('cloze edits reconcile the same way; standard notes keep their cards', async () => {
+    const collection = new Collection(new MemoryPersistence());
+    await collection.load();
+    const cloze = collection.addNote(
+      NT_CLOZE,
+      ['{{c1::hola}} means {{c2::hello}} and {{c3::hi}}', ''],
+      [],
+      DEFAULT_DECK_ID,
+    );
+    expect(collection.cardsOfNote(cloze.id)).toHaveLength(3);
+    collection.updateNote({
+      ...collection.notes.get(cloze.id)!,
+      fields: ['{{c1::hola}} means hello and {{c3::hi}}', ''],
+    });
+    expect(collection.cardsOfNote(cloze.id).map((c) => c.ord).sort()).toEqual([0, 2]);
+    // Removing every deletion removes every card but keeps the note,
+    // so re-adding a deletion generates fresh cards.
+    collection.updateNote({ ...collection.notes.get(cloze.id)!, fields: ['hola means hello', ''] });
+    expect(collection.cardsOfNote(cloze.id)).toHaveLength(0);
+    expect(collection.notes.has(cloze.id)).toBe(true);
+    collection.updateNote({
+      ...collection.notes.get(cloze.id)!,
+      fields: ['{{c1::hola}} means hello', ''],
+    });
+    expect(collection.cardsOfNote(cloze.id).map((c) => c.ord)).toEqual([0]);
+
+    // A standard note whose front is emptied keeps its card, as before.
+    const basic = collection.addNote(NT_BASIC, ['front', 'back'], [], DEFAULT_DECK_ID);
+    collection.updateNote({ ...collection.notes.get(basic.id)!, fields: ['', 'back'] });
+    expect(collection.cardsOfNote(basic.id)).toHaveLength(1);
   });
 });
 

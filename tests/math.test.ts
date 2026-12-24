@@ -134,6 +134,7 @@ describe('renderMath', () => {
     expect(el.innerHTML).not.toContain('href="javascript:');
     expect(el.innerHTML).not.toContain('onerror');
     expect(el.querySelector('a')).toBeNull();
+    expect(el.querySelector('.evil')).toBeNull();
   });
 
   it('is a no-op on a card without math', async () => {

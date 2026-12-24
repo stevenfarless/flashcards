@@ -53,6 +53,9 @@ function unwrapLatex(body: string): { tex: string; display: boolean } {
  */
 export function findMath(text: string): MathSpan[] {
   const spans: MathSpan[] = [];
+  // Delimiters whose closer is known absent from some index on, so a
+  // card full of unclosed openers stays linear instead of quadratic.
+  const noCloserFrom = new Map<string, number>();
   let i = 0;
   while (i < text.length) {
     let best: { at: number; delim: (typeof DELIMITERS)[number] } | null = null;
@@ -63,7 +66,12 @@ export function findMath(text: string): MathSpan[] {
     if (!best) break;
     const { at, delim } = best;
     const bodyStart = at + delim.open.length;
-    const closeAt = text.indexOf(delim.close, bodyStart);
+    const exhausted = noCloserFrom.get(delim.close);
+    const closeAt =
+      exhausted !== undefined && bodyStart >= exhausted
+        ? -1
+        : text.indexOf(delim.close, bodyStart);
+    if (closeAt === -1) noCloserFrom.set(delim.close, bodyStart);
     const body = closeAt === -1 ? '' : text.slice(bodyStart, closeAt);
     if (closeAt === -1 || !body.trim() || body.includes('\0')) {
       // Not math: leave the opener literal and scan past it.
@@ -165,9 +173,9 @@ export async function renderMath(card: HTMLElement, shadow: ShadowRoot): Promise
   ]);
 
   if (!fontFacesInstalled) {
-    fontFacesInstalled = true;
     const faces = katexCss.match(/@font-face\{[^}]*\}/g)?.join('\n');
     if (faces) {
+      fontFacesInstalled = true;
       const style = document.createElement('style');
       style.textContent = faces;
       document.head.appendChild(style);
@@ -196,6 +204,9 @@ export async function renderMath(card: HTMLElement, shadow: ShadowRoot): Promise
         throwOnError: true,
         trust: false,
         strict: 'ignore',
+        // Cap \rule/\hspace sizes from imported decks so one card
+        // cannot blow up the study layout.
+        maxSize: 50,
       });
       el.className = span.display ? 'math-display' : 'math-inline';
     } catch {

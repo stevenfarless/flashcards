@@ -8,6 +8,8 @@ import { builtinNotetypes, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { renderCard } from '../src/core/template';
 import { CardView, OCCLUSION_ANSWER_RESERVE, occlusionMaxHeight, sanitize } from '../src/ui/CardView';
 import { ImageOcclusionEditor } from '../src/ui/ImageOcclusionEditor';
+import { NoteEditor } from '../src/ui/Editor';
+import { DEFAULT_DECK_ID } from '../src/core/collection';
 import { col } from '../src/ui/state';
 
 // #43 UI: mask drawing in CardView and the editor. Fixture field as
@@ -483,5 +485,154 @@ describe('image occlusion editor shape tools (#212)', () => {
     button('Add annotation').click();
     await tick();
     expect(field()).toContain('{{c0::image-occlusion:text:left=.4:top=.4:text=Text:fs=.04:oi=1}}');
+  });
+
+  // #218: polygon masks show their card-number badge like rect and
+  // ellipse masks do.
+  it('shows a numbered badge on a polygon mask', async () => {
+    await setup('{{c2::image-occlusion:polygon:left=.1:top=.1:points=.1,.1 .3,.1 .2,.3:oi=1}}<br>');
+    const badge = root.querySelector('.io-polygon-badge')!;
+    expect(badge).not.toBeNull();
+    expect(badge.textContent).toBe('2');
+    expect(badge.getAttribute('style')).toContain('calc(10% + 2px)');
+  });
+
+  // #218: a text annotation's rotate handle centres over the text
+  // box, not on its left edge. jsdom measures no layout, so this
+  // pins the estimated box: "Heart" at left=.1 is .03 + 5*.012 = .09
+  // wide, centre .145.
+  it('centres the rotate handle over a selected text annotation', async () => {
+    await setup('{{c0::image-occlusion:text:left=.1:top=.4:text=Heart:fs=.04:oi=1}}<br>');
+    root.querySelector<HTMLElement>('.io-mask.text')!.focus();
+    await tick();
+    const handle = root.querySelector<HTMLElement>('.io-rotate-handle')!;
+    expect(handle).not.toBeNull();
+    expect(handle.getAttribute('style')).toContain('clamp(24px, 14.5%');
+  });
+
+  // #218: dragging diagonally draws an axis-aligned bounding-box
+  // ellipse; rotation is only set by the rotate handle/buttons/keys
+  // (Anki stores it as the angle property), never by the draw drag.
+  it('a diagonal drag draws an ellipse with no rotation', async () => {
+    const { pointer, button, field } = await setup();
+    button('Ellipse').click();
+    await tick();
+    pointer('pointerdown', 40, 30);
+    pointer('pointermove', 200, 150);
+    await tick();
+    const draft = root.querySelector<HTMLElement>('.io-mask.draft.ellipse')!;
+    expect(draft.getAttribute('style')).not.toContain('rotate');
+    pointer('pointerup', 200, 150);
+    await tick();
+    expect(field()).toBe('{{c1::image-occlusion:ellipse:left=.1:top=.1:rx=.2:ry=.2:oi=1}}<br>');
+    expect(field()).not.toContain('angle');
+    expect(root.querySelector<HTMLElement>('.io-mask.ellipse')!.getAttribute('style')).not.toContain('rotate');
+  });
+
+  // #218: selecting a mask reports its card number for the preview;
+  // selecting an annotation reports nothing.
+  it('reports the selected mask card number', async () => {
+    const reported: number[] = [];
+    const occlusion =
+      '{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:oi=1}}<br>' +
+      '{{c2::image-occlusion:ellipse:left=.5:top=.5:rx=.1:ry=.1:oi=1}}<br>' +
+      '{{c0::image-occlusion:text:left=.1:top=.8:text=Heart:fs=.04:oi=1}}<br>';
+    render(
+      h(ImageOcclusionEditor, {
+        occlusion,
+        image: '<img src="heart.png">',
+        onChange: () => {},
+        onSelectOrdinal: (ordinal: number) => reported.push(ordinal),
+      }),
+      root,
+    );
+    await tick();
+    root.querySelector<HTMLElement>('.io-mask.ellipse')!.focus();
+    await tick();
+    expect(reported).toEqual([2]);
+    root.querySelector<HTMLElement>('.io-mask.text')!.focus();
+    await tick();
+    expect(reported).toEqual([2]);
+  });
+});
+
+// #218 at the note-editor level: live header card count, preview
+// following mask selection, and the formatting toolbar below the
+// mask editor instead of above the image.
+describe('image occlusion note editor polish (#218)', () => {
+  let root: HTMLElement;
+  const tick = () => new Promise<void>((r) => setTimeout(r, 50));
+
+  beforeEach(async () => {
+    await col.wipe();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    URL.createObjectURL = () => 'blob:mock';
+    URL.revokeObjectURL = () => {};
+    await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+  });
+
+  afterEach(() => {
+    render(null, root);
+    root.remove();
+  });
+
+  const button = (label: string) =>
+    [...root.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)!;
+  const cardsValue = () =>
+    [...root.querySelectorAll('.row.static')].find((r) => r.textContent?.includes('Cards'))?.querySelector('.value')
+      ?.textContent;
+
+  it('header card count updates while adding masks, before save', async () => {
+    const note = col.addNote(
+      NT_IMAGE_OCCLUSION,
+      ['{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.2:oi=1}}<br>', '<img src="heart.png">', '', '', ''],
+      [],
+      DEFAULT_DECK_ID,
+    );
+    render(h(NoteEditor, { noteId: note.id, onDone: () => {} }), root);
+    await tick();
+    expect(cardsValue()).toBe('1');
+    button('Add mask').click();
+    await tick();
+    expect(cardsValue()).toBe('2');
+    // Unsaved: the stored note still has one card.
+    expect(col.cardsOfNote(note.id)).toHaveLength(1);
+  });
+
+  it('preview follows the selected mask card', async () => {
+    const note = col.addNote(
+      NT_IMAGE_OCCLUSION,
+      [OCCLUSION, '<img src="heart.png">', 'Label the heart', 'Extra', ''],
+      [],
+      DEFAULT_DECK_ID,
+    );
+    render(h(NoteEditor, { noteId: note.id, onDone: () => {} }), root);
+    await tick();
+    button('Preview').click();
+    await tick();
+    expect(root.textContent).toContain('Front · Card 1');
+    const masks = root.querySelectorAll<HTMLElement>('.io-mask');
+    masks[1].focus();
+    await tick();
+    expect(root.textContent).toContain('Front · Card 2');
+  });
+
+  it('formatting toolbar sits below the mask editor, Preview stays on top', async () => {
+    const note = col.addNote(
+      NT_IMAGE_OCCLUSION,
+      [OCCLUSION, '<img src="heart.png">', 'Label the heart', 'Extra', ''],
+      [],
+      DEFAULT_DECK_ID,
+    );
+    render(h(NoteEditor, { noteId: note.id, onDone: () => {} }), root);
+    await tick();
+    const ioEditor = root.querySelector('.io-editor')!;
+    const bold = [...root.querySelectorAll('button')].find((b) => b.title === 'Bold (Ctrl+B)')!;
+    const preview = button('Preview');
+    // Bold (for Header/Back Extra) comes after the mask editor in
+    // document order; Preview comes before it.
+    expect(ioEditor.compareDocumentPosition(bold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(ioEditor.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 });

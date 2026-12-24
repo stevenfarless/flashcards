@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { col, toast } from './state';
 import {
@@ -10,8 +11,24 @@ import {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-/** Bounding box of a shape as image fractions, for overlay placement. */
-function bounds(shape: OcclusionShape): { left: number; top: number; width: number; height: number } {
+/** Bounding box of a shape as image fractions, for overlay placement.
+ * A text annotation's box is auto-sized by its text, so callers pass
+ * the measured box when they have it; the estimate (roughly 14px
+ * text on a mid-width stage) is only a fallback before measurement.
+ * Without a width the rotate handle centred on the annotation's
+ * left edge, detached from the text (#218). */
+function bounds(
+  shape: OcclusionShape,
+  measured?: { width: number; height: number },
+): { left: number; top: number; width: number; height: number } {
+  if (shape.type === 'text') {
+    return {
+      left: shape.left,
+      top: shape.top,
+      width: measured?.width ?? Math.min(0.9, 0.03 + (shape.text?.length ?? 4) * 0.012),
+      height: measured?.height ?? 0.06,
+    };
+  }
   if (shape.type === 'ellipse') {
     return { left: shape.left, top: shape.top, width: (shape.rx ?? 0) * 2, height: (shape.ry ?? 0) * 2 };
   }
@@ -32,7 +49,9 @@ function bounds(shape: OcclusionShape): { left: number; top: number; width: numb
 }
 
 function moveShape(shape: OcclusionShape, dx: number, dy: number): OcclusionShape {
-  const b = bounds(shape);
+  // A text annotation clamps by its anchor point, not its estimated
+  // box, so one near the right edge does not jump when nudged.
+  const b = shape.type === 'text' ? { ...bounds(shape), width: 0, height: 0 } : bounds(shape);
   const clampedDx = Math.min(Math.max(dx, -b.left), 1 - b.left - b.width);
   const clampedDy = Math.min(Math.max(dy, -b.top), 1 - b.top - b.height);
   // Polygons move by left/top alone; their points stay where drawn
@@ -72,6 +91,11 @@ export function ImageOcclusionEditor(props: {
   occlusion: string;
   image: string;
   onChange: (occlusion: string, image: string) => void;
+  /** Card number of the selected mask, so the note editor's preview
+   * can show that card. Selecting an annotation (no card) or
+   * clearing the selection does not report, leaving the preview on
+   * the last selected mask's card. */
+  onSelectOrdinal?: (ordinal: number) => void;
 }) {
   const [shapes, setShapes] = useState<OcclusionShape[]>(() => parseOcclusions(props.occlusion));
   const [hideAll, setHideAll] = useState(() => {
@@ -79,6 +103,11 @@ export function ImageOcclusionEditor(props: {
     return parsed.length ? parsed.some((s) => s.occludeInactive) : true;
   });
   const [selected, setSelected] = useState<number | null>(null);
+  // Measured size (image fractions) of a rendered text annotation,
+  // whose box is auto-sized; used to centre its rotate handle.
+  const [textBox, setTextBox] = useState<{ index: number; width: number; height: number } | null>(null);
+  const onSelectOrdinalRef = useRef(props.onSelectOrdinal);
+  onSelectOrdinalRef.current = props.onSelectOrdinal;
   const [draft, setDraft] = useState<OcclusionShape | null>(null);
   const [tool, setToolState] = useState<Tool>('rect');
   const [polygonPoints, setPolygonPointsState] = useState<{ x: number; y: number }[]>([]);
@@ -107,6 +136,13 @@ export function ImageOcclusionEditor(props: {
   shapesRef.current = shapes;
   const hideAllRef = useRef(hideAll);
   hideAllRef.current = hideAll;
+
+  // Report the selected mask's card number (also when +/- moves it
+  // to another card) so the preview follows the selection (#218).
+  useEffect(() => {
+    const shape = selected !== null ? shapes[selected] : undefined;
+    if (shape && shape.ordinal > 0) onSelectOrdinalRef.current?.(shape.ordinal);
+  }, [selected, shapes]);
 
   useEffect(() => {
     if (props.occlusion !== emittedRef.current) {
@@ -556,7 +592,7 @@ export function ImageOcclusionEditor(props: {
           >
             {imageUrl && <img src={imageUrl} alt="" draggable={false} />}
             {shapes.map((shape, i) => {
-              const b = bounds(shape);
+              const b = bounds(shape, textBox?.index === i ? textBox : undefined);
               const width = b.width || 0.05;
               const height = b.height || 0.05;
               const style =
@@ -565,7 +601,8 @@ export function ImageOcclusionEditor(props: {
               const label = shape.ordinal > 0 ? `Mask, card ${shape.ordinal}` : 'Annotation';
               if (shape.type === 'polygon') {
                 return (
-                  <svg key={i} class="io-polygon" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <Fragment key={i}>
+                  <svg class="io-polygon" viewBox="0 0 100 100" preserveAspectRatio="none">
                     <polygon
                       class={`io-mask-shape${i === selected ? ' selected' : ''}`}
                       role="button"
@@ -589,11 +626,39 @@ export function ImageOcclusionEditor(props: {
                       onPointerDown={onMaskPointerDown(i)}
                     />
                   </svg>
+                  {shape.ordinal > 0 && (
+                    <span
+                      class="io-badge io-polygon-badge"
+                      aria-hidden="true"
+                      style={`left:calc(${b.left * 100}% + 2px);top:calc(${b.top * 100}% + 2px)`}
+                    >
+                      {shape.ordinal}
+                    </span>
+                  )}
+                  </Fragment>
                 );
               }
               return (
                 <div
                   key={i}
+                  ref={
+                    shape.type === 'text'
+                      ? (el: HTMLDivElement | null) => {
+                          const stage = stageRef.current;
+                          // Only the selected annotation needs its box (for the
+                          // rotate handle); measuring every annotation would
+                          // ping-pong the state between them.
+                          if (!el || i !== selected || !stage || !el.offsetWidth || !stage.clientWidth) return;
+                          const width = el.offsetWidth / stage.clientWidth;
+                          const height = el.offsetHeight / stage.clientHeight;
+                          setTextBox((prev) =>
+                            prev?.index === i && Math.abs(prev.width - width) < 0.002 && Math.abs(prev.height - height) < 0.002
+                              ? prev
+                              : { index: i, width, height },
+                          );
+                        }
+                      : undefined
+                  }
                   class={`io-mask${shape.type === 'ellipse' ? ' ellipse' : ''}${shape.type === 'text' ? ' text' : ''}${i === selected ? ' selected' : ''}`}
                   style={style}
                   role="button"
@@ -623,7 +688,7 @@ export function ImageOcclusionEditor(props: {
             })}
             {selectedShape && selected !== null && rotatable(selectedShape) &&
               (() => {
-                const b = bounds(selectedShape);
+                const b = bounds(selectedShape, textBox?.index === selected ? textBox : undefined);
                 return (
                   <span
                     class="io-rotate-handle"

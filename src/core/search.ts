@@ -173,27 +173,36 @@ export interface SearchEnv {
 }
 
 export type CardPredicate = (card: Card) => boolean;
+export type NotePredicate = (note: Note) => boolean;
 
 export function compileSearch(query: string, env: SearchEnv): CardPredicate {
-  return compileNode(parseSearch(query), env);
+  return compileNode(parseSearch(query), (key, value) => compileTerm(key, value, env));
 }
 
-function compileNode(node: SearchNode, env: SearchEnv): CardPredicate {
+/** Note-level search, for notes with no cards (#220): note terms (text,
+ * tags, note type, fields, nid, edited/added, marked/leech) match as
+ * they do for cards; card-only terms (deck, state, flag, prop, rated,
+ * card template, cid) never match, since there is no card to judge. */
+export function compileNoteSearch(query: string, env: SearchEnv): NotePredicate {
+  return compileNode(parseSearch(query), (key, value) => compileNoteTerm(key, value, env));
+}
+
+function compileNode<T>(node: SearchNode, term: (key: string, value: string) => (item: T) => boolean): (item: T) => boolean {
   switch (node.type) {
     case 'and': {
-      const parts = node.children.map((c) => compileNode(c, env));
-      return (card) => parts.every((p) => p(card));
+      const parts = node.children.map((c) => compileNode(c, term));
+      return (item) => parts.every((p) => p(item));
     }
     case 'or': {
-      const parts = node.children.map((c) => compileNode(c, env));
-      return (card) => parts.some((p) => p(card));
+      const parts = node.children.map((c) => compileNode(c, term));
+      return (item) => parts.some((p) => p(item));
     }
     case 'not': {
-      const p = compileNode(node.child, env);
-      return (card) => !p(card);
+      const p = compileNode(node.child, term);
+      return (item) => !p(item);
     }
     case 'term':
-      return compileTerm(node.key, node.value, env);
+      return term(node.key, node.value);
   }
 }
 
@@ -308,6 +317,84 @@ function compileTerm(key: string, rawValue: string, env: SearchEnv): CardPredica
         const note = env.note(card.noteId);
         const nt = note && env.notetype(note.notetypeId);
         if (!note || !nt) return false;
+        return nt.fields.some((f, i) => fieldRe.test(f) && re.test(stripHtml(note.fields[i] ?? '')));
+      };
+    }
+  }
+}
+
+function compileNoteTerm(key: string, rawValue: string, env: SearchEnv): NotePredicate {
+  const value = unescape(rawValue);
+  const lower = value.toLowerCase();
+  switch (key) {
+    case '': {
+      const re = new RegExp(globToRegex(rawValue), 'i');
+      return (note) => re.test(noteText(note));
+    }
+    case 'tag': {
+      if (lower === 'none') return (note) => note.tags.length === 0;
+      const re = new RegExp(`^${globToRegex(rawValue)}(::.*)?$`, 'i');
+      return (note) => note.tags.some((t) => re.test(t));
+    }
+    case 'is': {
+      if (lower === 'marked' || lower === 'leech') {
+        return (note) => note.tags.some((t) => t.toLowerCase() === lower);
+      }
+      // Validate the term as card search does, then never match: a
+      // zero-card note is in no card state.
+      isTerm(lower, env);
+      return () => false;
+    }
+    case 'added':
+    case 'edited': {
+      const days = Number(value.split(':')[0]);
+      if (!Number.isInteger(days) || days < 1) throw new SearchError(`${key}: needs a positive number of days`);
+      const firstDay = env.today - days + 1;
+      const inRange = (ts: number) => dayOf(ts, env.rolloverHour) >= firstDay;
+      return key === 'edited' ? (note) => inRange(note.mod) : (note) => note.id > 1e11 && inRange(note.id);
+    }
+    case 'note': {
+      const re = new RegExp(`^${globToRegex(rawValue)}$`, 'i');
+      return (note) => {
+        const nt = env.notetype(note.notetypeId);
+        return !!nt && re.test(nt.name);
+      };
+    }
+    case 'nid': {
+      const ids = new Set(value.split(',').map(Number));
+      return (note) => ids.has(note.id);
+    }
+    case 're': {
+      const re = new RegExp(value, 'i');
+      return (note) => re.test(noteText(note));
+    }
+    case 'w': {
+      const re = new RegExp(`\\b${globToRegex(rawValue)}\\b`, 'i');
+      return (note) => re.test(noteText(note));
+    }
+    case 'dupe':
+      throw new SearchError('dupe: searches are not supported');
+    case 'deck':
+    case 'flag':
+    case 'rated':
+    case 'introduced':
+    case 'resched':
+    case 'prop':
+    case 'card':
+    case 'cid':
+      // Card-only terms: validate flag/prop/date syntax as card search
+      // does so a malformed query errors the same way, then never match.
+      if (key === 'flag') compileTerm(key, rawValue, env);
+      else if (key === 'prop') propTerm(value, env);
+      else if (key === 'rated' || key === 'introduced' || key === 'resched') dateTerm(key, value, env);
+      return () => false;
+    default: {
+      // field:value - whole-field glob match on the named field.
+      const re = new RegExp(`^${globToRegex(rawValue)}$`, 'is');
+      const fieldRe = new RegExp(`^${globToRegex(key)}$`, 'i');
+      return (note) => {
+        const nt = env.notetype(note.notetypeId);
+        if (!nt) return false;
         return nt.fields.some((f, i) => fieldRe.test(f) && re.test(stripHtml(note.fields[i] ?? '')));
       };
     }

@@ -30,7 +30,7 @@ import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, S
 import { blankNotetype, builtinNotetypes, isBuiltinNotetype } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { isImageOcclusionNotetype } from './imageOcclusion';
-import { compileSearch, type SearchEnv } from './search';
+import { compileNoteSearch, compileSearch, type SearchEnv } from './search';
 import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
 import { ReplayBaseConflictError, compensatedEventIds, replayReviewEvents, type ReplayResult } from './replay';
 import { orderByDeviceStream, orderByLamport } from './event-order';
@@ -4595,6 +4595,17 @@ export class Collection {
     if (!q) return [...this.cards.values()];
     const pred = compileSearch(q, this.searchEnv());
     return [...this.cards.values()].filter(pred);
+  }
+
+  /** Notes with no cards matching a query, by note-level terms (#220).
+   * Card search cannot see them; Browse lists them alongside cards so
+   * an emptied cloze/occlusion note stays findable and deletable. */
+  searchZeroCardNotes(query: string): Note[] {
+    const empty = [...this.notes.values()].filter((n) => !this.cardsByNote.get(n.id)?.length);
+    const q = query.trim();
+    if (!q) return empty;
+    const pred = compileNoteSearch(q, this.searchEnv());
+    return empty.filter(pred);
   }
 
   revlogFor(cardId: number): Revlog[] {

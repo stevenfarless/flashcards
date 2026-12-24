@@ -89,6 +89,7 @@ The following packages contribute code to the production bundle or the generated
 | [fflate](https://github.com/101arrowz/fflate) | 0.8.3 | MIT | Copyright (c) 2026 Arjun Barrett |
 | [Firebase JS SDK](https://github.com/firebase/firebase-js-sdk) (`firebase/app`, `firebase/auth`, `firebase/firestore` entry points) | 13.5.0 | Apache-2.0 | Copyright Google LLC |
 | [fzstd](https://github.com/101arrowz/fzstd) | 0.1.1 | MIT | Copyright (c) 2020 Arjun Barrett |
+| [KaTeX](https://github.com/KaTeX/KaTeX) (including its bundled fonts and the mhchem contrib extension) | 0.19.1 | MIT | Copyright (c) 2013-2020 Khan Academy and other contributors |
 | [idb](https://github.com/jakearchibald/idb) | 8.0.4, plus the nested 7.1.1 copy shipped via `@firebase/app` | ISC | Copyright (c) 2016 Jake Archibald |
 | [Preact](https://github.com/preactjs/preact) | 11.1.0 | MIT | Copyright (c) 2015-present Jason Miller |
 | [re2js](https://github.com/le0pard/re2js) (via `@firebase/firestore`) | 2.10.0 | MIT | Copyright (c) 2023 Oleksii Vasyliev |
@@ -117,7 +118,7 @@ DOMPurify is dual-licensed under MPL-2.0 or Apache-2.0. This project relies on t
 
 ## Development and build dependencies
 
-The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json` and inventoried in [`docs/dependency-inventory.md`](docs/dependency-inventory.md): 735 locked entries (135 production-tree, 600 build-only, 131 of the build-only entries optional per-platform binaries). Of these, 22 packages ship in the bundle (above; five are Workbox packages from the build tree) and 118 production-tree entries are excluded by tree-shaking. All entries have license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
+The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json` and inventoried in [`docs/dependency-inventory.md`](docs/dependency-inventory.md): 737 locked entries (137 production-tree, 600 build-only, 131 of the build-only entries optional per-platform binaries). Of these, 23 packages ship in the bundle (above; five are Workbox packages from the build tree) and 119 production-tree entries are excluded by tree-shaking. All entries have license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
 
 Development-only tooling includes additional license families that are not included in the production application bundle:
 

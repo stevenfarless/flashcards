@@ -101,6 +101,11 @@ links starter decks if you're starting from scratch, including a free
   and a Toggle Masks button on the answer side. Imported Anki
   image-occlusion notes study the same way, and notes created here open in
   Anki's mask editor. Images stay on the device, like other media.
+- LaTeX math in fields, rendered like Anki's MathJax: `\(...\)` inline and
+  `\[...\]` display (including `\ce{...}` chemistry), plus the legacy
+  `[$]…[/$]`, `[$$]…[/$$]` and `[latex]…[/latex]` forms rendered best-effort.
+  Dollar delimiters stay literal, as in Anki. The typesetter loads only for
+  cards that contain math and works offline; invalid TeX shows its source.
 - Images and `[sound:…]` audio from imported packages.
 - Text-to-speech in templates (`{{tts en_US:Front}}`, with Anki's `voices=` and
   `speed=` options, `{{tts en_US:cloze-only:Text}}`, the
@@ -195,7 +200,8 @@ npm run build      # outputs dist/ and fails if any deck data file ended up in i
 ```
 
 The stack is Vite, Preact and TypeScript. The other dependencies are sql.js (reading SQLite in
-the browser), fflate and fzstd (unpacking Anki packages), idb, DOMPurify and the Firebase SDK
+the browser), fflate and fzstd (unpacking Anki packages), idb, DOMPurify, KaTeX (LaTeX math,
+loaded lazily) and the Firebase SDK
 (Auth and Firestore). ts-fsrs is a dev dependency, used only to cross-check the FSRS
 implementation. See THIRD_PARTY_NOTICES.md for upstream attribution and license information.
 

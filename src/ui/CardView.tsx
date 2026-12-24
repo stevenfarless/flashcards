@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { useEffect, useRef } from 'preact/hooks';
 import { sanitizeCss } from './cardCss';
+import { renderMath } from './math';
 import { col, isDark } from './state';
 import type { TtsSpec } from '../core/template';
 import { availableVoices, onVoicesReady, speakTts, ttsAvailable } from './tts';
@@ -47,6 +48,8 @@ const BASE_CSS = `
 .card #image-occlusion-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
 /* min-height keeps Toggle Masks a comfortable touch target. */
 .card button#toggle { margin: .6em auto; padding: .5em 1.1em; min-height: 44px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
+.card .math-display { display: block; overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
+.card .math-error { color: #c00; white-space: pre-wrap; }
 .card .io-missing { padding: 18px 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; opacity: .8; }
 `;
 
@@ -491,6 +494,9 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
+    // LaTeX (#41): typesets \(...\)/\[...\] in the sanitized DOM;
+    // a no-op (and no KaTeX download) when the card has no math.
+    void renderMath(card, root).catch(() => undefined);
     const cleanupOcclusion = setupImageOcclusion(card, el);
     const slot = card.querySelector('.typeans-slot');
     if (slot && typeAnswerRef.current) {

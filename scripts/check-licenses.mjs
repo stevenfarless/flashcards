@@ -51,6 +51,7 @@ const expected = {
   'node_modules/firebase': ['13.5.0', 'Apache-2.0'],
   'node_modules/fzstd': ['0.1.1', 'MIT'],
   'node_modules/idb': ['8.0.4', 'ISC'],
+  'node_modules/katex': ['0.19.1', 'MIT'],
   'node_modules/preact': ['11.1.0', 'MIT'],
   'node_modules/re2js': ['2.10.0', 'MIT'],
   'node_modules/sql.js': ['1.15.2', 'MIT'],

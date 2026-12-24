@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { col, toast, useCol } from './state';
 import { NavBar, choose, confirm } from './components';
-import { clozeNumbers, renderCard } from '../core/template';
+import { cardOrdinals, clozeNumbers, renderCard } from '../core/template';
 import { CardView, sanitize } from './CardView';
 import { DEFAULT_DECK_ID } from '../core/collection';
 import { NT_BASIC } from '../core/notetypes';
@@ -121,11 +121,17 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   const [fields, setFields] = useState<string[]>(existing ? [...existing.fields] : nt.fields.map(() => ''));
   const [tags, setTags] = useState<string[]>(existing ? [...existing.tags] : JSON.parse(localStorage.getItem('add.tags') ?? '[]'));
   const [preview, setPreview] = useState(false);
+  // Card number of the mask selected in the image occlusion editor;
+  // the preview shows that mask's card (#218).
+  const [previewOrdinal, setPreviewOrdinal] = useState<number | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const focused = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!existing) setFields((f) => nt.fields.map((_, i) => f[i] ?? ''));
+    // A mask selection from the previous note type must not steer
+    // the preview of the next one.
+    setPreviewOrdinal(null);
   }, [ntId]);
 
   const dirty = existing
@@ -158,6 +164,7 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
         localStorage.setItem('add.deck', String(deckId));
         localStorage.setItem('add.tags', JSON.stringify(tags));
         setFields(nt.fields.map(() => ''));
+        setPreviewOrdinal(null);
         setResetKey((k) => k + 1);
         toast('Added');
       }
@@ -215,20 +222,62 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   });
 
   const cards = existing ? col.cardsOfNote(existing.id) : [];
+  // The header count follows the fields being edited, not the saved
+  // cards, so adding a mask or cloze deletion updates it at once
+  // instead of after save/reopen (#218).
+  const prospectiveCards = nt.kind === 'cloze' ? cardOrdinals(nt, fields).length : cards.length;
+  const previewOrd =
+    nt.kind === 'cloze'
+      ? previewOrdinal !== null && cardOrdinals(nt, fields).includes(previewOrdinal - 1)
+        ? previewOrdinal - 1
+        : Math.max(0, (clozeNumbers(fields.join(' '))[0] ?? 1) - 1)
+      : 0;
   const previewHtml = useMemo(() => {
     if (!preview) return null;
     try {
-      const r = renderCard(nt, fields, nt.kind === 'cloze' ? Math.max(0, (clozeNumbers(fields.join(' '))[0] ?? 1) - 1) : 0, {
+      return renderCard(nt, fields, previewOrd, {
         tags,
         deck: col.decks.get(deckId)?.name ?? '',
       });
-      return r;
     } catch {
       return null;
     }
-  }, [preview, fields, ntId]);
+    // previewOrd derives from fields/previewOrdinal, both listed.
+  }, [preview, fields, ntId, previewOrdinal]);
 
   const decks = col.sortedDecks().filter((d) => !d.dyn);
+
+  // Formatting acts on the focused text field. For image occlusion
+  // notes it sits below the mask editor, above Header/Back Extra,
+  // instead of cluttering the space above the image (#218); text
+  // annotations are plain text and never used it. The Preview toggle
+  // stays in the top row either way.
+  const formattingButtons = (
+    <>
+      <button title="Bold (Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('bold')}>
+        <b>B</b>
+      </button>
+      <button title="Italic (Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('italic')}>
+        <i>I</i>
+      </button>
+      <button title="Underline (Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('underline')}>
+        <u>U</u>
+      </button>
+      <button title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('removeFormat')}>
+        T̶
+      </button>
+      {nt.kind === 'cloze' && !isIO && (
+        <>
+          <button title="Cloze deletion (Ctrl+Shift+C)" onMouseDown={(e) => e.preventDefault()} onClick={() => insertCloze(false)}>
+            [...]
+          </button>
+          <button title="Cloze, same number (Ctrl+Alt+Shift+C)" onMouseDown={(e) => e.preventDefault()} onClick={() => insertCloze(true)}>
+            [..]=
+          </button>
+        </>
+      )}
+    </>
+  );
 
   return (
     <div class="screen" style="min-height:auto">
@@ -277,34 +326,13 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
           ) : (
             <div class="row static">
               <div class="grow">Cards</div>
-              <div class="value">{cards.length}</div>
+              <div class="value">{prospectiveCards}</div>
             </div>
           )}
         </div>
 
         <div class="editor-toolbar">
-          <button title="Bold (Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('bold')}>
-            <b>B</b>
-          </button>
-          <button title="Italic (Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('italic')}>
-            <i>I</i>
-          </button>
-          <button title="Underline (Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('underline')}>
-            <u>U</u>
-          </button>
-          <button title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('removeFormat')}>
-            T̶
-          </button>
-          {nt.kind === 'cloze' && !isIO && (
-            <>
-              <button title="Cloze deletion (Ctrl+Shift+C)" onMouseDown={(e) => e.preventDefault()} onClick={() => insertCloze(false)}>
-                [...]
-              </button>
-              <button title="Cloze, same number (Ctrl+Alt+Shift+C)" onMouseDown={(e) => e.preventDefault()} onClick={() => insertCloze(true)}>
-                [..]=
-              </button>
-            </>
-          )}
+          {!isIO && formattingButtons}
           <button style="margin-left:auto" onClick={() => setPreview((p) => !p)}>
             {preview ? 'Hide preview' : 'Preview'}
           </button>
@@ -323,8 +351,10 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
                   return next;
                 })
               }
+              onSelectOrdinal={setPreviewOrdinal}
             />
           )}
+          {isIO && <div class="editor-toolbar">{formattingButtons}</div>}
           {nt.fields.map((name, i) =>
             isIO && (i === occlusionIdx || i === imageIdx) ? null : (
               <FieldEditor
@@ -351,7 +381,9 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
 
         {previewHtml && (
           <div class="group" style="padding:0">
-            <div class="group-title" style="margin:10px 16px 0">Front</div>
+            <div class="group-title" style="margin:10px 16px 0">
+              Front{nt.kind === 'cloze' ? ` · Card ${previewOrd + 1}` : ''}
+            </div>
             <CardView html={previewHtml.question} tts={previewHtml.tts} css={nt.css} />
             <div class="group-title" style="margin:10px 16px 0">Back</div>
             <CardView html={previewHtml.answer} tts={previewHtml.tts} css={nt.css} />

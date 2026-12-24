@@ -129,6 +129,9 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
 
   useEffect(() => {
     if (!existing) setFields((f) => nt.fields.map((_, i) => f[i] ?? ''));
+    // A mask selection from the previous note type must not steer
+    // the preview of the next one.
+    setPreviewOrdinal(null);
   }, [ntId]);
 
   const dirty = existing
@@ -161,6 +164,7 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
         localStorage.setItem('add.deck', String(deckId));
         localStorage.setItem('add.tags', JSON.stringify(tags));
         setFields(nt.fields.map(() => ''));
+        setPreviewOrdinal(null);
         setResetKey((k) => k + 1);
         toast('Added');
       }

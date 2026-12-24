@@ -98,7 +98,8 @@ optimizer worker, or the generated service worker). Their notices are in
 ${shipped.map((p) => `| ${p.name} | ${p.version} | ${p.license} |`).join('\n')}
 
 The \`sql.js\` package also ships \`sql-wasm.wasm\`, which embeds SQLite
-(public domain). No other package ships a binary asset.
+(public domain). The \`katex\` package also ships its bundled font files
+(woff2 precached for offline math; woff/ttf fallbacks emitted only).
 
 ## Production dependency tree, not shipped (${productionNotShipped.length} entries)
 

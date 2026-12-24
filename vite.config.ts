@@ -51,7 +51,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,wasm,md,txt}', 'LICENSE', 'LICENSE-MIT'],
+        // woff2: KaTeX fonts (#41), precached so math renders offline.
+        // The woff/ttf fallbacks in KaTeX's CSS are not precached.
+        globPatterns: ['**/*.{js,css,html,svg,png,wasm,md,txt,woff2}', 'LICENSE', 'LICENSE-MIT'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },

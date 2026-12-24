@@ -177,3 +177,10 @@ work touches terms; scheduler terms first (#87).
   fields; card-only terms like `is:new` or `deck:` never match, so
   their negations do), and
   the note editor's Delete note row removes it (#220).
+- **Math span**: TeX between Anki's MathJax delimiters (`\(...\)`
+  inline, `\[...\]` display) or the legacy `[$]`/`[$$]`/`[latex]`
+  forms, typeset by lazy-loaded KaTeX with mhchem (`\ce`) in
+  CardView after DOMPurify sanitization, from DOM text nodes only.
+  Dollar delimiters are literal text, as in Anki; `pre`/`code`
+  content and block boundaries never join a span; invalid TeX shows
+  its delimited source (#41, ADR 0003).

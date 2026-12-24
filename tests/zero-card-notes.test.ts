@@ -212,6 +212,7 @@ describe('zero-card notes in Browse multi-select (#220)', () => {
     clickButton('Delete 1 note(s)');
     await tick();
     expect(document.body.textContent).toContain('Delete notes?');
+    expect(document.body.textContent).toContain('1 note(s) and 0 card(s) will be permanently deleted.');
     clickButton('Delete');
     await tick();
     expect(col.notes.has(note.id)).toBe(false);

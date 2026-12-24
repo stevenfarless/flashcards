@@ -248,8 +248,10 @@ export function Browse() {
         label: `Delete ${noteIds().length} note(s)`,
         destructive: true,
         run: async () => {
-          if (!(await confirm('Delete notes?', `${noteIds().length} note(s) and all their cards will be deleted.`, 'Delete', true))) return;
-          col.deleteNotes(noteIds());
+          const nids = noteIds();
+          const cardCount = nids.reduce((sum, n) => sum + col.cardsOfNote(n).length, 0);
+          if (!(await confirm('Delete notes?', `${nids.length} note(s) and ${cardCount} card(s) will be permanently deleted.`, 'Delete', true))) return;
+          col.deleteNotes(nids);
           setSelected(new Set()); setSelectedNotes(new Set());
           toast('Deleted');
         },
@@ -331,6 +333,8 @@ export function Browse() {
                 aria-label="Clear search"
                 onClick={() => {
                   setQuery('');
+                  setSelected(new Set());
+                  setSelectedNotes(new Set());
                   document.getElementById('browse-search')?.focus();
                 }}
               >

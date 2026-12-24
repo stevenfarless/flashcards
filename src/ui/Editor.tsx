@@ -166,6 +166,19 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
     }
   };
 
+  const deleteNote = async () => {
+    if (!existing) return;
+    const count = col.cardsOfNote(existing.id).length;
+    const message =
+      count === 0
+        ? 'This note has no cards. It will be permanently deleted.'
+        : `The note and its ${count} card${count === 1 ? '' : 's'} will be permanently deleted.`;
+    if (!(await confirm('Delete note?', message, 'Delete', true))) return;
+    col.deleteNotes([existing.id]);
+    toast('Deleted');
+    props.onDone();
+  };
+
   const exec = (cmd: string) => {
     focused.current?.focus();
     document.execCommand(cmd);
@@ -348,6 +361,14 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
           <p class="hint-text">
             Select text and tap [...] to make a cloze deletion. Use <code>{'{{c1::text::hint}}'}</code> for hints.
           </p>
+        )}
+
+        {existing && (
+          <div class="group" style="margin-top:24px">
+            <button class="row" onClick={() => void deleteNote()}>
+              <span style="color:var(--danger)">Delete note</span>
+            </button>
+          </div>
         )}
       </div>
     </div>

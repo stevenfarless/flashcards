@@ -169,3 +169,10 @@ work touches terms; scheduler terms first (#87).
   that deletes cards is not undoable and clears undo history. Bulk
   field maintenance (adding a field to a note type) does not
   reconcile; orphans wait for the next save of the note (#217).
+- **Zero-card note**: a note with no generated cards, e.g. a cloze note
+  whose deletions were all edited out or an occlusion note whose masks
+  were all deleted (#217 reconciliation). It is a legitimate state, not
+  corruption: Browse lists it after the card rows with a "No cards"
+  pill, matched by note-level search terms only (text, tags, note type,
+  fields; card-only terms like `is:new` or `deck:` never match), and
+  the note editor's Delete note row removes it (#220).

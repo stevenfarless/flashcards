@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { col, navigate, toast, useCol, useRoute, downloadFile } from './state';
 import { Icon, NavBar, actionSheet, choose, confirm, prompt } from './components';
-import { type Card, CardState, FLAG_COLORS, FLAG_NAMES } from '../core/types';
+import { type Card, type Note, CardState, FLAG_COLORS, FLAG_NAMES } from '../core/types';
 import { SearchError } from '../core/search';
 import { renderCard, stripHtml } from '../core/template';
 import { exportNotesText } from '../importers/csv';
@@ -72,6 +72,7 @@ export function Browse() {
   const [sort, setSort] = useState<SortKey>((localStorage.getItem('browse.sort') as SortKey) ?? 'added');
   const [desc, setDesc] = useState(localStorage.getItem('browse.desc') === '1');
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selectedNotes, setSelectedNotes] = useState<Set<number>>(new Set());
   const [selecting, setSelecting] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [notesMode, setNotesMode] = useState(localStorage.getItem('browse.notes') === '1');
@@ -91,7 +92,7 @@ export function Browse() {
       setQuery(next.text);
       setFilter(next.filter);
       setLimit(PAGE);
-      setSelected(new Set());
+      setSelected(new Set()); setSelectedNotes(new Set());
     }
   }, [route.query.get('q')]);
 
@@ -103,16 +104,20 @@ export function Browse() {
     localStorage.setItem('browse.notes', notesMode ? '1' : '0');
   }, [query, filter, sort, desc, notesMode]);
 
-  const { cards, error } = useMemo(() => {
+  const { cards, emptyNotes, error } = useMemo(() => {
     try {
       let list = col.search(applied);
       if (notesMode) {
         const seen = new Set<number>();
         list = list.filter((c) => (seen.has(c.noteId) ? false : (seen.add(c.noteId), true)));
       }
-      return { cards: sortCards(list, sort, desc), error: '' };
+      // Zero-card notes (#220) have no card row; list them after the
+      // cards so an emptied cloze/occlusion note stays findable.
+      const empty = col.searchZeroCardNotes(applied).sort((a, b) => a.id - b.id);
+      if (desc) empty.reverse();
+      return { cards: sortCards(list, sort, desc), emptyNotes: empty, error: '' };
     } catch (e) {
-      return { cards: [] as Card[], error: e instanceof SearchError || e instanceof SyntaxError ? e.message : String(e) };
+      return { cards: [] as Card[], emptyNotes: [] as Note[], error: e instanceof SearchError || e instanceof SyntaxError ? e.message : String(e) };
     }
   }, [applied, sort, desc, notesMode, col.version]);
 
@@ -123,8 +128,20 @@ export function Browse() {
     setSelected(next);
   };
 
+  const toggleNote = (id: number) => {
+    const next = new Set(selectedNotes);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelectedNotes(next);
+  };
+
   const ids = [...selected];
-  const noteIds = () => [...new Set(ids.map((id) => col.cards.get(id)?.noteId).filter((x): x is number => !!x))];
+  const noteIds = () => [
+    ...new Set([
+      ...ids.map((id) => col.cards.get(id)?.noteId).filter((x): x is number => !!x),
+      ...selectedNotes,
+    ]),
+  ];
 
   const openCard = (c: Card) => {
     // The sheet edits plain Basic notes; anything else opens the full
@@ -134,8 +151,8 @@ export function Browse() {
   };
 
   const bulk = async () => {
-    await actionSheet(`${ids.length} selected`, [
-      { label: 'Select all', run: () => setSelected(new Set(cards.map((c) => c.id))) },
+    await actionSheet(`${ids.length + selectedNotes.size} selected`, [
+      { label: 'Select all', run: () => { setSelected(new Set(cards.map((c) => c.id))); setSelectedNotes(new Set(emptyNotes.map((n) => n.id))); } },
       { label: 'Bury', run: () => col.bury(ids) },
       { label: 'Unbury', run: () => col.unbury(ids) },
       {
@@ -228,7 +245,7 @@ export function Browse() {
         run: async () => {
           if (!(await confirm('Delete notes?', `${noteIds().length} note(s) and all their cards will be deleted.`, 'Delete', true))) return;
           col.deleteNotes(noteIds());
-          setSelected(new Set());
+          setSelected(new Set()); setSelectedNotes(new Set());
           toast('Deleted', { label: 'Undo', run: () => col.undo() });
         },
       },
@@ -236,17 +253,21 @@ export function Browse() {
   };
 
   const shown = cards.slice(0, limit);
+  const total = cards.length + emptyNotes.length;
   const filtering = filter !== 'all' || query.trim() !== '';
+  const emptyText = emptyNotes.length
+    ? `, plus ${emptyNotes.length} note${emptyNotes.length === 1 ? '' : 's'} with no cards`
+    : '';
   const countText = filtering
-    ? `${cards.length} card${cards.length === 1 ? '' : 's'} matching`
+    ? `${cards.length} card${cards.length === 1 ? '' : 's'} matching${emptyText}`
     : cards.length > shown.length
-      ? `${shown.length} of ${cards.length} cards shown`
-      : `${cards.length} card${cards.length === 1 ? '' : 's'} shown`;
+      ? `${shown.length} of ${cards.length} cards shown${emptyText}`
+      : `${cards.length} card${cards.length === 1 ? '' : 's'} shown${emptyText}`;
 
   return (
     <div class="screen">
       <NavBar
-        title={`Browse (${cards.length}${notesMode ? ' notes' : ''})`}
+        title={`Browse (${total}${notesMode ? ' notes' : ''})`}
         left={
           <button class="text-btn" onClick={() => (setSelecting(!selecting), setSelected(new Set()))}>
             {selecting ? 'Done' : 'Select'}
@@ -296,7 +317,7 @@ export function Browse() {
               onInput={(e) => {
                 setQuery((e.target as HTMLInputElement).value);
                 setLimit(PAGE);
-                setSelected(new Set());
+                setSelected(new Set()); setSelectedNotes(new Set());
               }}
             />
             {query && (
@@ -321,7 +342,7 @@ export function Browse() {
                 onClick={() => {
                   setFilter(f.id);
                   setLimit(PAGE);
-                  setSelected(new Set());
+                  setSelected(new Set()); setSelectedNotes(new Set());
                 }}
               >
                 {f.label}
@@ -349,7 +370,19 @@ export function Browse() {
               }}
             />
           ))}
-          {!cards.length && !error && (
+          {emptyNotes.map((n) => (
+            <NoteRow
+              note={n}
+              selecting={selecting}
+              selected={selectedNotes.has(n.id)}
+              onClick={() => (selecting ? toggleNote(n.id) : navigate(`edit/${n.id}`))}
+              onLong={() => {
+                setSelecting(true);
+                toggleNote(n.id);
+              }}
+            />
+          ))}
+          {!total && !error && (
             <div class="empty-state">
               <Icon name="browse" />
               <h4>No cards match</h4>
@@ -366,14 +399,14 @@ export function Browse() {
           </div>
         )}
       </div>
-      {selecting && selected.size > 0 && (
+      {selecting && selected.size + selectedNotes.size > 0 && (
         <div class="bulk-bar">
           <div class="inner">
             <button class="btn small" onClick={() => col.setSuspended(ids, !ids.every((id) => col.cards.get(id)?.suspended))}>
               Suspend
             </button>
             <button class="btn small" onClick={() => void bulk()}>
-              Actions ({selected.size})
+              Actions ({selected.size + selectedNotes.size})
             </button>
             <button class="btn small" onClick={() => setSelected(new Set())}>
               Clear
@@ -388,7 +421,7 @@ export function Browse() {
           onClose={() => setChangingType(null)}
           onDone={() => {
             setChangingType(null);
-            setSelected(new Set());
+            setSelected(new Set()); setSelectedNotes(new Set());
           }}
         />
       )}
@@ -439,6 +472,41 @@ function CardRow(props: { card: Card; selecting: boolean; selected: boolean; onC
       </span>
       <span class="deck-tag">{deck?.name.split('::').pop()}</span>
       <span class={`status-pill ${pill.cls}`}>{pill.label}</span>
+    </button>
+  );
+}
+
+function NoteRow(props: { note: Note; selecting: boolean; selected: boolean; onClick: () => void; onLong: () => void }) {
+  const note = props.note;
+  const nt = col.notetypes.get(note.notetypeId);
+  if (!nt) return null;
+  const texts = note.fields.map((f) => stripHtml(f).replace(/\s+/g, ' ').trim());
+  // The sort field can hold markup (an occlusion mask list); fall back
+  // to the first readable field, then the note type name.
+  const front = texts[nt.sortField] && !texts[nt.sortField].includes('image-occlusion:')
+    ? texts[nt.sortField]
+    : texts.find((t) => t && !t.includes('image-occlusion:')) || nt.name;
+  const back = texts.find((t) => t && t !== front && !t.includes('image-occlusion:')) ?? '';
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+  return (
+    <button
+      class={`card-row ${props.selected ? 'selected' : ''} ${props.selecting ? 'selecting' : ''}`}
+      onClick={props.onClick}
+      onPointerDown={() => (pressTimer = setTimeout(props.onLong, 550))}
+      onPointerUp={() => clearTimeout(pressTimer)}
+      onPointerLeave={() => clearTimeout(pressTimer)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        props.onLong();
+      }}
+    >
+      {props.selecting && <span class={`select-box ${props.selected ? 'on' : ''}`}>{props.selected ? '✓' : ''}</span>}
+      <span class="texts">
+        <span class="front">{front}</span>
+        {back && <span class="back">{back.slice(0, 140)}</span>}
+      </span>
+      <span class="deck-tag" />
+      <span class="status-pill suspended">No cards</span>
     </button>
   );
 }

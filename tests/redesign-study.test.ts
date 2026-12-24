@@ -29,11 +29,12 @@ const T0 = new Date(2026, 9, 29, 12, 0, 0).getTime();
 let root: HTMLElement;
 let now = T0;
 let toasts: string[] = [];
+let toastActions: (string | undefined)[] = [];
 let spyRoot: HTMLElement;
 
 function ToastSpy() {
   const [state] = useToast();
-  if (state) toasts.push(state.msg);
+  if (state) { toasts.push(state.msg); toastActions.push(state.action?.label); }
   return null;
 }
 
@@ -44,6 +45,7 @@ beforeEach(async () => {
   col.saveSettings({ tutorialSeen: true });
   location.hash = '#/';
   toasts = [];
+  toastActions = [];
   root = document.createElement('div');
   document.body.appendChild(root);
   // ToastSpy needs a live mount; attach it to the body instead.
@@ -688,5 +690,51 @@ describe('Listen button', () => {
     await tick();
     await wait(600);
     expect(speak).not.toHaveBeenCalled();
+  });
+});
+
+describe('Study delete note (#222)', () => {
+  function clickButton(text: string) {
+    const button = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+    expect(button, `button "${text}"`).toBeTruthy();
+    button!.click();
+  }
+
+  async function openDeleteConfirmation() {
+    (root.querySelector('[aria-label="More actions"]') as HTMLButtonElement).click();
+    await tick();
+    clickButton('Delete note');
+    await tick();
+  }
+
+  it('states permanence with the exact card count and cancelling keeps the note', async () => {
+    const deck = seedDeck('DeleteCancel', ['q1']);
+    const noteId = [...col.notes.values()][0].id;
+    mount(deck.id);
+    await tick();
+    await tick();
+    await openDeleteConfirmation();
+    expect(document.body.textContent).toContain('The note and its 1 card will be permanently deleted.');
+    clickButton('Cancel');
+    await tick();
+    expect(col.notes.has(noteId)).toBe(true);
+    expect(col.cardsOfNote(noteId)).toHaveLength(1);
+  });
+
+  it('deletes without offering a false Undo action on the toast', async () => {
+    const deck = seedDeck('DeleteConfirm', ['q1', 'q2']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    await openDeleteConfirmation();
+    expect(document.body.textContent).toContain('will be permanently deleted.');
+    clickButton('Delete');
+    await tick();
+    await tick();
+    // One of the two notes is gone; the session advanced to the other.
+    expect(col.notes.size).toBe(1);
+    const idx = toasts.indexOf('Note deleted');
+    expect(idx).toBeGreaterThanOrEqual(0);
+    expect(toastActions[idx]).toBeUndefined();
   });
 });

@@ -486,9 +486,13 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     },
     deleteNote: async () => {
       if (!card) return;
-      if (!(await confirm('Delete note?', 'The note and all its cards will be deleted.', 'Delete', true))) return;
+      const count = col.cardsOfNote(card.noteId).length;
+      const message = `The note and its ${count} card${count === 1 ? '' : 's'} will be permanently deleted.`;
+      if (!(await confirm('Delete note?', message, 'Delete', true))) return;
       col.deleteNotes([card.noteId]);
-      withUndo('Note deleted');
+      // deleteNotes is not undoable, so no Undo action: it would undo
+      // the previous operation instead of the deletion (#222).
+      toast('Note deleted');
       advance();
     },
     forget: () => {

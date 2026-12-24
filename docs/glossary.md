@@ -174,5 +174,6 @@ work touches terms; scheduler terms first (#87).
   were all deleted (#217 reconciliation). It is a legitimate state, not
   corruption: Browse lists it after the card rows with a "No cards"
   pill, matched by note-level search terms only (text, tags, note type,
-  fields; card-only terms like `is:new` or `deck:` never match), and
+  fields; card-only terms like `is:new` or `deck:` never match, so
+  their negations do), and
   the note editor's Delete note row removes it (#220).

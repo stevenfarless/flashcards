@@ -153,10 +153,11 @@ export function Browse() {
   const bulk = async () => {
     await actionSheet(`${ids.length + selectedNotes.size} selected`, [
       { label: 'Select all', run: () => { setSelected(new Set(cards.map((c) => c.id))); setSelectedNotes(new Set(emptyNotes.map((n) => n.id))); } },
-      { label: 'Bury', run: () => col.bury(ids) },
-      { label: 'Unbury', run: () => col.unbury(ids) },
+      { label: 'Bury', hidden: !ids.length, run: () => col.bury(ids) },
+      { label: 'Unbury', hidden: !ids.length, run: () => col.unbury(ids) },
       {
         label: 'Flag…',
+        hidden: !ids.length,
         run: async () => {
           const f = await choose('Flag', FLAG_NAMES.map((label, value) => ({ label, value })));
           if (f !== null) col.setFlag(ids, f);
@@ -164,6 +165,7 @@ export function Browse() {
       },
       {
         label: 'Change deck…',
+        hidden: !ids.length,
         run: async () => {
           const d = await choose(
             'Move to deck',
@@ -200,6 +202,7 @@ export function Browse() {
       },
       {
         label: 'Set due date…',
+        hidden: !ids.length,
         run: async () => {
           const v = await prompt('Set due date', '0', { message: 'Days from today. Use a range like 1-7 to spread.', ok: 'Set' });
           if (v === null) return;
@@ -217,14 +220,16 @@ export function Browse() {
       },
       {
         label: 'Reposition new cards…',
+        hidden: !ids.length,
         run: async () => {
           const v = await prompt('Start position', '1', { type: 'number', message: 'New cards are placed in order starting here, shifting others.' });
           if (v !== null) col.repositionNew(ids, Math.max(0, Number(v)), 1, true);
         },
       },
-      { label: 'Reset to new (forget)', run: () => col.forget(ids) },
+      { label: 'Reset to new (forget)', hidden: !ids.length, run: () => col.forget(ids) },
       {
         label: 'Create filtered deck from selection',
+        hidden: !ids.length,
         run: () => {
           const d = col.createFiltered('Filtered Deck', {
             search: `cid:${ids.join(',')}`,
@@ -237,7 +242,7 @@ export function Browse() {
       },
       {
         label: 'Export selected notes',
-        run: () => downloadFile('notes.txt', exportNotesText(col, ids), 'text/plain'),
+        run: () => downloadFile('notes.txt', exportNotesText(col, noteIds()), 'text/plain'),
       },
       {
         label: `Delete ${noteIds().length} note(s)`,
@@ -246,7 +251,7 @@ export function Browse() {
           if (!(await confirm('Delete notes?', `${noteIds().length} note(s) and all their cards will be deleted.`, 'Delete', true))) return;
           col.deleteNotes(noteIds());
           setSelected(new Set()); setSelectedNotes(new Set());
-          toast('Deleted', { label: 'Undo', run: () => col.undo() });
+          toast('Deleted');
         },
       },
     ]);
@@ -269,7 +274,7 @@ export function Browse() {
       <NavBar
         title={`Browse (${total}${notesMode ? ' notes' : ''})`}
         left={
-          <button class="text-btn" onClick={() => (setSelecting(!selecting), setSelected(new Set()))}>
+          <button class="text-btn" onClick={() => (setSelecting(!selecting), setSelected(new Set()), setSelectedNotes(new Set()))}>
             {selecting ? 'Done' : 'Select'}
           </button>
         }
@@ -402,13 +407,15 @@ export function Browse() {
       {selecting && selected.size + selectedNotes.size > 0 && (
         <div class="bulk-bar">
           <div class="inner">
-            <button class="btn small" onClick={() => col.setSuspended(ids, !ids.every((id) => col.cards.get(id)?.suspended))}>
-              Suspend
-            </button>
+            {ids.length > 0 && (
+              <button class="btn small" onClick={() => col.setSuspended(ids, !ids.every((id) => col.cards.get(id)?.suspended))}>
+                Suspend
+              </button>
+            )}
             <button class="btn small" onClick={() => void bulk()}>
               Actions ({selected.size + selectedNotes.size})
             </button>
-            <button class="btn small" onClick={() => setSelected(new Set())}>
+            <button class="btn small" onClick={() => { setSelected(new Set()); setSelectedNotes(new Set()); }}>
               Clear
             </button>
           </div>

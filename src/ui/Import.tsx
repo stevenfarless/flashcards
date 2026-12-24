@@ -227,7 +227,7 @@ export function ImportScreen() {
             class="row"
             onClick={async () => {
               const { exportNotesText } = await import('../importers/csv');
-              downloadFile('all-notes.txt', exportNotesText(col, [...col.cards.keys()]), 'text/plain');
+              downloadFile('all-notes.txt', exportNotesText(col, [...col.notes.keys()]), 'text/plain');
             }}
           >
             <div class="grow">

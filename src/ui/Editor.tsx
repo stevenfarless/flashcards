@@ -169,10 +169,11 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   const deleteNote = async () => {
     if (!existing) return;
     const count = col.cardsOfNote(existing.id).length;
-    const message =
+    const base =
       count === 0
         ? 'This note has no cards. It will be permanently deleted.'
         : `The note and its ${count} card${count === 1 ? '' : 's'} will be permanently deleted.`;
+    const message = dirty ? `${base} Unsaved edits will be discarded.` : base;
     if (!(await confirm('Delete note?', message, 'Delete', true))) return;
     col.deleteNotes([existing.id]);
     toast('Deleted');

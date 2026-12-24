@@ -191,9 +191,11 @@ function escape(v: string): string {
   return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
 }
 
-/** Exports notes as tab-separated text with Anki's file headers. */
-export function exportNotesText(col: Collection, cardIds: number[]): string {
-  const noteIds = [...new Set(cardIds.map((id) => col.cards.get(id)?.noteId).filter((x): x is number => !!x))];
+/** Exports notes as tab-separated text with Anki's file headers.
+ * Takes note ids so zero-card notes (#220) export too; their deck
+ * column is empty, since deck membership lives on cards. */
+export function exportNotesText(col: Collection, noteIdsIn: number[]): string {
+  const noteIds = [...new Set(noteIdsIn)].filter((id) => col.notes.has(id));
   const lines = ['#separator:tab', '#html:true', '#notetype column:1', '#deck column:2', '#tags column:3'];
   for (const nid of noteIds) {
     const note = col.notes.get(nid)!;

@@ -10,6 +10,7 @@ import { NT_BASIC, NT_CLOZE, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { col } from '../src/ui/state';
 import { Browse } from '../src/ui/Browse';
 import { NoteEditor } from '../src/ui/Editor';
+import { exportNotesText } from '../src/importers/csv';
 
 // #220: a note whose cards were all removed on save (cloze deletion or
 // occlusion mask edited out) must stay findable in Browse and deletable
@@ -94,6 +95,18 @@ describe('zero-card note search (#220)', () => {
     expect(ids('flag:0')).toEqual([]);
     expect(ids('Paris is:new')).toEqual([]);
     expect(ids('Paris or Heart').sort()).toEqual([cloze.id, io.id].sort());
+    // Negating a card-only term matches: the note is in no card state
+    // and no deck, as in Anki's notes mode.
+    expect(ids('-is:new').sort()).toEqual([cloze.id, io.id].sort());
+    expect(ids('-deck:Default').sort()).toEqual([cloze.id, io.id].sort());
+    // Malformed card-only terms error as they do in card search.
+    expect(() => c.searchZeroCardNotes('flag:9')).toThrow();
+    expect(() => c.searchZeroCardNotes('prop:bogus=1')).toThrow();
+    expect(() => c.searchZeroCardNotes('is:bogus')).toThrow();
+    // Text export includes zero-card notes (empty deck column).
+    const text = exportNotesText(c, [cloze.id, basic.id]);
+    expect(text).toContain('The capital is Paris');
+    expect(text).toContain('perro');
     // Card search itself is unchanged.
     expect(c.search('perro')).toHaveLength(1);
     expect(c.search('Paris')).toEqual([]);
@@ -154,6 +167,7 @@ describe('zero-card notes in Browse and the editor (#220)', () => {
 
     clickButton('Delete note', root);
     await tick();
+    expect(document.body.textContent).toContain('The note and its 1 card will be permanently deleted.');
     clickButton('Cancel');
     await tick();
     expect(col.notes.has(note.id)).toBe(true);
@@ -164,5 +178,43 @@ describe('zero-card notes in Browse and the editor (#220)', () => {
     render(h(NoteEditor, { onDone: () => {} }), root);
     await tick();
     expect([...root.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Delete note')).toBe(false);
+  });
+});
+
+describe('zero-card notes in Browse multi-select (#220)', () => {
+  it('selects, clears, and bulk-deletes a zero-card note; card-only actions are hidden', async () => {
+    const note = emptiedClozeNote();
+    render(h(Browse, null), root);
+    await tick();
+    await tick();
+
+    clickButton('Select', root);
+    await tick();
+    (root.querySelector('.card-row') as HTMLButtonElement).click();
+    await tick();
+    expect(root.querySelector('.bulk-bar')?.textContent).toContain('Actions (1)');
+    // Suspend is card-only and must not appear for a note-only selection.
+    expect(root.querySelector('.bulk-bar')?.textContent).not.toContain('Suspend');
+
+    clickButton('Clear', root);
+    await tick();
+    expect(root.querySelector('.bulk-bar')).toBeNull();
+
+    (root.querySelector('.card-row') as HTMLButtonElement).click();
+    await tick();
+    clickButton('Actions (1)', root);
+    await tick();
+    const sheet = document.body.textContent ?? '';
+    expect(sheet).toContain('Delete 1 note(s)');
+    expect(sheet).not.toContain('Create filtered deck from selection');
+    expect(sheet).not.toContain('Bury');
+
+    clickButton('Delete 1 note(s)');
+    await tick();
+    expect(document.body.textContent).toContain('Delete notes?');
+    clickButton('Delete');
+    await tick();
+    expect(col.notes.has(note.id)).toBe(false);
+    expect(root.querySelector('.bulk-bar')).toBeNull();
   });
 });

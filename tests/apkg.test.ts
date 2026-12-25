@@ -782,10 +782,16 @@ const MODERN_CFG_FIELDS = [
   ...pfieldVarint(34, 5), // new_card_gather_priority: deck, then random notes
   ...pfieldFloat(37, 0.85), // desired_retention
   ...pfieldFloat(40, 0.88), // historical_retention
+  ...pfieldString(46, '2025-06-15'), // ignore_revlogs_before_date
 ];
-// Only an FSRS-5 vector and a per-day limit: everything else is absent,
-// so it reads as its proto3 default.
-const MODERN_CFG5_FIELDS = [...pfieldFloats(5, FSRS5), ...pfieldVarint(9, 12)];
+// Only an FSRS-5 vector and a per-day limit (plus a malformed optimizer
+// cutoff, which must be dropped): everything else is absent, so it reads
+// as its proto3 default.
+const MODERN_CFG5_FIELDS = [
+  ...pfieldFloats(5, FSRS5),
+  ...pfieldVarint(9, 12),
+  ...pfieldString(46, '2026-02-31'), // ignore_revlogs_before_date: invalid
+];
 
 function deckConfigBlob(id: number, name: string, cfgFields: number[]): Uint8Array {
   return new Uint8Array([...pfieldVarint(1, id), ...pfieldString(2, name), ...pfieldBytes(5, cfgFields)]);
@@ -959,6 +965,7 @@ describe('importApkg (modern schema)', () => {
     expect(cfg.ivlModifier).toBeCloseTo(0.95);
     expect(cfg.desiredRetention).toBeCloseTo(0.85);
     expect(cfg.historicalRetention).toBeCloseTo(0.88);
+    expect(cfg.ignoreReviewsBefore).toBe('2025-06-15');
     expect(cfg.easyDays).toEqual([1, 0.5, 1, 1, 1, 0, 0]);
     // FSRS weights preserved exactly (float32 values, as stored).
     expect(cfg.fsrsParams).toEqual(FSRS6.map((x) => Math.fround(x)));
@@ -969,6 +976,7 @@ describe('importApkg (modern schema)', () => {
     const cfg5 = col.configs.get(five.configId)!;
     expect(cfg5.name).toBe('FSRS5 Fallback');
     expect(cfg5.fsrsParams).toEqual(FSRS5.map((x) => Math.fround(x)));
+    expect(cfg5.ignoreReviewsBefore).toBeUndefined();
     expect(cfg5).toMatchObject({
       newPerDay: 12,
       revPerDay: 0,

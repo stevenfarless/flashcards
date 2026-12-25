@@ -621,7 +621,8 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
  * new_card_insert_order 20, leech_action 21, leech_threshold 22,
  * bury_new 27, bury_reviews 28, bury_interday_learning 29, new_mix 30,
  * new_card_sort_order 32, review_order 33, new_card_gather_priority 34,
- * desired_retention 37, historical_retention 40, easy_days_percentages 4.
+ * desired_retention 37, historical_retention 40, easy_days_percentages 4,
+ * ignore_revlogs_before_date 46.
  *
  * Absent scalar fields read as their proto3 zero value (0 / false / []),
  * which is what Anki itself sees when it reads the blob back — so a
@@ -629,9 +630,9 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
  * exceptions are fields where 0 is not a usable value (intervals, ease,
  * multipliers, retention), which fall back to our defaults. Fields with no
  * home in our DeckConfig (new_per_day_minimum,
- * autoplay/timer options, ignore_revlogs_before_date) are not
- * carried over. The deck-level desired-retention override
- * (Deck.Normal field 10) is read with the deck itself, not here (#183).
+ * autoplay/timer options) are not carried over. The deck-level
+ * desired-retention override (Deck.Normal field 10) is read with the
+ * deck itself, not here (#183).
  */
 function mapModernConfig(c: ModernDeckConfig, now: number): DeckConfig {
   const D = DEFAULT_CONFIG;
@@ -678,6 +679,12 @@ function mapModernConfig(c: ModernDeckConfig, now: number): DeckConfig {
     interdayMix: NEW_MIX_BY_ANKI[protoVarint(f, 31)] ?? 'mix',
     desiredRetention: posFloat(protoFloat(f, 37), D.desiredRetention),
     historicalRetention: posFloat(protoFloat(f, 40), D.historicalRetention),
+    // Optimizer cutoff (#231); same validation as the legacy path: only
+    // a valid YYYY-MM-DD date is carried over, anything else (including
+    // Anki's empty string) means off.
+    ...(ignoreReviewsBeforeMs(protoString(f, 46)) !== undefined
+      ? { ignoreReviewsBefore: protoString(f, 46) }
+      : {}),
     easyDays: easyDaysOf({ easyDays: protoFloatList(f, 4) }),
     fsrsParams,
     mod: now,

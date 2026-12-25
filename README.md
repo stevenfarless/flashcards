@@ -182,7 +182,9 @@ export and account deletion.
 
 To run your own copy — static hosting, with optional sign-in and sync
 through your own Firebase project — see
-[docs/self-hosting.md](docs/self-hosting.md).
+[docs/self-hosting.md](docs/self-hosting.md). The public-release
+sign-off status is tracked in
+[docs/release-checklist.md](docs/release-checklist.md).
 
 ## Import and export
 

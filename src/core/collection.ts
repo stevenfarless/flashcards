@@ -26,12 +26,12 @@ import {
 } from '../sync/firestoreState';
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
-import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory } from './scheduler';
+import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory, memoryFromRevlog } from './scheduler';
 import { blankNotetype, builtinNotetypes, isBuiltinNotetype } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { isImageOcclusionNotetype } from './imageOcclusion';
 import { compileNoteSearch, compileSearch, type SearchEnv } from './search';
-import { difficultyShifted, normalizeWeights, retrievability } from './fsrs';
+import { difficultyShifted, intervalFor, memoryFromSm2, normalizeWeights, retrievability } from './fsrs';
 import { ReplayBaseConflictError, compensatedEventIds, replayReviewEvents, type ReplayResult } from './replay';
 import { orderByDeviceStream, orderByLamport } from './event-order';
 
@@ -3745,6 +3745,61 @@ export class Collection {
         this.recordManualEvent(baseState, this.cards.get(id)!, { action: 'setDueDate', dueDay, interval: ivl, ease }, now, revlog);
       }
     });
+  }
+
+  /**
+   * Reschedule-all (#46): recompute every review card in the preset from
+   * its review history under the preset's current FSRS parameters and
+   * desired retention, as Anki's "Reschedule cards on change" does.
+   * Suspended cards are included; new/(re)learning cards keep their steps
+   * and cards inside a filtered deck are skipped until they return home.
+   * No fuzz, so the operation is deterministic and idempotent. Each
+   * changed card records the usual manual patch event inside one undoable
+   * transaction, so the mass change syncs and undoes like any card edit;
+   * unchanged cards write nothing. Due can land in the past: the overdue
+   * backlog is the honest result, as in Anki.
+   */
+  rescheduleAllFsrs(configId: number): { examined: number; changed: number } {
+    const conf = this.configs.get(configId);
+    if (!conf) return { examined: 0, changed: 0 };
+    const w = normalizeWeights(conf.fsrsParams);
+    const today = this.today;
+    const rolloverHour = this.settings.rolloverHour;
+    const targets = new Map<number, { due: number; ivl: number; stability: number; difficulty: number }>();
+    let examined = 0;
+    for (const card of this.cards.values()) {
+      if (card.state !== CardState.Review || card.odid !== undefined) continue;
+      if (this.configFor(card.deckId).id !== configId) continue;
+      examined++;
+      const revlogs = this.revlogByCard.get(card.id) ?? [];
+      const mem =
+        memoryFromRevlog(revlogs, w, conf.historicalRetention ?? 0.9, today, rolloverHour) ??
+        (card.stability && card.difficulty
+          ? { stability: card.stability, difficulty: card.difficulty }
+          : memoryFromSm2(w, card.ivl, card.ease, conf.historicalRetention ?? 0.9));
+      let lastDay: number | undefined;
+      for (const r of revlogs) {
+        if (r.ease < 1 || r.ease > 4 || r.type === RevlogType.Manual) continue;
+        const day = dayOf(r.occurredAt ?? r.id, rolloverHour);
+        if (lastDay === undefined || day > lastDay) lastDay = day;
+      }
+      if (lastDay === undefined && card.lastReview !== undefined) lastDay = dayOf(card.lastReview, rolloverHour);
+      if (lastDay === undefined) lastDay = card.due - Math.max(1, card.ivl);
+      const ivl = Math.min(conf.maxIvl, Math.max(1, Math.round(intervalFor(w, mem.stability, this.effectiveDesiredRetention(card.deckId)))));
+      const due = lastDay + ivl;
+      if (
+        due !== card.due ||
+        ivl !== card.ivl ||
+        Math.abs(mem.stability - (card.stability ?? -1)) > 1e-9 ||
+        Math.abs(mem.difficulty - (card.difficulty ?? -1)) > 1e-9
+      ) {
+        targets.set(card.id, { due, ivl, stability: mem.stability, difficulty: mem.difficulty });
+      }
+    }
+    if (targets.size) {
+      this.cardOp('Reschedule cards', [...targets.keys()], (c) => ({ ...c, ...targets.get(c.id)! }));
+    }
+    return { examined, changed: targets.size };
   }
 
   repositionNew(ids: number[], start: number, step = 1, shift = false) {

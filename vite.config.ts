@@ -37,7 +37,7 @@ export default defineConfig({
         scope: './',
         name: 'Flashcards',
         short_name: 'Flashcards',
-        description: 'Spaced repetition flashcards (FSRS / SM-2) that run entirely in your browser.',
+        description: 'Spaced repetition flashcards (FSRS / SM-2). Cards stay on your device unless you sign in to sync.',
         categories: ['education', 'productivity'],
         theme_color: '#f6f7f9',
         background_color: '#f2f2f7',

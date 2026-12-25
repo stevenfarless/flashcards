@@ -171,6 +171,19 @@ keeps a separate collection on the device, and using the app signed out
 keeps everything local. See docs/firebase-sync.md for the current state and
 docs/firebase-auth.md for sign-in.
 
+## Privacy and self-hosting
+
+Signed out, your collection stays in your browser on your device. Signing
+in syncs decks, notes, cards, review history, and settings through
+Firebase; images and audio never leave the device that imported them. The
+app has no ads, analytics, or tracking. See
+[docs/privacy.md](docs/privacy.md) for the full description, including
+export and account deletion.
+
+To run your own copy — static hosting, with optional sign-in and sync
+through your own Firebase project — see
+[docs/self-hosting.md](docs/self-hosting.md).
+
 ## Import and export
 
 | Format | Notes |
@@ -245,8 +258,8 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 
 - Sync with AnkiWeb is not implemented.
 - Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
-- LaTeX/MathJax rendering and card JavaScript (scripts are stripped for
-  safety; image occlusion masks are drawn by the app instead).
+- Card JavaScript (scripts are stripped for safety; image occlusion masks
+  are drawn by the app instead).
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
 

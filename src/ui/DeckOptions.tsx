@@ -82,6 +82,26 @@ export function DeckOptions({ deckId }: { deckId: number }) {
     // an extreme setting cannot freeze this screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fsrs, conf.id, conf.fsrsParams, conf.newPerDay, conf.maxIvl, conf.historicalRetention, col.version]);
+  // The confirmation dialogs promise "Undo reverses it", so the result
+  // toast must offer that Undo (#227). Reschedule-all is one undoable
+  // transaction, but only when it changed something: with zero changes
+  // no undo entry is pushed, and an Undo button would reverse whatever
+  // operation came before it. The label check covers the same hazard if
+  // another operation lands while the toast is still up.
+  const rescheduleToast = (r: { examined: number; changed: number }) => {
+    if (r.examined === 0) return toast('No review cards in this preset yet');
+    toast(
+      `Rescheduled ${r.changed} of ${r.examined} review cards`,
+      r.changed > 0
+        ? {
+            label: 'Undo',
+            run: () => {
+              if (col.undoLabel === 'Reschedule cards') col.undo();
+            },
+          }
+        : undefined,
+    );
+  };
   const reschedule = async () => {
     if (
       await confirm(
@@ -90,8 +110,7 @@ export function DeckOptions({ deckId }: { deckId: number }) {
         'Reschedule',
       )
     ) {
-      const r = col.rescheduleAllFsrs(conf.id);
-      toast(r.examined === 0 ? 'No review cards in this preset yet' : `Rescheduled ${r.changed} of ${r.examined} review cards`);
+      rescheduleToast(col.rescheduleAllFsrs(conf.id));
     }
   };
 
@@ -110,8 +129,7 @@ export function DeckOptions({ deckId }: { deckId: number }) {
       set({ fsrsParams: res.w });
       toast(`Optimized on ${res.reviews} reviews · log loss ${res.before.toFixed(4)} → ${res.after.toFixed(4)}`);
       if (await confirm('Reschedule cards?', 'Apply the new parameters to every review card in this preset now? Due dates are recomputed from review history and some cards may become overdue. Undo reverses it.', 'Reschedule')) {
-        const r = col.rescheduleAllFsrs(conf.id);
-        toast(`Rescheduled ${r.changed} of ${r.examined} review cards`);
+        rescheduleToast(col.rescheduleAllFsrs(conf.id));
       }
     } catch (e) {
       toast((e as Error).message);
@@ -472,10 +490,18 @@ export function Presets() {
               <Row
                 sub={`${c.newPerDay} new · ${c.revPerDay >= 9999 ? 'unlimited reviews' : `${c.revPerDay} reviews`} · ${decks.length} deck(s)`}
                 chevron
-                onClick={() => {
+                onClick={async () => {
                   const d = decks[0];
-                  if (d) navigate(`options/${d.id}`);
-                  else toast('No deck uses this preset');
+                  if (d) return navigate(`options/${d.id}`);
+                  // An unused preset cannot be opened (options are
+                  // reached through a deck), so this list is the only
+                  // place it can be removed (#227). The Default preset
+                  // is never removable.
+                  if (c.id === DEFAULT_CONFIG_ID) return toast('No deck uses this preset');
+                  if (await confirm('Remove preset?', `No deck uses "${c.name}". Remove it?`, 'Remove', true)) {
+                    col.removeConfig(c.id);
+                    toast(`Preset "${c.name}" removed`);
+                  }
                 }}
               >
                 {c.name}

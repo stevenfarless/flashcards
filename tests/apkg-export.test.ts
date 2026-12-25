@@ -117,6 +117,7 @@ async function seedSource() {
         desiredRetention: 0.85,
         historicalRetention: 0.88,
         easyDays: [1, 1, 0.5, 1, 1, 0, 0.5],
+        ignoreReviewsBefore: '2025-06-15',
         fsrsParams: FSRS21,
       }),
     );
@@ -309,6 +310,7 @@ describe('exportApkg structure', () => {
         sm2Retention: 0.88,
         historicalRetention: 0.88,
         easyDaysPercentages: [1, 1, 0.5, 1, 1, 0, 0.5],
+        ignoreRevlogsBeforeDate: '2025-06-15',
       });
       // 21 weights go in the FSRS-6 slot; 17 weights in the FSRS-4.5 slot.
       expect(custom.fsrsParams6).toHaveLength(21);

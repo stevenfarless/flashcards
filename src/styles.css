@@ -189,7 +189,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .text-btn { border: 0; background: none; color: var(--accent); font-size: 16px; padding: 8px 6px; cursor: pointer; white-space: nowrap; }
 .text-btn:disabled { opacity: .4; }
 
-input[type='text'], input[type='search'], input[type='number'], input[type='email'], input[type='password'], select, textarea {
+input[type='text'], input[type='search'], input[type='number'], input[type='email'], input[type='password'], input[type='date'], select, textarea {
   width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--bg-elev); min-height: 44px; outline: none;
 }
@@ -214,6 +214,7 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .row .sub { font-size: 13px; color: var(--fg-muted); margin-top: 2px; }
 .row .value { color: var(--fg-muted); }
 .row input[type='number'], .row select { width: 120px; min-height: 36px; padding: 6px 10px; text-align: right; }
+.row input[type='date'] { width: 160px; flex: none; min-height: 36px; padding: 6px 8px; }
 .row.static { cursor: default; }
 .row.static:active { background: none; }
 .chevron { color: var(--fg-muted); opacity: .6; }

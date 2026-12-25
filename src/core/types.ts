@@ -296,6 +296,12 @@ export interface DeckConfig {
    * Absent on configs stored before #176; reads as all normal.
    */
   easyDays?: number[];
+  /**
+   * Optimizer cutoff (Anki `ignore_revlogs_before_date`): reviews before
+   * this local date (YYYY-MM-DD) are excluded from parameter fitting.
+   * Absent means the full history is used.
+   */
+  ignoreReviewsBefore?: string;
   /** FSRS weights; empty means use the defaults. */
   fsrsParams: number[];
   mod: number;

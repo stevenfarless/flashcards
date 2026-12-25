@@ -663,7 +663,8 @@ function dconfJson(c: DeckConfig): Record<string, unknown> {
     // keys in the config's `other` map).
     sm2Retention: c.historicalRetention,
     historicalRetention: c.historicalRetention,
-    ignoreRevlogsBeforeDate: '',
+    // Optimizer cutoff (#228); '' is Anki's "use full history".
+    ignoreRevlogsBeforeDate: c.ignoreReviewsBefore ?? '',
     easyDaysPercentages: easyDaysOf(c),
     stopTimerOnAnswer: false,
     secondsToShowQuestion: 0,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_W, W_BOUNDS, intervalFor, nextMemoryState, retrievability } from '../src/core/fsrs';
 import type { MemoryState } from '../src/core/fsrs';
-import { buildTrainingSet, evaluate, optimize } from '../src/core/optimizer';
+import { buildTrainingSet, evaluate, ignoreReviewsBeforeMs, optimize, trainingReviewCount } from '../src/core/optimizer';
 import type { Revlog } from '../src/core/types';
 
 const ROLLOVER = 4;
@@ -113,6 +113,78 @@ describe('buildTrainingSet', () => {
       { deltaT: 0, rating: 2 },
       { deltaT: 3, rating: 3 },
     ]);
+  });
+});
+
+describe('ignore reviews before (#228)', () => {
+  it('parses the cutoff date as local midnight and rejects malformed values', () => {
+    expect(ignoreReviewsBeforeMs('2024-01-11')).toBe(new Date(2024, 0, 11).getTime());
+    expect(ignoreReviewsBeforeMs(undefined)).toBeUndefined();
+    expect(ignoreReviewsBeforeMs('')).toBeUndefined();
+    expect(ignoreReviewsBeforeMs('11/01/2024')).toBeUndefined();
+    expect(ignoreReviewsBeforeMs('2024-02-31')).toBeUndefined();
+  });
+
+  it('excludes reviews before the date, includes reviews on it, and restarts truncated cards', () => {
+    // noon(day) is 2024-01-01 + day at local noon, so day 10 is Jan 11.
+    const rows: Revlog[] = [
+      row(noon(0), 1, 3, 0),
+      row(noon(3), 1, 4, 1),
+      row(noon(10), 1, 2, 1), // on the cutoff date: kept, becomes the sequence start
+      row(noon(25), 1, 3, 1),
+    ];
+    const cutoff = ignoreReviewsBeforeMs('2024-01-11');
+    const [seq] = buildTrainingSet(rows, ROLLOVER, cutoff);
+    expect(seq.items).toEqual([
+      { deltaT: 0, rating: 2 },
+      { deltaT: 15, rating: 3 },
+    ]);
+    expect(trainingReviewCount(buildTrainingSet(rows, ROLLOVER, cutoff))).toBe(1);
+    // Without the cutoff the full history is used, as before.
+    expect(trainingReviewCount(buildTrainingSet(rows, ROLLOVER))).toBe(3);
+  });
+
+  it('reviews before the cutoff do not affect the training set, count, or fit', () => {
+    const revlog = simulate(80, 12, 99);
+    const cutoff = noon(120);
+    const flipped = revlog.map((r) =>
+      r.id < cutoff && r.ease !== 0 ? { ...r, ease: (r.ease === 1 ? 4 : 1) as 1 | 4 } : r,
+    );
+    const a = buildTrainingSet(revlog, ROLLOVER, cutoff);
+    const b = buildTrainingSet(flipped, ROLLOVER, cutoff);
+    expect(b).toEqual(a);
+    expect(trainingReviewCount(b)).toBe(trainingReviewCount(a));
+    expect(trainingReviewCount(a)).toBeGreaterThan(50);
+    const fitA = optimize(a, { iterations: 10 });
+    const fitB = optimize(b, { iterations: 10 });
+    expect(fitB.reviews).toBe(fitA.reviews);
+    expect(fitB.w).toEqual(fitA.w);
+    expect(fitB.before).toBe(fitA.before);
+    expect(fitB.after).toBe(fitA.after);
+  });
+
+  it('a forget after the cutoff still requires a fresh learning review', () => {
+    const rows: Revlog[] = [
+      // Card 1: forgotten after the cutoff, then reviewed without relearning.
+      row(noon(0), 1, 3, 0),
+      row(noon(3), 1, 3, 1),
+      row(noon(8), 1, 0, 4, 0), // forget
+      row(noon(9), 1, 3, 1),
+      row(noon(15), 1, 3, 1),
+      // Card 2: same, but relearned after the forget.
+      row(noon(0), 2, 3, 0),
+      row(noon(3), 2, 3, 1),
+      row(noon(8), 2, 0, 4, 0),
+      row(noon(9), 2, 2, 0),
+      row(noon(15), 2, 3, 1),
+    ];
+    const sets = buildTrainingSet(rows, ROLLOVER, noon(5));
+    expect(sets.map((s) => s.cardId)).toEqual([2]);
+  });
+
+  it('a cutoff before all history keeps the first-learning-review rule', () => {
+    const rows: Revlog[] = [row(noon(10), 1, 3, 1), row(noon(14), 1, 3, 1)];
+    expect(buildTrainingSet(rows, ROLLOVER, noon(5))).toEqual([]);
   });
 });
 

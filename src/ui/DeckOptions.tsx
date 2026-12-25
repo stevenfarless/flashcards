@@ -5,6 +5,7 @@ import type { DeckConfig } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { DEFAULT_W, memoryFromSm2, normalizeWeights } from '../core/fsrs';
 import { simulateRetention, type SimCard } from '../core/simulator';
+import { buildTrainingSet, ignoreReviewsBeforeMs, trainingReviewCount } from '../core/optimizer';
 import { CardState } from '../core/types';
 import { easyDaysOf } from '../core/scheduler';
 
@@ -114,18 +115,37 @@ export function DeckOptions({ deckId }: { deckId: number }) {
     }
   };
 
-  if (!deck) return <div class="empty-state">Deck not found.</div>;
-
-  const optimize = async () => {
+  // The revlog the optimizer fits: cards in this preset's decks and
+  // their subdecks. The guidance count and the Optimize run share this
+  // gathering and the training-set builder, so the count shown is the
+  // count fitted (#228).
+  const presetRevlog = () => {
     const ids = new Set(
       [...col.decks.values()].filter((d) => d.configId === conf.id).flatMap((d) => col.deckAndChildren(d.id).map((x) => x.id)),
     );
     const cardIds = new Set([...col.cards.values()].filter((c) => ids.has(c.odid ?? c.deckId)).map((c) => c.id));
-    const revlog = [...col.revlog.values()].filter((r) => cardIds.has(r.cardId));
+    return [...col.revlog.values()].filter((r) => cardIds.has(r.cardId));
+  };
+  const optimizeReviews = useMemo(() => {
+    if (!fsrs) return 0;
+    const data = buildTrainingSet(presetRevlog(), col.settings.rolloverHour, ignoreReviewsBeforeMs(conf.ignoreReviewsBefore));
+    return trainingReviewCount(data);
+    // col.version bumps on every collection change, so the count follows
+    // new reviews and cutoff edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fsrs, conf.id, conf.ignoreReviewsBefore, col.version]);
+
+  if (!deck) return <div class="empty-state">Deck not found.</div>;
+
+  const optimize = async () => {
     setOptimizing(0);
     try {
       const { runOptimizer } = await import('../core/optimizerClient');
-      const res = await runOptimizer(revlog, col.settings.rolloverHour, normalizeWeights(conf.fsrsParams), (f) => setOptimizing(f));
+      const res = await runOptimizer(presetRevlog(), col.settings.rolloverHour, {
+        initial: normalizeWeights(conf.fsrsParams),
+        ignoreBeforeMs: ignoreReviewsBeforeMs(conf.ignoreReviewsBefore),
+        onProgress: (f) => setOptimizing(f),
+      });
       set({ fsrsParams: res.w });
       toast(`Optimized on ${res.reviews} reviews · log loss ${res.before.toFixed(4)} → ${res.after.toFixed(4)}`);
       if (await confirm('Reschedule cards?', 'Apply the new parameters to every review card in this preset now? Due dates are recomputed from review history and some cards may become overdue. Undo reverses it.', 'Reschedule')) {
@@ -406,10 +426,33 @@ export function DeckOptions({ deckId }: { deckId: number }) {
                   }}
                 />
               </div>
+              <div class="row static">
+                <div class="grow">
+                  <div>Ignore reviews before</div>
+                  <div class="sub">Optimizer only: earlier reviews are excluded from the fit. Leave empty to use the full history.</div>
+                </div>
+                <input
+                  type="date"
+                  aria-label="Ignore reviews before"
+                  value={conf.ignoreReviewsBefore ?? ''}
+                  onChange={(e) => {
+                    const v = (e.target as HTMLInputElement).value;
+                    set({ ignoreReviewsBefore: ignoreReviewsBeforeMs(v) !== undefined ? v : undefined });
+                  }}
+                />
+                {conf.ignoreReviewsBefore && (
+                  <button class="text-btn" onClick={() => set({ ignoreReviewsBefore: undefined })}>
+                    Clear
+                  </button>
+                )}
+              </div>
               <button class="row" disabled={optimizing !== null} onClick={() => void optimize()}>
                 <div class="grow">
                   {optimizing !== null ? `Optimizing… ${Math.round(optimizing * 100)}%` : 'Optimize parameters'}
-                  <div class="sub">Fits FSRS to this preset's review history (runs locally). About 1,000 reviews are recommended before optimizing.</div>
+                  <div class="sub">
+                    Fits FSRS to this preset's review history (runs locally). {optimizeReviews.toLocaleString()} reviews will be
+                    used; about 1,000 are recommended before optimizing.
+                  </div>
                   {optimizing !== null && (
                     <div class="progress" style="margin-top:8px">
                       <div style={{ width: `${optimizing * 100}%` }} />

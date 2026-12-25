@@ -3783,7 +3783,7 @@ export class Collection {
       // memoryFromRevlog. Anchoring to either would silently move the
       // card by a whole interval or undo a manual set-due-date.
       let lastDay: number | undefined;
-      const ordered = [...revlogs].sort((a, b) => (a.occurredAt ?? a.id) - (b.occurredAt ?? b.id));
+      const ordered = orderByDeviceStream(revlogs);
       let start = 0;
       for (let i = ordered.length - 1; i >= 0; i--) {
         if (ordered[i].type === RevlogType.Manual && ordered[i].factor === 0) {
@@ -3797,7 +3797,13 @@ export class Collection {
         const day = dayOf(r.occurredAt ?? r.id, rolloverHour);
         if (lastDay === undefined || day > lastDay) lastDay = day;
       }
-      if (lastDay === undefined && card.lastReview !== undefined) lastDay = dayOf(card.lastReview, rolloverHour);
+      // lastReview is only a fallback when there is no revlog at all:
+      // with rows present it can point at exactly the preview or
+      // pre-forget review the scan excluded (the importer sets it from
+      // the latest rated row), so fall through to due - ivl instead.
+      if (lastDay === undefined && revlogs.length === 0 && card.lastReview !== undefined) {
+        lastDay = dayOf(card.lastReview, rolloverHour);
+      }
       if (lastDay === undefined) lastDay = card.due - Math.max(1, card.ivl);
       const ivl = Math.min(conf.maxIvl, Math.max(1, Math.round(intervalFor(w, mem.stability, this.effectiveDesiredRetention(card.deckId)))));
       const due = lastDay + ivl;

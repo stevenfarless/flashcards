@@ -134,11 +134,16 @@ describe('rescheduleAllFsrs anchoring (#46 review)', () => {
     // pre-forget review 20 days ago.
     col.forget([cardId]);
     col.setDueDate([cardId], 30);
-    const manualDue = col.cards.get(cardId)!.due;
+    const manual = col.cards.get(cardId)!;
+    // Simulate an imported card: the importer sets lastReview from the
+    // latest rated row, i.e. the pre-forget review. The anchor must not
+    // use it when revlog rows exist.
+    col.bulk('imported', (api) => api.putCard({ ...manual, lastReview: T0 - 20 * DAY }));
     col.rescheduleAllFsrs(DEFAULT_CONFIG_ID);
     const card = col.cards.get(cardId)!;
+    // Anchor is due - ivl (today), so due = today + recomputed interval.
+    expect(card.due).toBe(col.today + card.ivl);
     expect(card.due).toBeGreaterThan(col.today);
-    expect(Math.abs(card.due - manualDue)).toBeLessThanOrEqual(card.ivl);
   });
 
   it('suspended review cards are rescheduled; learning cards are skipped', async () => {

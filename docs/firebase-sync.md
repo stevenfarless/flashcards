@@ -143,6 +143,20 @@ every other user:
 - Counters accept absolute values (`day` equal to the doc id,
   non-negative counts). Sync never deletes a counter, but the owner may
   delete one as part of account deletion.
+- Payload shape is bounded (issue #47): identity strings (`uid`,
+  `eventId`, `cardUid`, `deckUid`, `deviceId`, `updatedBy`, tombstone
+  `deletedBy`) are at most 128 characters — real values are UUIDs —
+  record/event/settings docs carry at most 128 top-level keys (the
+  widest real record, a deck config, is ~52 with transport stamps),
+  tombstone/counter docs at most 32, schema versions are plausible,
+  records carry a non-negative `rev`, counter days are `YYYY-MM-DD`
+  labels with counts at most a million. Content strings (note fields,
+  templates, CSS) are deliberately not bounded below Firestore's own
+  1 MiB document limit: legit imported decks carry large fields, and a
+  tighter cap would deny real sync writes. Rules cannot measure total
+  document bytes, count a user's documents, or rate-limit writes, so
+  there is no per-user quota in rules; the shared-quota posture is the
+  registration pause below plus quota degradation above.
 - Nothing else is readable or writable: there is no rule for
   `meta/sync`, `devices`, `conflicts`, or `mediaMeta`, because the
   transport writes none of them, and the catch-all denies them.

@@ -304,6 +304,48 @@ maybeDescribe('Firestore security rules (emulator)', () => {
     await assertFails(setDoc(ref, { ...validCounter('2026-10-29'), newDone: -1 }));
   });
 
+  it('payload-shape bounds deny oversized ids, key-stuffed docs, and absurd values (issue #47)', async () => {
+    const alice = db(ALICE);
+    const longId = 'x'.repeat(129);
+    // Identity strings are UUIDs in real writes; 128 chars is the cap.
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/cards/${longId}`), validRecord(longId)));
+    await assertFails(
+      setDoc(doc(alice, `users/${ALICE}/events/event-1`), { ...validEvent('event-1'), deviceId: longId }),
+    );
+    await assertFails(
+      setDoc(doc(alice, `users/${ALICE}/events/event-1`), { ...validEvent('event-1'), cardUid: '' }),
+    );
+    // A record doc cannot be stuffed with arbitrary extra keys (the
+    // widest real record, a deck config, is ~52 keys with stamps).
+    const stuffed: Record<string, unknown> = validRecord('card-1');
+    for (let i = 0; i < 200; i++) stuffed[`extra${i}`] = i;
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/cards/card-1`), stuffed));
+    // Records must carry a plausible schema version and revision.
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/cards/card-1`), { ...validRecord('card-1'), v: 1001 }));
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/cards/card-1`), { v: 1, uid: 'card-1' }));
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/cards/card-1`), { ...validRecord('card-1'), rev: -1 }));
+    // Tombstone and counter shapes are bounded too.
+    await assertFails(
+      setDoc(doc(alice, `users/${ALICE}/tombstones/cards:card-1`), {
+        ...validTombstone('cards', 'card-1'),
+        deletedBy: longId,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(alice, `users/${ALICE}/counters/2026-10-29`), { ...validCounter('2026-10-29'), revDone: 1000001 }),
+    );
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/counters/not-a-day`), validCounter('not-a-day')));
+    // The real shapes still pass, including a wide config-sized record
+    // and a large content string (note fields are bounded only by
+    // Firestore's own 1 MiB document limit, by design).
+    const wide: Record<string, unknown> = { ...validRecord('config-1'), updatedBy: 'device-a' };
+    for (let i = 0; i < 60; i++) wide[`field${i}`] = i;
+    await assertSucceeds(setDoc(doc(alice, `users/${ALICE}/configs/config-1`), wide));
+    await assertSucceeds(
+      setDoc(doc(alice, `users/${ALICE}/notes/note-1`), { ...validRecord('note-1'), fields: ['x'.repeat(100000)] }),
+    );
+  });
+
   it('owner can delete a doc in all nine collections (the account-deletion delete set)', async () => {
     const alice = db(ALICE);
     // Seed one doc per collection, bypassing rules, exactly as the

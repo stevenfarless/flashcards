@@ -30,6 +30,29 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    // Payload-shape bounds (issue #47, abuse prevention). Rules cannot
+    // measure a document's total bytes or count a user's documents, so
+    // there is no per-user quota or rate limit here — the shared-quota
+    // posture is the registration pause and quota degradation in
+    // docs/firebase-sync.md. What rules can bound is shape: identity
+    // strings are UUIDs (36 chars) in every real write, so 128 leaves
+    // generous headroom while denying kilobyte-long ids; the widest
+    // real record (a deck config, ~50 fields plus the transport's
+    // updatedBy/receivedAt stamps) fits well under 128 top-level keys.
+    // Content strings (note fields, templates, CSS) are deliberately
+    // not bounded below Firestore's own 1 MiB document limit: legit
+    // imported decks carry large fields, and a tighter cap would deny
+    // real sync writes and quarantine the record.
+    function isBoundedId(value) {
+      return value is string && value.size() >= 1 && value.size() <= 128;
+    }
+
+    // An optional identity stamp (updatedBy, deckUid): absent is fine,
+    // present must be a bounded id.
+    function isBoundedIdIfPresent(d, key) {
+      return !(key in d) || isBoundedId(d[key]);
+    }
+
     // A review/manual event (design §1): append-only, deterministic id.
     // The transport stamps receivedAt with serverTimestamp() on write;
     // the rules do not validate it, so a doc written by the transport
@@ -41,32 +64,43 @@ service cloud.firestore {
     // would deny every real event create.
     function isValidEvent(eventId) {
       let d = request.resource.data;
-      return d.eventId == eventId
+      return d.size() <= 128
+        && d.eventId == eventId && isBoundedId(d.eventId)
         && d.v in [1, 2, 3]
         && d.kind in ['review', 'manual']
-        && d.cardUid is string
-        && d.deviceId is string
+        && isBoundedId(d.cardUid)
+        && isBoundedIdIfPresent(d, 'deckUid')
+        && isBoundedId(d.deviceId)
         && d.deviceSequence is int && d.deviceSequence >= 1
         && d.lamport is int && d.lamport >= 1;
     }
 
     // A derived record doc (cards, notes, notetypes, decks, configs):
-    // doc id is the entity uid, v is the schema version.
+    // doc id is the entity uid, v is the schema version (1 today;
+    // the upper bound only rejects absurd values), rev is the local
+    // revision every record carries, updatedBy is the transport's
+    // device stamp when present.
     function isValidRecord(docId) {
       let d = request.resource.data;
-      return d.uid == docId && d.v is int && d.v >= 1;
+      return d.size() <= 128
+        && d.uid == docId && isBoundedId(d.uid)
+        && d.v is int && d.v >= 1 && d.v <= 1000
+        && d.rev is int && d.rev >= 0
+        && isBoundedIdIfPresent(d, 'updatedBy');
     }
 
     // A tombstone (design §7): doc id is `{store}:{uid}`.
     function isValidTombstone(docId) {
       let d = request.resource.data;
-      return d.v == 1
+      return d.size() <= 32
+        && d.v == 1
         && d.store in ['cards', 'notes', 'notetypes', 'decks', 'configs']
-        && d.uid is string
+        && isBoundedId(d.uid)
         && docId == d.store + ':' + d.uid
-        && d.deletedAt is int
-        && d.deletedBy is string
-        && d.deletedByEventId is string;
+        && d.deletedAt is int && d.deletedAt >= 0
+        && isBoundedId(d.deletedBy)
+        // '' when the deletion has no originating event.
+        && d.deletedByEventId is string && d.deletedByEventId.size() <= 128;
     }
 
     match /users/{uid}/events/{eventId} {
@@ -115,7 +149,10 @@ service cloud.firestore {
 
     match /users/{uid}/settings/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid) && docId == 'settings' && request.resource.data.v is int && request.resource.data.v >= 1;
+      allow create, update: if isOwner(uid) && docId == 'settings'
+        && request.resource.data.size() <= 128
+        && request.resource.data.v is int && request.resource.data.v >= 1 && request.resource.data.v <= 1000
+        && isBoundedIdIfPresent(request.resource.data, 'updatedBy');
       // Owner delete allowed for account deletion only
       // (deleteAccountData deletes all nine collections); sync itself
       // never deletes the settings singleton.
@@ -138,11 +175,14 @@ service cloud.firestore {
 
     match /users/{uid}/counters/{day} {
       allow read: if isOwner(uid);
+      // day is the rollover-aware YYYY-MM-DD label; counts are one
+      // day's answers, so a million is far above any real day.
       allow create, update: if isOwner(uid)
+        && request.resource.data.size() <= 32
         && request.resource.data.v == 1
-        && request.resource.data.day == day
-        && request.resource.data.newDone is int && request.resource.data.newDone >= 0
-        && request.resource.data.revDone is int && request.resource.data.revDone >= 0;
+        && request.resource.data.day == day && day.size() == 10
+        && request.resource.data.newDone is int && request.resource.data.newDone >= 0 && request.resource.data.newDone <= 1000000
+        && request.resource.data.revDone is int && request.resource.data.revDone >= 0 && request.resource.data.revDone <= 1000000;
       // Counters are a cache over the event log. Owner delete allowed
       // for account deletion only (deleteAccountData deletes all nine
       // collections); sync itself never deletes a counter.

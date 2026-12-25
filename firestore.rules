@@ -37,7 +37,7 @@ service cloud.firestore {
     // docs/firebase-sync.md. What rules can bound is shape: identity
     // strings are UUIDs (36 chars) in every real write, so 128 leaves
     // generous headroom while denying kilobyte-long ids; the widest
-    // real record (a deck config, ~50 fields plus the transport's
+    // real record (a deck config, 37 keys at most with the transport's
     // updatedBy/receivedAt stamps) fits well under 128 top-level keys.
     // Content strings (note fields, templates, CSS) are deliberately
     // not bounded below Firestore's own 1 MiB document limit: legit
@@ -180,7 +180,7 @@ service cloud.firestore {
       allow create, update: if isOwner(uid)
         && request.resource.data.size() <= 32
         && request.resource.data.v == 1
-        && request.resource.data.day == day && day.size() == 10
+        && request.resource.data.day == day && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && request.resource.data.newDone is int && request.resource.data.newDone >= 0 && request.resource.data.newDone <= 1000000
         && request.resource.data.revDone is int && request.resource.data.revDone >= 0 && request.resource.data.revDone <= 1000000;
       // Counters are a cache over the event log. Owner delete allowed

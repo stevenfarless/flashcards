@@ -145,9 +145,10 @@ every other user:
   delete one as part of account deletion.
 - Payload shape is bounded (issue #47): identity strings (`uid`,
   `eventId`, `cardUid`, `deckUid`, `deviceId`, `updatedBy`, tombstone
-  `deletedBy`) are at most 128 characters — real values are UUIDs —
+  `deletedBy`/`deletedByEventId`) are at most 128 characters — real
+  values are UUIDs or short builtin ids —
   record/event/settings docs carry at most 128 top-level keys (the
-  widest real record, a deck config, is ~52 with transport stamps),
+  widest real record, a deck config, is 37 at most with transport stamps),
   tombstone/counter docs at most 32, schema versions are plausible,
   records carry a non-negative `rev`, counter days are `YYYY-MM-DD`
   labels with counts at most a million. Content strings (note fields,

@@ -316,7 +316,7 @@ maybeDescribe('Firestore security rules (emulator)', () => {
       setDoc(doc(alice, `users/${ALICE}/events/event-1`), { ...validEvent('event-1'), cardUid: '' }),
     );
     // A record doc cannot be stuffed with arbitrary extra keys (the
-    // widest real record, a deck config, is ~52 keys with stamps).
+    // widest real record, a deck config, is 37 keys at most with stamps).
     const stuffed: Record<string, unknown> = validRecord('card-1');
     for (let i = 0; i < 200; i++) stuffed[`extra${i}`] = i;
     await assertFails(setDoc(doc(alice, `users/${ALICE}/cards/card-1`), stuffed));
@@ -335,6 +335,15 @@ maybeDescribe('Firestore security rules (emulator)', () => {
       setDoc(doc(alice, `users/${ALICE}/counters/2026-10-29`), { ...validCounter('2026-10-29'), revDone: 1000001 }),
     );
     await assertFails(setDoc(doc(alice, `users/${ALICE}/counters/not-a-day`), validCounter('not-a-day')));
+    // Ten characters but not a YYYY-MM-DD label.
+    await assertFails(setDoc(doc(alice, `users/${ALICE}/counters/2026/10/29`), validCounter('2026/10/29')));
+    // Optional identity stamps: absent is fine, present-but-oversized is not.
+    await assertFails(
+      setDoc(doc(alice, `users/${ALICE}/events/event-1`), { ...validEvent('event-1'), deckUid: longId }),
+    );
+    await assertFails(
+      setDoc(doc(alice, `users/${ALICE}/cards/card-1`), { ...validRecord('card-1'), updatedBy: longId }),
+    );
     // The real shapes still pass, including a wide config-sized record
     // and a large content string (note fields are bounded only by
     // Firestore's own 1 MiB document limit, by design).
@@ -343,6 +352,12 @@ maybeDescribe('Firestore security rules (emulator)', () => {
     await assertSucceeds(setDoc(doc(alice, `users/${ALICE}/configs/config-1`), wide));
     await assertSucceeds(
       setDoc(doc(alice, `users/${ALICE}/notes/note-1`), { ...validRecord('note-1'), fields: ['x'.repeat(100000)] }),
+    );
+    // Exact boundaries pass: a 128-char id and a million-count day.
+    const maxId = 'y'.repeat(128);
+    await assertSucceeds(setDoc(doc(alice, `users/${ALICE}/cards/${maxId}`), validRecord(maxId)));
+    await assertSucceeds(
+      setDoc(doc(alice, `users/${ALICE}/counters/2026-10-29`), { ...validCounter('2026-10-29'), revDone: 1000000 }),
     );
   });
 

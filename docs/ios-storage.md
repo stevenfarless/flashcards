@@ -1,6 +1,6 @@
 # iOS Safari storage and backups
 
-The collection is stored in IndexedDB on the device. This fork has no cross-device sync or server-side collection backup. A browser or operating system can remove local website data, and a lost or damaged device can make an unexported collection unrecoverable.
+The collection is stored in IndexedDB on the device. Signing in syncs decks, notes, cards, review history, and settings between devices, but images and audio stay on the device that imported them, and sync is not a backup. Signed out, there is no server-side copy at all. A browser or operating system can remove local website data, and a lost or damaged device can make an unexported collection unrecoverable. See [privacy](privacy.md) for what syncs and what does not.
 
 ## Safari's seven-day storage cleanup
 

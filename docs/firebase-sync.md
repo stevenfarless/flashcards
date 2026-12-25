@@ -269,10 +269,9 @@ made during a quota outage are kept locally and land exactly once
 after the hourly probe; `tests/quota-banner.test.ts` proves the deck
 list shows the quota note only while sync is paused for quota.
 
-Not verified: anything against live Firestore (no project) — including
-deploying `firestore.rules`, deleting an account against real
-Firestore, and the two-device test against real Firestore, which is
-the acceptance gate for closing #34. Also not verified: the Firestore
-SDK's `serverTimestamp` dispersion against the 5-minute lookback
-assumption, and real-device behaviour (iOS eviction, quota handling
-on a real phone).
+Not yet verified live (see Status above): two-session sync and offline
+reconnection against real Firestore (the acceptance gate for closing
+#34), in-app account deletion against real Firestore (#35), the
+Firestore SDK's `serverTimestamp` dispersion against the 5-minute
+lookback assumption, and real-device behaviour (iOS eviction, quota
+handling on a real phone).

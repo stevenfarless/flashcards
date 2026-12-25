@@ -112,14 +112,17 @@ turning a provider off blocks sign-ins with that method too; say so
 to users rather than pretending otherwise. Re-enable the provider
 once usage has reset.
 
-## What Auth does not do yet
+## What Auth does not do by itself
 
-- No sync between devices (issue #34, Firestore transport).
-- Firestore security rules exist (`firestore.rules`, issue #35) and are
-  tested against the emulator, but they are not deployed anywhere yet:
-  deploying them is a console-side step after project creation (see
-  `docs/firebase-sync.md`, "Security rules"). Auth alone does not
-  protect any server data until the rules are live.
+- Sync between devices is the Firestore transport (issue #34), described
+  in `docs/firebase-sync.md`; Auth only establishes who the account is
+  and which local database it opens.
+- Auth alone does not protect server data. The access boundary is the
+  Firestore security rules (`firestore.rules`, issue #35), which are
+  deployed for this app's project and tested against the emulator; a
+  fork must deploy them to its own project before inviting users (see
+  `docs/firebase-sync.md`, "Security rules" and
+  `docs/self-hosting.md`).
 - The device identifier used for review-event ordering lives in each
   account's database rather than the device-level store, so two accounts on
   one device have distinct device identities. That is harmless for event
@@ -136,5 +139,6 @@ covers the device-level store, and `tests/auth-screen.test.ts` covers the
 sign-in form's validation. `tests/account-deletion.test.ts` covers the
 deletion flow end to end with a fake auth provider and a fake Firestore
 backend (subtree deletion, Auth user deletion, local database deletion,
-known-account removal, and the abort paths). Live Firebase sign-in cannot
-be tested until the project above exists; verify it in the browser once configured.
+known-account removal, and the abort paths). Live sign-in against the
+app's Firebase project is verified (see Status above); the remaining
+live checks are tracked in issues #34 and #35.

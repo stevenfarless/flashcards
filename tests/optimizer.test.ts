@@ -123,6 +123,25 @@ describe('ignore reviews before (#228)', () => {
     expect(ignoreReviewsBeforeMs('')).toBeUndefined();
     expect(ignoreReviewsBeforeMs('11/01/2024')).toBeUndefined();
     expect(ignoreReviewsBeforeMs('2024-02-31')).toBeUndefined();
+    // Untrusted JSON: an array must not coerce through the regex.
+    expect(ignoreReviewsBeforeMs(['2024-01-11'] as unknown as string)).toBeUndefined();
+  });
+
+  it('a review exactly at cutoff midnight counts; one minute before does not', () => {
+    const midnight = new Date(2024, 0, 11).getTime();
+    const rows: Revlog[] = [
+      row(noon(0), 1, 3, 0),
+      row(midnight - 60_000, 1, 4, 1), // Jan 10, 23:59: ignored
+      row(midnight, 1, 2, 1), // Jan 11, 00:00: kept, sequence start
+      row(noon(25), 1, 3, 1),
+    ];
+    const [seq] = buildTrainingSet(rows, ROLLOVER, ignoreReviewsBeforeMs('2024-01-11'));
+    // Midnight is before the 4am rollover, so it counts as Jan 10 for
+    // day gaps: Jan 26 noon is 16 study days later.
+    expect(seq.items).toEqual([
+      { deltaT: 0, rating: 2 },
+      { deltaT: 16, rating: 3 },
+    ]);
   });
 
   it('excludes reviews before the date, includes reviews on it, and restarts truncated cards', () => {

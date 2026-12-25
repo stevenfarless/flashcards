@@ -426,8 +426,10 @@ export function DeckOptions({ deckId }: { deckId: number }) {
                   }}
                 />
               </div>
-              <div class="row static">
-                <div class="grow">
+              {/* Wraps on phone widths: label on its own line, date
+                  input and Clear below, instead of a skinny column. */}
+              <div class="row static" style={{ flexWrap: 'wrap' }}>
+                <div class="grow" style={{ flex: '1 1 180px' }}>
                   <div>Ignore reviews before</div>
                   <div class="sub">Optimizer only: earlier reviews are excluded from the fit. Leave empty to use the full history.</div>
                 </div>

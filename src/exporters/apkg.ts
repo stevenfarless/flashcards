@@ -20,6 +20,7 @@ import { zipSync } from 'fflate';
 import type { Collection } from '../core/collection';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { DEFAULT_CONFIG, easyDaysOf } from '../core/scheduler';
+import { ignoreReviewsBeforeMs } from '../core/optimizer';
 import { dayOf, dayStart } from '../core/time';
 import {
   CardState,
@@ -663,8 +664,9 @@ function dconfJson(c: DeckConfig): Record<string, unknown> {
     // keys in the config's `other` map).
     sm2Retention: c.historicalRetention,
     historicalRetention: c.historicalRetention,
-    // Optimizer cutoff (#228); '' is Anki's "use full history".
-    ignoreRevlogsBeforeDate: c.ignoreReviewsBefore ?? '',
+    // Optimizer cutoff (#228); '' is Anki's "use full history". A
+    // malformed stored value exports as '' rather than verbatim.
+    ignoreRevlogsBeforeDate: ignoreReviewsBeforeMs(c.ignoreReviewsBefore) !== undefined ? c.ignoreReviewsBefore : '',
     easyDaysPercentages: easyDaysOf(c),
     stopTimerOnAnswer: false,
     secondsToShowQuestion: 0,

@@ -62,7 +62,10 @@ const BINS = 20;
  * the cutoff instead of silently discarding history.
  */
 export function ignoreReviewsBeforeMs(value: string | undefined): number | undefined {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '');
+  // Stored/imported values are untrusted JSON; a non-string (e.g. an
+  // array from a malformed package) must not coerce through the regex.
+  if (typeof value !== 'string') return undefined;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!m) return undefined;
   const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const date = new Date(year, month - 1, day);
@@ -89,7 +92,12 @@ export function buildTrainingSet(revlog: Revlog[], rolloverHour: number, ignoreB
       ignoreBeforeMs === undefined
         ? allEntries
         : allEntries.filter((r) => (r.occurredAt ?? r.id) >= ignoreBeforeMs);
-    const truncated = entries.length < allEntries.length;
+    // Only a removed real review truncates the history; a removed manual
+    // row never shaped memory state, so it must not relax the
+    // first-learning-review rule below.
+    const truncated =
+      ignoreBeforeMs !== undefined &&
+      allEntries.some((r) => (r.occurredAt ?? r.id) < ignoreBeforeMs && r.ease !== 0 && r.type !== 4);
 
     // A manual "forget" (ease 0, ivl 0) resets the card: only history after the last one counts.
     let start = 0;

@@ -54,7 +54,27 @@ const BASE_LR = 0.04;
 const P_EPS = 1e-6;
 const BINS = 20;
 
-export function buildTrainingSet(revlog: Revlog[], rolloverHour: number): ReviewSequence[] {
+/**
+ * Parses a preset's ignore-reviews-before date (YYYY-MM-DD, local) to the
+ * cutoff timestamp: reviews before local midnight at the start of that
+ * date are ignored, reviews on the date itself count. Returns undefined
+ * for absent or malformed values, so a bad stored/imported date disables
+ * the cutoff instead of silently discarding history.
+ */
+export function ignoreReviewsBeforeMs(value: string | undefined): number | undefined {
+  // Stored/imported values are untrusted JSON; a non-string (e.g. an
+  // array from a malformed package) must not coerce through the regex.
+  if (typeof value !== 'string') return undefined;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return undefined;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(year, month - 1, day);
+  // Reject overflow dates (e.g. 2026-02-31 rolling into March).
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return undefined;
+  return date.getTime();
+}
+
+export function buildTrainingSet(revlog: Revlog[], rolloverHour: number, ignoreBeforeMs?: number): ReviewSequence[] {
   const byCard = new Map<number, Revlog[]>();
   for (const r of revlog) {
     let list = byCard.get(r.cardId);
@@ -63,8 +83,21 @@ export function buildTrainingSet(revlog: Revlog[], rolloverHour: number): Review
   }
 
   const out: ReviewSequence[] = [];
-  for (const [cardId, entries] of byCard) {
-    entries.sort((a, b) => a.id - b.id);
+  for (const [cardId, allEntries] of byCard) {
+    allEntries.sort((a, b) => a.id - b.id);
+    // Ignore-reviews-before (#228): history before the cutoff neither
+    // counts toward the loss nor shapes the replayed memory state, as in
+    // Anki. The first kept review initializes the sequence instead.
+    const entries =
+      ignoreBeforeMs === undefined
+        ? allEntries
+        : allEntries.filter((r) => (r.occurredAt ?? r.id) >= ignoreBeforeMs);
+    // Only a removed real review truncates the history; a removed manual
+    // row never shaped memory state, so it must not relax the
+    // first-learning-review rule below.
+    const truncated =
+      ignoreBeforeMs !== undefined &&
+      allEntries.some((r) => (r.occurredAt ?? r.id) < ignoreBeforeMs && r.ease !== 0 && r.type !== 4);
 
     // A manual "forget" (ease 0, ivl 0) resets the card: only history after the last one counts.
     let start = 0;
@@ -75,8 +108,11 @@ export function buildTrainingSet(revlog: Revlog[], rolloverHour: number): Review
       }
     }
     const kept = entries.slice(start).filter((r) => r.ease !== 0 && r.type !== 4);
-    // Without the first learning review the initial memory state is unknown.
-    if (kept.length < 2 || kept[0].type !== 0) continue;
+    // Without the first learning review the initial memory state is
+    // unknown — unless the cutoff truncated the history, in which case
+    // the first kept review is the deliberate new starting point. A
+    // forget after the cutoff still requires a fresh learning review.
+    if (kept.length < 2 || (kept[0].type !== 0 && !(truncated && start === 0))) continue;
 
     const items: ReviewItem[] = [];
     let prevDay = 0;
@@ -94,8 +130,12 @@ export function buildTrainingSet(revlog: Revlog[], rolloverHour: number): Review
   return out;
 }
 
-/** Count of reviews that contribute to the loss. */
-function lossCount(data: ReviewSequence[]): number {
+/**
+ * Count of reviews that contribute to the loss. This is the number the
+ * Optimize guidance shows and the number optimize() reports, so the two
+ * cannot drift apart.
+ */
+export function trainingReviewCount(data: ReviewSequence[]): number {
   let n = 0;
   for (const seq of data) for (let i = 1; i < seq.items.length; i++) if (seq.items[i].deltaT >= 1) n++;
   return n;
@@ -219,7 +259,7 @@ function round4(w: number[]): number[] {
 }
 
 export function optimize(data: ReviewSequence[], opts: OptimizeOptions = {}): OptimizeResult {
-  const reviews = lossCount(data);
+  const reviews = trainingReviewCount(data);
   if (reviews < MIN_REVIEWS) {
     throw new Error(
       `Not enough review history to optimize: need at least ${MIN_REVIEWS} reviews older than a day (found ${reviews}).`,

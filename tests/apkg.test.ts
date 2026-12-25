@@ -91,6 +91,7 @@ CREATE TABLE graves (usn integer, oid integer, type integer);`);
       lapse: { delays: [10, 20], leechFails: 4, leechAction: 0 },
       desiredRetention: 0.85,
       easyDaysPercentages: [0, 1, 1, 1, 1, 0.5, 1],
+      ignoreRevlogsBeforeDate: '2025-06-15',
     },
   };
   db.run('INSERT INTO col VALUES (1, ?, 0, 0, 11, 0, 0, 0, "{}", ?, ?, ?, "{}")', [
@@ -403,6 +404,7 @@ describe('importApkg (legacy schema)', () => {
       leechAction: 'suspend',
       desiredRetention: 0.85,
       easyDays: [0, 1, 1, 1, 1, 0.5, 1],
+      ignoreReviewsBefore: '2025-06-15',
     });
 
     expect(col.notes.size).toBe(8);

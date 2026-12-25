@@ -12,9 +12,14 @@ export interface OptimizerOutput {
 export function runOptimizer(
   revlog: Revlog[],
   rolloverHour: number,
-  initial: number[] | undefined,
-  onProgress?: (fraction: number, loss: number) => void,
+  opts: {
+    initial?: number[];
+    /** Ignore-reviews-before cutoff timestamp (#228); absent uses full history. */
+    ignoreBeforeMs?: number;
+    onProgress?: (fraction: number, loss: number) => void;
+  } = {},
 ): Promise<OptimizerOutput> {
+  const { initial, ignoreBeforeMs, onProgress } = opts;
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
     const finish = () => worker.terminate();
@@ -34,7 +39,7 @@ export function runOptimizer(
       finish();
       reject(new Error(e.message || 'The optimizer failed unexpectedly.'));
     };
-    const request: OptimizerRequest = { revlog, rolloverHour, initial };
+    const request: OptimizerRequest = { revlog, rolloverHour, initial, ignoreBeforeMs };
     worker.postMessage(request);
   });
 }

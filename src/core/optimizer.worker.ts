@@ -6,6 +6,8 @@ export interface OptimizerRequest {
   revlog: Revlog[];
   rolloverHour: number;
   initial?: number[];
+  /** Ignore-reviews-before cutoff timestamp (#228); absent uses full history. */
+  ignoreBeforeMs?: number;
 }
 
 export type OptimizerMessage =
@@ -17,8 +19,8 @@ const post = (msg: OptimizerMessage) => (self as unknown as Worker).postMessage(
 
 self.addEventListener('message', (e: MessageEvent<OptimizerRequest>) => {
   try {
-    const { revlog, rolloverHour, initial } = e.data;
-    const data = buildTrainingSet(revlog, rolloverHour);
+    const { revlog, rolloverHour, initial, ignoreBeforeMs } = e.data;
+    const data = buildTrainingSet(revlog, rolloverHour, ignoreBeforeMs);
     let lastPost = 0;
     const result = optimize(data, {
       initial,

@@ -118,6 +118,33 @@ describe('reschedule toast Undo (#227)', () => {
   });
 });
 
+describe('optimizer ignore-reviews-before (#228)', () => {
+  it('shows the fitted review count and updates it with the cutoff', async () => {
+    seedStaleReviewCard(); // learn + 2 later reviews: 2 loss-contributing
+    render(h(DeckOptions, { deckId: DEFAULT_DECK_ID }), root);
+    await tick();
+    expect(root.textContent).toContain('2 reviews will be used');
+
+    const input = root.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const today = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+    input.value = todayStr;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick();
+
+    // All seeded reviews predate today, so none are fitted; the cutoff
+    // persists on the preset.
+    expect(root.textContent).toContain('0 reviews will be used');
+    expect(col.configFor(DEFAULT_DECK_ID).ignoreReviewsBefore).toBe(todayStr);
+
+    buttonWith('Clear', true).click();
+    await tick();
+    expect(root.textContent).toContain('2 reviews will be used');
+    expect(col.configFor(DEFAULT_DECK_ID).ignoreReviewsBefore).toBeUndefined();
+  });
+});
+
 describe('unused preset removal (#227)', () => {
   it('removes an orphan preset from the Presets list after confirmation', async () => {
     const orphan = col.addConfig('Orphan preset');

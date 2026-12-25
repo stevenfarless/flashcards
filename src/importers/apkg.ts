@@ -4,6 +4,7 @@ import type { Database } from 'sql.js';
 import type { Collection } from '../core/collection';
 import { DEFAULT_CONFIG_ID, DEFAULT_DECK_ID } from '../core/collection';
 import { DEFAULT_CONFIG, easyDaysOf } from '../core/scheduler';
+import { ignoreReviewsBeforeMs } from '../core/optimizer';
 import { formatBytes } from '../core/storage';
 import { dayOf, dayStart } from '../core/time';
 import {
@@ -598,6 +599,11 @@ function mapConfig(c: Json, id: number, now: number): DeckConfig {
     interdayMix: NEW_MIX_BY_ANKI[num(c.interdayLearningMix, 0)] ?? 'mix',
     desiredRetention: num(c.desiredRetention, D.desiredRetention),
     historicalRetention: num(c.historicalRetention, D.historicalRetention),
+    // Optimizer cutoff (#228); only a valid YYYY-MM-DD date is carried
+    // over, anything else (including Anki's empty string) means off.
+    ...(ignoreReviewsBeforeMs(c.ignoreRevlogsBeforeDate) !== undefined
+      ? { ignoreReviewsBefore: c.ignoreRevlogsBeforeDate as string }
+      : {}),
     easyDays: easyDaysOf({ easyDays: c.easyDaysPercentages }),
     fsrsParams: Array.isArray(params) && params.every((x) => typeof x === 'number') ? (params as number[]) : [],
     mod: now,

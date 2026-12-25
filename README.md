@@ -71,7 +71,8 @@ links starter decks if you're starting from scratch, including a free
 - Sibling burying (new, review and interday-learning siblings), with automatic unbury at day
   rollover.
 - Desired retention and FSRS parameters per preset. "Optimize parameters" fits the 21 FSRS
-  weights to your review history in a Web Worker.
+  weights to your review history in a Web Worker, with an optional per-preset
+  "Ignore reviews before" date cutoff.
 - SM-2 options: starting ease, easy bonus, interval modifier, hard interval, lapse multiplier,
   minimum interval.
 
@@ -248,7 +249,6 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
   safety; image occlusion masks are drawn by the app instead).
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
-- "Ignore reviews before" for the FSRS optimizer.
 
 ## License
 

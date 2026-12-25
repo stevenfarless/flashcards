@@ -248,8 +248,7 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
   safety; image occlusion masks are drawn by the app instead).
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default
   preset.
-- Some advanced FSRS features: the retention simulator, rescheduling all cards when
-  parameters change, and "ignore reviews before".
+- "Ignore reviews before" for the FSRS optimizer.
 
 ## License
 

@@ -184,3 +184,16 @@ work touches terms; scheduler terms first (#87).
   Dollar delimiters are literal text, as in Anki; `pre`/`code`
   content and block boundaries never join a span; invalid TeX shows
   its delimited source (#41, ADR 0003).
+
+- **Reschedule-all**: recomputing every review card in a preset from its
+  review history under the current FSRS parameters and desired
+  retention (Anki's "Reschedule cards on change", #46). Deterministic
+  and idempotent here (no fuzz, unlike Anki); each changed card records
+  a manual patch event in one undoable transaction, so it syncs and
+  undoes like any card edit. New/(re)learning cards and cards inside a
+  filtered deck are skipped; due dates can land in the past.
+- **Retention simulator**: an expected-value projection (#46) of a
+  preset's review workload and memorized cards over a year at candidate
+  desired retentions. No randomness: recall probability weights the
+  stability update. An estimate for comparing retentions, not a
+  prediction; daily limits and days off are not modelled.

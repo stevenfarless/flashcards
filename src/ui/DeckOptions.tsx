@@ -1,9 +1,11 @@
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { col, toast, useCol, navigate } from './state';
 import { NavBar, NumberRow, Row, SelectRow, SwitchRow, choose, confirm, prompt } from './components';
 import type { DeckConfig } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
-import { DEFAULT_W, normalizeWeights } from '../core/fsrs';
+import { DEFAULT_W, memoryFromSm2, normalizeWeights } from '../core/fsrs';
+import { simulateRetention, type SimCard } from '../core/simulator';
+import { CardState } from '../core/types';
 import { easyDaysOf } from '../core/scheduler';
 
 function StepsRow(props: { label: string; sub?: string; value: number[]; onChange: (v: number[]) => void }) {
@@ -46,11 +48,54 @@ export function DeckOptions({ deckId }: { deckId: number }) {
   useCol();
   const deck = col.decks.get(deckId);
   const [optimizing, setOptimizing] = useState<number | null>(null);
-  if (!deck) return <div class="empty-state">Deck not found.</div>;
   const conf = col.configFor(deckId);
   const users = [...col.decks.values()].filter((d) => d.configId === conf.id).length;
   const set = (patch: Partial<DeckConfig>) => col.saveConfig({ ...conf, ...patch });
   const fsrs = col.settings.scheduler === 'fsrs';
+  const sim = useMemo(() => {
+    if (!fsrs) return [];
+    // Exact preset match, like reschedule-all: child decks on another
+    // preset belong to that preset's simulator, not this one.
+    const ids = new Set([...col.decks.values()].filter((d) => d.configId === conf.id).map((d) => d.id));
+    const w = normalizeWeights(conf.fsrsParams);
+    const cards: SimCard[] = [];
+    for (const c of col.cards.values()) {
+      if (c.state !== CardState.Review || c.suspended || !ids.has(c.odid ?? c.deckId)) continue;
+      const mem =
+        c.stability && c.difficulty
+          ? { stability: c.stability, difficulty: c.difficulty }
+          : memoryFromSm2(w, c.ivl, c.ease, conf.historicalRetention ?? 0.9);
+      const lastDay = (c.odue ?? c.due) - Math.max(1, c.ivl);
+      cards.push({
+        stability: mem.stability,
+        difficulty: mem.difficulty,
+        dueInDays: (c.odue ?? c.due) - col.today,
+        elapsedDays: Math.max(0, col.today - lastDay),
+      });
+    }
+    return [0.8, 0.85, 0.9, 0.95].map((retention) =>
+      simulateRetention(w, cards, retention, { days: 365, newPerDay: Math.min(conf.newPerDay, 100), maxIvl: conf.maxIvl }),
+    );
+    // col.version bumps on every collection change, so the table
+    // refreshes after Reschedule/Optimize instead of showing the
+    // pre-change pool. newPerDay is capped at 100 for the estimate so
+    // an extreme setting cannot freeze this screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fsrs, conf.id, conf.fsrsParams, conf.newPerDay, conf.maxIvl, conf.historicalRetention, col.version]);
+  const reschedule = async () => {
+    if (
+      await confirm(
+        'Reschedule cards?',
+        'Recompute every review card in this preset from its review history, using the current parameters and desired retention? Some cards may become overdue. Undo reverses it.',
+        'Reschedule',
+      )
+    ) {
+      const r = col.rescheduleAllFsrs(conf.id);
+      toast(r.examined === 0 ? 'No review cards in this preset yet' : `Rescheduled ${r.changed} of ${r.examined} review cards`);
+    }
+  };
+
+  if (!deck) return <div class="empty-state">Deck not found.</div>;
 
   const optimize = async () => {
     const ids = new Set(
@@ -64,6 +109,10 @@ export function DeckOptions({ deckId }: { deckId: number }) {
       const res = await runOptimizer(revlog, col.settings.rolloverHour, normalizeWeights(conf.fsrsParams), (f) => setOptimizing(f));
       set({ fsrsParams: res.w });
       toast(`Optimized on ${res.reviews} reviews · log loss ${res.before.toFixed(4)} → ${res.after.toFixed(4)}`);
+      if (await confirm('Reschedule cards?', 'Apply the new parameters to every review card in this preset now? Due dates are recomputed from review history and some cards may become overdue. Undo reverses it.', 'Reschedule')) {
+        const r = col.rescheduleAllFsrs(conf.id);
+        toast(`Rescheduled ${r.changed} of ${r.examined} review cards`);
+      }
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -342,7 +391,7 @@ export function DeckOptions({ deckId }: { deckId: number }) {
               <button class="row" disabled={optimizing !== null} onClick={() => void optimize()}>
                 <div class="grow">
                   {optimizing !== null ? `Optimizing… ${Math.round(optimizing * 100)}%` : 'Optimize parameters'}
-                  <div class="sub">Fits FSRS to this preset's review history (runs locally)</div>
+                  <div class="sub">Fits FSRS to this preset's review history (runs locally). About 1,000 reviews are recommended before optimizing.</div>
                   {optimizing !== null && (
                     <div class="progress" style="margin-top:8px">
                       <div style={{ width: `${optimizing * 100}%` }} />
@@ -353,6 +402,38 @@ export function DeckOptions({ deckId }: { deckId: number }) {
               <Row onClick={() => set({ fsrsParams: [] })}>
                 <span>Reset parameters to defaults</span>
               </Row>
+              <button class="row" onClick={() => void reschedule()}>
+                <div class="grow">
+                  Reschedule cards
+                  <div class="sub">Recompute due dates from review history with the current parameters and retention</div>
+                </div>
+              </button>
+              <div class="row static" style="display:block">
+                <div>Retention simulator</div>
+                <div class="sub" style="margin-bottom:6px">
+                  Estimated workload over the next year for this preset's active review cards plus new cards, at each desired retention. Reviews/day includes new-card first reviews.
+                </div>
+                <div class="table-scroll">
+                  <table class="simple compact">
+                    <thead>
+                      <tr>
+                        <th>Retention</th>
+                        <th>Reviews/day</th>
+                        <th>Memorized</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sim.map((r) => (
+                        <tr key={r.retention}>
+                          <td>{Math.round(r.retention * 100)}%</td>
+                          <td>{(r.reviewsPerDay + Math.min(conf.newPerDay, 100)).toFixed(1)}</td>
+                          <td>{Math.round(r.memorized)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
             <p class="group-footer">Default parameters: FSRS-6 ({DEFAULT_W.length} weights).</p>
           </>

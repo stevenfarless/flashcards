@@ -191,3 +191,92 @@ describe('evaluate / optimize', () => {
     expect(res.w).toHaveLength(21);
   });
 });
+
+describe('optimizer validation (#46)', () => {
+  // Same generating process as above: known non-default weights, so the
+  // optimizer can be checked against ground truth instead of only against
+  // its own training loss.
+  const revlog = simulate(400, 12, 1234);
+  const data = buildTrainingSet(revlog, ROLLOVER);
+  // Deterministic split by card: every fifth sequence is held out.
+  const train = data.filter((_, i) => i % 5 !== 0);
+  const heldOut = data.filter((_, i) => i % 5 === 0);
+
+  it('evaluate agrees with an independent ts-fsrs replay', async () => {
+    const { FSRSAlgorithm, generatorParameters, forgetting_curve } = await import('ts-fsrs');
+    const ref = new FSRSAlgorithm(
+      generatorParameters({ w: [...TRUE_W], enable_fuzz: false, enable_short_term: true }),
+    );
+    let sum = 0;
+    let n = 0;
+    const bins = Array.from({ length: 20 }, () => ({ count: 0, pred: 0, actual: 0 }));
+    for (const seq of heldOut) {
+      let state: { stability: number; difficulty: number } | null = null;
+      for (const { deltaT, rating } of seq.items) {
+        if (state && deltaT >= 1) {
+          const p = forgetting_curve([...TRUE_W], deltaT, state.stability);
+          sum -= rating > 1 ? Math.log(p) : Math.log(1 - p);
+          n++;
+          const b = bins[Math.min(19, Math.floor(p * 20))];
+          b.count++;
+          b.pred += p;
+          if (rating > 1) b.actual++;
+        }
+        state = ref.next_state(state, deltaT, rating as 1 | 2 | 3 | 4);
+      }
+    }
+    const got = evaluate([...TRUE_W], heldOut);
+    expect(got.count).toBe(n);
+    expect(got.logLoss).toBeCloseTo(sum / n, 4);
+    const rmse = Math.sqrt(
+      bins.reduce((acc, b) => (b.count ? acc + b.count * ((b.pred - b.actual) / b.count) ** 2 : acc), 0) / n,
+    );
+    expect(got.rmse).toBeCloseTo(rmse, 4);
+  });
+
+  it(
+    'held-out: training-split fit beats defaults on unseen cards and nears the generating weights',
+    () => {
+      const res = optimize(train);
+      const heldDefault = evaluate([...DEFAULT_W], heldOut).logLoss;
+      const heldTrue = evaluate([...TRUE_W], heldOut).logLoss;
+      const heldFit = evaluate(res.w, heldOut).logLoss;
+      console.log(
+        `held-out: default=${heldDefault.toFixed(4)} fit=${heldFit.toFixed(4)} true=${heldTrue.toFixed(4)} ` +
+          `train reviews=${res.reviews}`,
+      );
+      expect(heldFit).toBeLessThan(heldDefault);
+      // Within a small margin of the generating weights' held-out loss:
+      // the fit generalises rather than memorising the training split.
+      expect(heldFit).toBeLessThan(heldTrue + 0.01);
+    },
+    20_000,
+  );
+
+  it(
+    'synthetic parameter recovery: recovered weights move toward the generating weights',
+    () => {
+      const res = optimize(data);
+      const dist = (w: readonly number[]) =>
+        Math.sqrt(w.reduce((acc, x, i) => acc + (Math.log(Math.max(x, 1e-4)) - Math.log(Math.max(TRUE_W[i], 1e-4))) ** 2, 0));
+      console.log(
+        `recovery: dist default=${dist(DEFAULT_W).toFixed(3)} fit=${dist(res.w).toFixed(3)} ` +
+          `w0-3 fit=${res.w.slice(0, 4).join(',')} true=${TRUE_W.slice(0, 4).join(',')} w20 fit=${res.w[20]} true=${TRUE_W[20]}`,
+      );
+      expect(dist(res.w)).toBeLessThan(dist(DEFAULT_W));
+      // Decay was raised to 0.3 in TRUE_W; the fit moves that way too.
+      expect(res.w[20]).toBeGreaterThan(DEFAULT_W[20]);
+      expect(Math.abs(res.w[20] - TRUE_W[20])).toBeLessThan(Math.abs(DEFAULT_W[20] - TRUE_W[20]));
+      // Initial stabilities were scaled up for Again/Hard/Good in TRUE_W.
+      // Again and Good first ratings are common enough to recover the
+      // direction individually; Hard first ratings are rare in the
+      // generating process, so w[1] is only checked in aggregate.
+      for (const i of [0, 2]) expect(res.w[i]).toBeGreaterThan(DEFAULT_W[i]);
+      const initDist = (w: readonly number[]) =>
+        Math.sqrt([0, 1, 2, 3].reduce((acc, i) => acc + (Math.log(w[i]) - Math.log(TRUE_W[i])) ** 2, 0));
+      expect(initDist(res.w)).toBeLessThan(initDist(DEFAULT_W));
+      expect(res.after).toBeLessThan(evaluate([...TRUE_W], data).logLoss + 0.005);
+    },
+    20_000,
+  );
+});

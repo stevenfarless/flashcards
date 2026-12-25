@@ -54,9 +54,9 @@ export function DeckOptions({ deckId }: { deckId: number }) {
   const fsrs = col.settings.scheduler === 'fsrs';
   const sim = useMemo(() => {
     if (!fsrs) return [];
-    const ids = new Set(
-      [...col.decks.values()].filter((d) => d.configId === conf.id).flatMap((d) => col.deckAndChildren(d.id).map((x) => x.id)),
-    );
+    // Exact preset match, like reschedule-all: child decks on another
+    // preset belong to that preset's simulator, not this one.
+    const ids = new Set([...col.decks.values()].filter((d) => d.configId === conf.id).map((d) => d.id));
     const w = normalizeWeights(conf.fsrsParams);
     const cards: SimCard[] = [];
     for (const c of col.cards.values()) {
@@ -74,12 +74,14 @@ export function DeckOptions({ deckId }: { deckId: number }) {
       });
     }
     return [0.8, 0.85, 0.9, 0.95].map((retention) =>
-      simulateRetention(w, cards, retention, { days: 365, newPerDay: conf.newPerDay, maxIvl: conf.maxIvl }),
+      simulateRetention(w, cards, retention, { days: 365, newPerDay: Math.min(conf.newPerDay, 100), maxIvl: conf.maxIvl }),
     );
-    // Recompute when the preset or its parameters change; card edits
-    // elsewhere are picked up on the next visit to this screen.
+    // col.version bumps on every collection change, so the table
+    // refreshes after Reschedule/Optimize instead of showing the
+    // pre-change pool. newPerDay is capped at 100 for the estimate so
+    // an extreme setting cannot freeze this screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fsrs, conf.id, conf.fsrsParams, conf.newPerDay, conf.maxIvl]);
+  }, [fsrs, conf.id, conf.fsrsParams, conf.newPerDay, conf.maxIvl, conf.historicalRetention, col.version]);
   const reschedule = async () => {
     if (
       await confirm(
@@ -409,7 +411,7 @@ export function DeckOptions({ deckId }: { deckId: number }) {
               <div class="row static" style="display:block">
                 <div>Retention simulator</div>
                 <div class="sub" style="margin-bottom:6px">
-                  Estimated workload over the next year for this preset's cards, at each desired retention.
+                  Estimated workload over the next year for this preset's active review cards plus new cards, at each desired retention. Reviews/day includes new-card first reviews.
                 </div>
                 <div class="table-scroll">
                   <table class="simple compact">
@@ -424,7 +426,7 @@ export function DeckOptions({ deckId }: { deckId: number }) {
                       {sim.map((r) => (
                         <tr key={r.retention}>
                           <td>{Math.round(r.retention * 100)}%</td>
-                          <td>{r.reviewsPerDay.toFixed(1)}</td>
+                          <td>{(r.reviewsPerDay + Math.min(conf.newPerDay, 100)).toFixed(1)}</td>
                           <td>{Math.round(r.memorized)}</td>
                         </tr>
                       ))}

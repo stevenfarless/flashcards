@@ -209,6 +209,7 @@ describe('optimizer validation (#46)', () => {
     );
     let sum = 0;
     let n = 0;
+    const bins = Array.from({ length: 20 }, () => ({ count: 0, pred: 0, actual: 0 }));
     for (const seq of heldOut) {
       let state: { stability: number; difficulty: number } | null = null;
       for (const { deltaT, rating } of seq.items) {
@@ -216,6 +217,10 @@ describe('optimizer validation (#46)', () => {
           const p = forgetting_curve([...TRUE_W], deltaT, state.stability);
           sum -= rating > 1 ? Math.log(p) : Math.log(1 - p);
           n++;
+          const b = bins[Math.min(19, Math.floor(p * 20))];
+          b.count++;
+          b.pred += p;
+          if (rating > 1) b.actual++;
         }
         state = ref.next_state(state, deltaT, rating as 1 | 2 | 3 | 4);
       }
@@ -223,6 +228,10 @@ describe('optimizer validation (#46)', () => {
     const got = evaluate([...TRUE_W], heldOut);
     expect(got.count).toBe(n);
     expect(got.logLoss).toBeCloseTo(sum / n, 4);
+    const rmse = Math.sqrt(
+      bins.reduce((acc, b) => (b.count ? acc + b.count * ((b.pred - b.actual) / b.count) ** 2 : acc), 0) / n,
+    );
+    expect(got.rmse).toBeCloseTo(rmse, 4);
   });
 
   it(
@@ -255,6 +264,9 @@ describe('optimizer validation (#46)', () => {
           `w0-3 fit=${res.w.slice(0, 4).join(',')} true=${TRUE_W.slice(0, 4).join(',')} w20 fit=${res.w[20]} true=${TRUE_W[20]}`,
       );
       expect(dist(res.w)).toBeLessThan(dist(DEFAULT_W));
+      // Decay was raised to 0.3 in TRUE_W; the fit moves that way too.
+      expect(res.w[20]).toBeGreaterThan(DEFAULT_W[20]);
+      expect(Math.abs(res.w[20] - TRUE_W[20])).toBeLessThan(Math.abs(DEFAULT_W[20] - TRUE_W[20]));
       // Initial stabilities were scaled up for Again/Hard/Good in TRUE_W.
       // Again and Good first ratings are common enough to recover the
       // direction individually; Hard first ratings are rare in the

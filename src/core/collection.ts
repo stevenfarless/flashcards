@@ -3777,9 +3777,23 @@ export class Collection {
         (card.stability && card.difficulty
           ? { stability: card.stability, difficulty: card.difficulty }
           : memoryFromSm2(w, card.ivl, card.ease, conf.historicalRetention ?? 0.9));
+      // Anchor to the last review the memory replay actually uses:
+      // preview/cram rows (Filtered, factor 0) never reschedule, and
+      // history before a forget/reset boundary is invalidated, matching
+      // memoryFromRevlog. Anchoring to either would silently move the
+      // card by a whole interval or undo a manual set-due-date.
       let lastDay: number | undefined;
-      for (const r of revlogs) {
+      const ordered = [...revlogs].sort((a, b) => (a.occurredAt ?? a.id) - (b.occurredAt ?? b.id));
+      let start = 0;
+      for (let i = ordered.length - 1; i >= 0; i--) {
+        if (ordered[i].type === RevlogType.Manual && ordered[i].factor === 0) {
+          start = i + 1;
+          break;
+        }
+      }
+      for (const r of ordered.slice(start)) {
         if (r.ease < 1 || r.ease > 4 || r.type === RevlogType.Manual) continue;
+        if (r.type === RevlogType.Filtered && r.factor === 0) continue;
         const day = dayOf(r.occurredAt ?? r.id, rolloverHour);
         if (lastDay === undefined || day > lastDay) lastDay = day;
       }

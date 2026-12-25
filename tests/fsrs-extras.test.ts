@@ -113,6 +113,46 @@ describe('rescheduleAllFsrs (#46)', () => {
   });
 });
 
+describe('rescheduleAllFsrs anchoring (#46 review)', () => {
+  it('a preview (Filtered factor 0) review does not move the anchor', async () => {
+    const { col, cardId, lastReview } = await seed();
+    col.rescheduleAllFsrs(DEFAULT_CONFIG_ID);
+    const due = col.cards.get(cardId)!.due;
+    // Preview yesterday in a non-rescheduling filtered deck.
+    col.bulk('preview', (api) => {
+      api.putRevlog({ ...revlog(T0 - DAY, cardId, 3, RevlogType.Filtered, 0), factor: 0 });
+    });
+    expect(col.rescheduleAllFsrs(DEFAULT_CONFIG_ID)).toEqual({ examined: 1, changed: 0 });
+    expect(col.cards.get(cardId)!.due).toBe(due);
+    expect(lastReview).toBeLessThan(T0 - DAY);
+  });
+
+  it('history before a forget does not anchor a set-due-date card in the past', async () => {
+    const { col, cardId } = await seed();
+    // Forget, then set due date +30: a review card with only pre-forget
+    // rated history. Reschedule must anchor near the manual due, not the
+    // pre-forget review 20 days ago.
+    col.forget([cardId]);
+    col.setDueDate([cardId], 30);
+    const manualDue = col.cards.get(cardId)!.due;
+    col.rescheduleAllFsrs(DEFAULT_CONFIG_ID);
+    const card = col.cards.get(cardId)!;
+    expect(card.due).toBeGreaterThan(col.today);
+    expect(Math.abs(card.due - manualDue)).toBeLessThanOrEqual(card.ivl);
+  });
+
+  it('suspended review cards are rescheduled; learning cards are skipped', async () => {
+    const { col, cardId, newCardId } = await seed();
+    col.setSuspended([cardId], true);
+    col.bulk('learn', (api) => {
+      const c = col.cards.get(newCardId)!;
+      api.putCard({ ...c, state: CardState.Learning, due: T0 + 600_000, ivl: 0 });
+    });
+    expect(col.rescheduleAllFsrs(DEFAULT_CONFIG_ID)).toEqual({ examined: 1, changed: 1 });
+    expect(col.cards.get(newCardId)!.due).toBe(T0 + 600_000);
+  });
+});
+
 describe('simulateRetention (#46)', () => {
   const cards: SimCard[] = Array.from({ length: 500 }, (_, i) => ({
     stability: 5 + (i % 50),

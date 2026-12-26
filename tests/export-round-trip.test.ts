@@ -356,16 +356,17 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
     )[0];
     expect(colRow, `${label}: col table is empty`).toBeDefined();
     expect(colRow.ver, `${label}: col.ver is not 11`).toBe(11);
-    // crt is in seconds, not milliseconds — but it may lie in the
-    // future: the writer derives it from the earliest due day in the
-    // export (see chooseCrtDay in src/exporters/apkg.ts), and that
-    // card can be future-due, as the day-learning card in this seed
-    // is. So no upper bound against now is asserted here; the
-    // consistency of crt with the dues is checked below, where the
-    // minimum raw due over review and day-learning cards must be
-    // exactly 0 (the card that defines crtDay gets raw due 0).
+    // crt is in seconds, not milliseconds, and never in the future:
+    // the writer derives it from the earliest due day in the export
+    // clamped to the export day (see chooseCrtDay in
+    // src/exporters/apkg.ts). A future crt is a real defect, not a
+    // quirk: Anki's importer clamps a future package crt's age to
+    // zero, so every imported due lands early (verified against the
+    // Anki 26.11 backend, 2026-12-25; this seed's earliest due is
+    // the day-learning card at today+2, which used to produce one).
     expect(colRow.crt, `${label}: col.crt is not a plausible creation timestamp`).toBeGreaterThan(1e9);
     expect(colRow.crt, `${label}: col.crt looks like milliseconds, not seconds`).toBeLessThan(1e11);
+    expect(colRow.crt, `${label}: col.crt is in the future`).toBeLessThanOrEqual(nowSec);
     const models = JSON.parse(colRow.models) as Record<string, JsonObj>;
     const decks = JSON.parse(colRow.decks) as Record<string, JsonObj>;
     const dconf = JSON.parse(colRow.dconf) as Record<string, JsonObj>;
@@ -377,6 +378,10 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
     }
     for (const [id, d] of Object.entries(decks)) {
       expect(typeof d.name === 'string' && d.name.length > 0, `${label}: deck ${id} has no name`).toBe(true);
+      // Schema-11 hierarchy separator is `::`. A 0x1f separator (the
+      // newer decks-table storage) is stripped by Anki's importer,
+      // flattening subdecks (Anki 26.11 backend, 2026-12-25).
+      expect(d.name.includes('\x1f'), `${label}: deck ${id} name uses the 0x1f separator`).toBe(false);
       if (d.dyn) {
         expect(Array.isArray(d.terms), `${label}: filtered deck ${d.name} has no terms`).toBe(true);
       } else {
@@ -483,15 +488,16 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
     }
 
     // The crt rule, checked from the raw rows: crtDay is the earliest
-    // due day among review cards and day-based (re)learning cards, so
-    // the smallest raw due over those cards is exactly 0. (When an
-    // export holds no such card, crtDay falls back to the export day
-    // and there is nothing to check.)
+    // due day among review cards and day-based (re)learning cards,
+    // clamped to the export day. In this seed the earliest due is
+    // today+2 (the day-learning card), so crtDay is today and the
+    // smallest raw due over those cards is exactly 2 — the absolute
+    // due dates survive an Anki import unchanged.
     const schedDues = cardRows
       .filter((c) => c.type === 2 || c.queue === 3)
       .map((c) => c.due);
     if (schedDues.length) {
-      expect(Math.min(...schedDues), `${label}: no review/day-learning card has raw due 0, so crt is inconsistent with the dues`).toBe(0);
+      expect(Math.min(...schedDues), `${label}: smallest review/day-learning raw due is not the clamped-crt value`).toBe(2);
     }
 
     // --- revlog: referential integrity and Anki factor rules ---
@@ -535,6 +541,26 @@ async function assertAnkiPackage(bytes: Uint8Array, label: string): Promise<void
         expect(r.factor, `${label}: revlog ${r.id} factor out of range`).toBeGreaterThanOrEqual(0);
         expect(r.factor).toBeLessThanOrEqual(65535);
       }
+    }
+
+    // --- lrt: a card with review history carries a last-review time
+    // at least as new as its latest revlog row. Anki's database check
+    // adds/corrects `lrt` otherwise (verified against the Anki 26.11
+    // backend, 2026-12-25), so an export that omits it is not clean
+    // under Tools > Check Database.
+    const latestRevlogByCard = new Map<number, number>();
+    for (const r of revlogRows) {
+      if (r.ease > 0 && r.type !== 4) {
+        latestRevlogByCard.set(r.cid, Math.max(latestRevlogByCard.get(r.cid) ?? 0, r.id));
+      }
+    }
+    for (const [cid, latestMs] of latestRevlogByCard) {
+      const card = cardById.get(cid)!;
+      const data = card.data ? (JSON.parse(card.data) as JsonObj) : {};
+      expect(
+        typeof data.lrt === 'number' && data.lrt >= Math.floor(latestMs / 1000),
+        `${label}: card ${cid} lrt ${String(data.lrt)} is older than its latest revlog row`,
+      ).toBe(true);
     }
 
     // --- media: every referenced name is in the manifest, and the
@@ -585,7 +611,8 @@ describe('export round-trip: apkg vs colpkg agreement', () => {
       const aCol = rows<ColRow>(a.db, 'SELECT crt, ver, models, decks, dconf FROM col')[0];
       const bCol = rows<ColRow>(b.db, 'SELECT crt, ver, models, decks, dconf FROM col')[0];
       // Same crt day in both: the earliest due day (the day-learning
-      // card in the shared subtree) is the same for both exports, so
+      // card in the shared subtree, clamped to the export day) is the
+      // same for both exports, so
       // the raw day-number dues must agree too. mod/scm are wall-clock
       // write times and are excluded from the comparison.
       expect(aCol.crt).toBe(bCol.crt);

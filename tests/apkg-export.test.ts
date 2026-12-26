@@ -222,9 +222,12 @@ describe('exportApkg structure', () => {
 
       const colRow = rows<{ crt: number; ver: number }>(db, 'SELECT crt, ver FROM col')[0];
       expect(colRow.ver).toBe(11);
-      // crt is the day-start of the earliest due day in the export (the
-      // day-learning card, due today+2), in seconds.
-      expect(colRow.crt).toBe(Math.floor(dayStart(today + 2, 4) / 1000));
+      // crt is the day-start of the earliest due day in the export,
+      // clamped to the export day: the earliest due here is the
+      // day-learning card at today+2, and a future crt would make
+      // Anki's importer land every due early (verified against the
+      // Anki 26.11 backend), so crt is today's day-start, in seconds.
+      expect(colRow.crt).toBe(Math.floor(dayStart(today, 4) / 1000));
     } finally {
       db.close();
     }
@@ -233,7 +236,7 @@ describe('exportApkg structure', () => {
   it('writes cards with Anki due/queue/left/factor/data values', async () => {
     const { col, today, nowSec, learnDue } = await seedSource();
     const res = await exportApkg(col, PARENT);
-    const crtDay = today + 2; // earliest due day: the day-learning card
+    const crtDay = today; // earliest due is today+2, clamped to the export day
     const { db } = await openExportedDb(res.bytes);
     try {
       type CardRow = { id: number; did: number; type: number; queue: number; due: number; ivl: number; factor: number; left: number; odue: number; odid: number; flags: number; data: string };
@@ -243,24 +246,26 @@ describe('exportApkg structure', () => {
       // New: 0-based position (app due 3 -> raw 2), queue 0.
       expect(byId.get(1800000000001)).toMatchObject({ type: 0, queue: 0, due: 2, ivl: 0, factor: 0, left: 0 });
       // Learning, intraday: Unix seconds, queue 1, 2 steps left of 2.
-      expect(byId.get(1800000000002)).toMatchObject({ type: 1, queue: 1, due: nowSec + 600, left: 2, data: '' });
+      // data carries lrt from its revlog row even though the card has
+      // no stored lastReview (Anki's database check requires it).
+      expect(byId.get(1800000000002)).toMatchObject({ type: 1, queue: 1, due: nowSec + 600, left: 2, data: '{"lrt":1750000004}' });
       // Review: days since crt, queue 2, FSRS state + last review in data.
       expect(byId.get(1800000000003)).toMatchObject({
-        type: 2, queue: 2, due: 100 - 2, ivl: 21, factor: 2350, left: 0, flags: 3,
+        type: 2, queue: 2, due: 100, ivl: 21, factor: 2350, left: 0, flags: 3,
         data: '{"s":21.5,"d":5.25,"lrt":1750000002}',
       });
       // Suspended / buried keep their type and take queue -1 / -2 / -3.
-      expect(byId.get(1800000000004)).toMatchObject({ type: 2, queue: -1, due: 50 - 2 });
-      expect(byId.get(1800000000008)).toMatchObject({ type: 2, queue: -2, due: 50 - 2 });
-      expect(byId.get(1800000000009)).toMatchObject({ type: 2, queue: -3, due: 60 - 2 });
+      expect(byId.get(1800000000004)).toMatchObject({ type: 2, queue: -1, due: 50 });
+      expect(byId.get(1800000000008)).toMatchObject({ type: 2, queue: -2, due: 50 });
+      expect(byId.get(1800000000009)).toMatchObject({ type: 2, queue: -3, due: 60 });
       // Day-learning: day number since crt, queue 3.
-      expect(byId.get(1800000000010)).toMatchObject({ type: 1, queue: 3, due: 0, left: 2 });
+      expect(byId.get(1800000000010)).toMatchObject({ type: 1, queue: 3, due: 2, left: 2 });
       // Relearning, intraday: queue 1, 1 step left of 1, interval kept.
       expect(byId.get(1800000000011)).toMatchObject({ type: 3, queue: 1, due: nowSec + 600, ivl: 7, factor: 2000, left: 1 });
       // Filtered-deck card: did is the filtered deck, due carries the
       // presentation position (#179), odue/odid the home due/deck.
-      expect(byId.get(1800000000007)).toMatchObject({ type: 2, queue: 2, did: FILTERED, due: -100000, odue: 90 - 2, odid: PARENT });
-      expect(crtDay).toBe(today + 2);
+      expect(byId.get(1800000000007)).toMatchObject({ type: 2, queue: 2, did: FILTERED, due: -100000, odue: 90, odid: PARENT });
+      expect(crtDay).toBe(today);
       expect(learnDue).toBe((nowSec + 600) * 1000);
     } finally {
       db.close();
@@ -295,7 +300,9 @@ describe('exportApkg structure', () => {
 
       const decks = JSON.parse(colRow.decks) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       expect(decks[String(PARENT)]).toMatchObject({ name: 'Parent', conf: CFG21, dyn: 0 });
-      expect(decks[String(CHILD)].name).toBe('Parent\x1fChild');
+      // Schema-11 hierarchy separator is `::`; 0x1f here makes Anki's
+      // importer flatten the subdeck (Anki 26.11 backend, 2026-12-25).
+      expect(decks[String(CHILD)].name).toBe('Parent::Child');
       expect(decks[String(FILTERED)]).toMatchObject({ dyn: 1, resched: true, terms: [['deck:Parent', 25, 6]] });
 
       const dconf = JSON.parse(colRow.dconf) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any

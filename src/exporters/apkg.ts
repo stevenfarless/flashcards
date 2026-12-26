@@ -347,6 +347,14 @@ function isDayBasedDue(dueMs: number, rolloverHour: number): boolean {
  * >= 0 — as in a real Anki collection, where due values are never
  * negative — and export -> import reproduces every due exactly.
  * With no review or day-learning card, the export day is used.
+ *
+ * The crt day is clamped to the export day: when every review and
+ * day-learning card is due in the future, the earliest due day would
+ * put `crt` in the future, and Anki's importer (verified against the
+ * Anki 26.11 backend, 2026-12-25) clamps a future package crt's age
+ * to zero instead of shifting dues by it, so every imported due would
+ * land early by the number of days crt was in the future. Clamping
+ * keeps raw dues >= 0 and preserves the absolute due dates.
  */
 function chooseCrtDay(cards: Card[], rolloverHour: number, today: number): number {
   let min = Infinity;
@@ -361,7 +369,7 @@ function chooseCrtDay(cards: Card[], rolloverHour: number, today: number): numbe
       min = Math.min(min, dayOf(eff, rolloverHour));
     }
   }
-  return Number.isFinite(min) ? min : today;
+  return Number.isFinite(min) ? Math.min(min, today) : today;
 }
 
 /**
@@ -427,12 +435,20 @@ function roundTo(value: number, places: number): number {
  * stability rounded to 4 places, `d` difficulty to 3, `lrt` last
  * review time in seconds. The app keeps no per-card desired retention
  * or decay, so those keys are omitted.
+ *
+ * `lrt` is the later of the card's stored lastReview and its latest
+ * exported revlog row: Anki's database check (verified against the
+ * Anki 26.11 backend, 2026-12-25) adds or corrects `lrt` on any card
+ * whose revlog is newer than the stored value, so writing the revlog
+ * value keeps an imported package clean under Tools > Check Database
+ * even when the stored lastReview is missing or stale.
  */
-function cardData(card: Card): string {
+function cardData(card: Card, latestRevlogMs: number | undefined): string {
   const obj: Record<string, number> = {};
   if (typeof card.stability === 'number') obj.s = roundTo(card.stability, 4);
   if (typeof card.difficulty === 'number') obj.d = roundTo(card.difficulty, 3);
-  if (typeof card.lastReview === 'number') obj.lrt = Math.floor(card.lastReview / 1000);
+  const lrtMs = Math.max(card.lastReview ?? 0, latestRevlogMs ?? 0);
+  if (lrtMs > 0) obj.lrt = Math.floor(lrtMs / 1000);
   return Object.keys(obj).length ? JSON.stringify(obj) : '';
 }
 
@@ -545,8 +561,12 @@ function deckJson(d: Deck): Record<string, unknown> {
   const common: Record<string, unknown> = {
     id: d.id,
     mod: Math.floor(d.mod / 1000),
-    // Anki separates hierarchy levels with 0x1f; the app uses `::`.
-    name: d.name.split('::').join('\x1f'),
+    // Schema-11 deck names separate hierarchy levels with `::`, the
+    // same as the app. The 0x1f separator is Anki's newer decks-table
+    // storage; writing it here makes Anki's importer strip it and
+    // flatten subdecks into top-level decks (verified against the
+    // Anki 26.11 backend, 2026-12-25).
+    name: d.name,
     usn: 0,
     // Today's study counts are transient; a fresh [day, amount] of zero
     // reads as "nothing studied today", which is the safe value here.
@@ -767,6 +787,16 @@ export async function buildAnki2(
       ]);
     }
 
+    // Latest real review per card, for `lrt` (see cardData). Manual
+    // rows (ease 0 / type 4) are not reviews; this mirrors the
+    // importer's lastReview derivation.
+    const latestRevlogByCard = new Map<number, number>();
+    for (const r of records.revlog) {
+      if (r.ease > 0 && r.type !== 4) {
+        latestRevlogByCard.set(r.cardId, Math.max(latestRevlogByCard.get(r.cardId) ?? 0, r.id));
+      }
+    }
+
     for (const card of [...records.cards].sort((a, b) => a.id - b.id)) {
       const homeDeck = deckById.get(card.odid ?? card.deckId);
       const cfg =
@@ -797,7 +827,7 @@ export async function buildAnki2(
         inFiltered ? rawDue : 0,
         inFiltered ? card.odid! : 0,
         card.flag & 7,
-        cardData(card),
+        cardData(card, latestRevlogByCard.get(card.id)),
       ]);
     }
 

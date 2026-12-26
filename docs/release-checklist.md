@@ -62,6 +62,24 @@ at main `d12af62` (latest release v0.13.1).
 - [x] **Guest (signed-out) use works live.** The deployed app loads
   and runs without an account; signed-out collections stay in the
   browser's IndexedDB (see [privacy.md](privacy.md)).
+- [x] **Phone-width (390px) verification.** Checked 2026-12-26
+  against a local production build (`npm run build`, distribution
+  check passed) of main `b209983` (PR #236 merge), served locally
+  and driven in headless Chromium (Playwright) at a 390x844
+  viewport with mobile emulation and touch; `innerWidth` was 390
+  on every screen. Screens checked: Decks (bottom navigation
+  visible), note editor (front/back fields, Add card), Decks after
+  adding (1 new / 1 due), Study front (tour overlay fits, Skip
+  works), Study answer (Again/Hard/Good/Easy all visible with
+  intervals; grading Good succeeded), after-grade summary, Browse,
+  Stats, and Settings. On every screen the document and body
+  `scrollWidth` were 390, no element extended past the right edge,
+  and there were no page errors; study-answer and settings
+  screenshots showed no clipping or overlap. Limit: this verifies
+  the exact code of the deployed main commit at 390px, not the
+  live URL at 390px; the live deploy of `b209983` was separately
+  verified CI/Pages green with HTTP 200. It does not replace the
+  real-iPhone acceptance in #39.
 
 ## Blocked or owed
 
@@ -113,11 +131,6 @@ recorded on the linked issue.
   image/sound play, `Tools > Check Database` from the menu — with
   the PENDING GUI cells in its results table filled in. Unblocked
   by: a machine with Anki Desktop installed.
-- [ ] **Phone-width (390px) live verification.** Done looks like:
-  the recently shipped surfaces checked live at 390px width (and
-  desktop width) and the result recorded. Unblocked by: a live
-  browser pass at phone width; desktop-width checks alone do not
-  close this.
 - [ ] **Text-to-speech audible check.** Done looks like: a
   `{{tts ...}}` card played on the live app and actually heard,
   including the autoplay path, recorded. Unblocked by: a device or

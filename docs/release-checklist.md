@@ -51,7 +51,8 @@ at main `d12af62` (latest release v0.13.1).
   automated checks in `tests/export-round-trip.test.ts` (integrity,
   referential integrity, media manifest, value ranges, and
   `.apkg`/`.colpkg` agreement). See
-  [export-round-trip.md](export-round-trip.md). The manual Anki
+  [export-round-trip.md](export-round-trip.md). The Anki backend
+  import pass (Anki 26.11, 2026-12-25) is verified there; the GUI
   Desktop pass is still owed; see below.
 - [x] **Supporting docs current.** [firebase-sync.md](firebase-sync.md),
   [firebase-auth.md](firebase-auth.md), [ios-storage.md](ios-storage.md),
@@ -103,11 +104,15 @@ recorded on the linked issue.
   Cloudflare sync path removed after Firebase sync is fully
   verified live. Unblocked by: #34/#35 live verification completing
   first. Do not retire it before then.
-- [ ] **Real Anki Desktop import round-trip.** Done looks like: both
-  the `.apkg` and `.colpkg` manual passes in
-  [export-round-trip.md](export-round-trip.md) performed in fresh
-  Anki Desktop profiles, with the PENDING cells in its results table
-  filled in. Unblocked by: a machine with Anki Desktop installed.
+- [ ] **Real Anki Desktop import round-trip.** Backend import is
+  verified (Anki 26.11 backend, 2026-12-25; see
+  [export-round-trip.md](export-round-trip.md)): both formats import
+  into fresh collections with counts, scheduling, history, and media
+  preserved and a clean database check. Done looks like: the
+  remaining GUI pass in fresh Anki Desktop profiles — cards render,
+  image/sound play, `Tools > Check Database` from the menu — with
+  the PENDING GUI cells in its results table filled in. Unblocked
+  by: a machine with Anki Desktop installed.
 - [ ] **Phone-width (390px) live verification.** Done looks like:
   the recently shipped surfaces checked live at 390px width (and
   desktop width) and the result recorded. Unblocked by: a live

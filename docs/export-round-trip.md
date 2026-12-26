@@ -38,9 +38,12 @@ What the automated checks do NOT prove: that Anki itself accepts the
 package, renders the cards, and schedules them the way the raw values
 say it should. A hand-built package can satisfy every rule above and
 still be rejected or misread by the real importer. The Anki backend
-import pass below now covers acceptance and scheduling values; the
-GUI Desktop pass is still required for rendering and media playback
-before the export is treated as verified end to end.
+import pass below covers acceptance and scheduling values, and the
+GUI Desktop pass below covers rendering, media, and the
+`Tools > Check Database` menu path. The one part neither pass can
+prove is that sound is audible: the GUI pass ran in a virtual machine
+with no audio device, so playback was verified through Anki's player
+to a null output, not by ear.
 
 Already covered by the #30/#31 tests and not repeated here: basic
 round-trip counts and dues through the app's importer, exact raw
@@ -49,18 +52,18 @@ and the 1,000-card scale export.
 
 ## Results
 
-| Check | Automated (CI) | Anki backend 26.11 (2026-12-25) | Anki Desktop GUI |
+| Check | Automated (CI) | Anki backend 26.11 (2026-12-25) | Anki Desktop GUI 26.11 (2026-12-26) |
 | --- | --- | --- | --- |
-| `integrity_check` ok, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (database check, see below) | PENDING |
-| Referential integrity, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (import + database check) | PENDING |
-| Media manifest ↔ zip bijective, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (both media files landed) | PENDING |
-| Value ranges (queue, due, ivl, factor), both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (values preserved, see below) | PENDING |
-| `.apkg` vs `.colpkg` agreement on the shared deck | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass | PENDING |
-| `.apkg` imports into a fresh profile | — | Pass (13 notes, 14 cards, 6 revlog, 2 media) | PENDING |
-| `.colpkg` imports into a fresh profile | — | Pass (14 notes, 15 cards, 6 revlog, 2 media) | PENDING |
-| Counts, intervals, ease, and review history match in Anki | — | Pass (one importer remap, see below) | PENDING |
-| Database check reports no problems, both profiles | — | Pass (`fix_integrity`, first run) | PENDING (`Tools > Check Database` menu) |
-| Cards render, image/sound play | — | — (no GUI) | PENDING |
+| `integrity_check` ok, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (database check, see below) | Pass (Check Database, see below) |
+| Referential integrity, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (import + database check) | Pass (import + Check Database) |
+| Media manifest ↔ zip bijective, both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (both media files landed) | Pass (both media files in profile media folder) |
+| Value ranges (queue, due, ivl, factor), both formats | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass (values preserved, see below) | Pass (counts and deck new/learn totals as exported) |
+| `.apkg` vs `.colpkg` agreement on the shared deck | Pass ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154)) | Pass | Pass (same decks, counts, and media in both profiles) |
+| `.apkg` imports into a fresh profile | — | Pass (13 notes, 14 cards, 6 revlog, 2 media) | Pass (13 notes, 14 cards, 6 revlog, 2 media) |
+| `.colpkg` imports into a fresh profile | — | Pass (14 notes, 15 cards, 6 revlog, 2 media) | Pass (14 notes, 15 cards, 6 revlog, 2 media) |
+| Counts, intervals, ease, and review history match in Anki | — | Pass (one importer remap, see below) | Pass (counts match; values per backend pass) |
+| Database check reports no problems, both profiles | — | Pass (`fix_integrity`, first run) | Pass (`Tools > Check Database`: "Database rebuilt and optimized.") |
+| Cards render, image/sound play | — | — (no GUI) | Pass, except audibility: image renders; sound plays through mpv to a null output (no audio device in the VM, not heard) |
 
 Automated checks pass on PR #67 ([CI run 48427157154](https://github.com/stevenfarless/anki-flashcards-web/actions/runs/48427157154):
 15 test files, 215 tests, including the 3 new tests in
@@ -73,8 +76,8 @@ Verified with Anki's official Python package (`anki` 26.11 on PyPI,
 build hash `3bd44804`), which bundles the same Rust backend (rslib)
 as Anki Desktop. This is the real importer and database check, not
 the GUI app: rendering, media playback, and the
-`Tools > Check Database` menu path remain unverified and PENDING
-above.
+`Tools > Check Database` menu path are covered by the GUI pass
+below.
 
 Method: representative packages generated by the app's own exporters
 from the `tests/export-round-trip.test.ts` seed shape (new, learning,
@@ -115,6 +118,60 @@ by a regression assertion in the export tests:
   were exported without a matching `lrt`, which Anki's database
   check then had to add or correct. The exporter now writes `lrt`
   from the latest revlog row when it is newer.
+
+### Anki Desktop GUI pass, 2026-12-26
+
+Verified with the real Anki Desktop GUI (`aqt` 26.11 on PyPI, the
+same release as the backend pass) running headlessly in a Linux
+virtual machine under a virtual X display (Xvfb), driven
+programmatically through the actual GUI paths: the `File > Import`
+menu action, the import dialog, Browse with card Preview, the
+preview dialog's Replay Audio button, and the
+`Tools > Check Database` menu action. This is the real desktop app,
+not a physical desktop: the only stubbed step is the native file
+picker (the fixture path is supplied to it), because there is no
+human to click it, and the machine has no audio device (see the
+sound limit below). Each format got its own fresh profile with an
+empty collection.
+
+Method: representative packages generated by the app's own exporters
+from the same seed shape as the backend pass (new, learning,
+day-learning, review with FSRS state and history, relearning,
+suspended, buried, filtered-deck, and cloze cards; 17/19/21-weight
+FSRS deck configs), with a real PNG image and a real MP3 sound file
+in place of the test seed's placeholder media bytes, so rendering
+and playback had something real to show and play.
+
+Results:
+
+- `.apkg`: the import dialog defaults both "Import any learning
+  progress" and "Import any deck presets" to off; with both turned
+  on, the import summary reported "13 notes found in file. Of those:
+  13 new notes imported." The profile then held 13 notes, 14 cards,
+  6 revlog rows, the `Parent`, `Parent::Child`, and `Filtered`
+  decks, and both media files in the profile media folder. (With
+  the toggles left off, the same import lands with 0 revlog rows:
+  learning progress is opt-in in the GUI, which is Anki's default,
+  not an exporter defect.)
+- `.colpkg`: Anki showed its "This will delete your existing
+  collection and replace it with the data in the file you're
+  importing" warning; after confirming, the profile held 14 notes,
+  15 cards, 6 revlog rows, all decks including `Second` and the
+  filtered deck, and both media files. The deck list showed Anki's
+  normal "Your collection needs to be upgraded to the v3 scheduler"
+  banner for a schema-11 collection package.
+- Rendering: in Browse Preview, the review card's front and back
+  rendered, and the back showed the imported image at its natural
+  320x200 size. The sound card's back rendered with its play button.
+- Sound: revealing the sound card's answer auto-played the sound
+  and the Replay Audio button played it again, through Anki's mpv
+  player (mpv 0.37), which loaded `audio.mp3` from the profile media
+  folder and decoded it (mp3, 1.04s). The virtual machine has no
+  audio device, so mpv's output was a null sink: the full player
+  path is verified, but nobody heard it. Audible confirmation still
+  needs a machine with speakers.
+- Database check: `Tools > Check Database` in both profiles
+  reported "Database rebuilt and optimized." with no problems.
 
 ## Manual procedure
 

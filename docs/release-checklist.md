@@ -52,8 +52,9 @@ at main `d12af62` (latest release v0.13.1).
   referential integrity, media manifest, value ranges, and
   `.apkg`/`.colpkg` agreement). See
   [export-round-trip.md](export-round-trip.md). The Anki backend
-  import pass (Anki 26.11, 2026-12-25) is verified there; the GUI
-  Desktop pass is still owed; see below.
+  import pass (Anki 26.11, 2026-12-25) and the Anki Desktop GUI
+  pass (26.11, 2026-12-26) are verified there; only audible sound
+  confirmation remains; see below.
 - [x] **Supporting docs current.** [firebase-sync.md](firebase-sync.md),
   [firebase-auth.md](firebase-auth.md), [ios-storage.md](ios-storage.md),
   [licensing-provenance.md](licensing-provenance.md),
@@ -126,11 +127,18 @@ recorded on the linked issue.
   verified (Anki 26.11 backend, 2026-12-25; see
   [export-round-trip.md](export-round-trip.md)): both formats import
   into fresh collections with counts, scheduling, history, and media
-  preserved and a clean database check. Done looks like: the
-  remaining GUI pass in fresh Anki Desktop profiles — cards render,
-  image/sound play, `Tools > Check Database` from the menu — with
-  the PENDING GUI cells in its results table filled in. Unblocked
-  by: a machine with Anki Desktop installed.
+  preserved and a clean database check. The GUI pass is also done
+  (Anki Desktop 26.11 in a headless Linux VM, 2026-12-26): both
+  formats imported through `File > Import` into fresh profiles with
+  matching counts, cards render in Browse Preview with the image
+  visible, sound plays through Anki's mpv player from the profile
+  media folder, and `Tools > Check Database` reported no problems
+  in both profiles; the GUI cells in the results table are filled
+  in. What remains: the VM has no audio device, so playback went to
+  a null output and was not heard. Done looks like: the sound card
+  played in Anki Desktop on a machine with speakers and actually
+  heard. Unblocked by: any desktop with Anki installed and audio
+  output.
 - [ ] **Text-to-speech audible check.** Done looks like: a
   `{{tts ...}}` card played on the live app and actually heard,
   including the autoplay path, recorded. Unblocked by: a device or

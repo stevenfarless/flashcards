@@ -26,13 +26,27 @@ export interface InstallEnv {
   hasPrompt: boolean;
 }
 
+function isIos(env: InstallEnv): boolean {
+  return (
+    /iPhone|iPad|iPod/.test(env.userAgent) ||
+    (env.platform === 'MacIntel' && (env.maxTouchPoints ?? 0) > 1)
+  );
+}
+
 export function classifyInstall(env: InstallEnv): InstallState {
   if (env.standaloneDisplay || env.navigatorStandalone) return 'installed';
   if (env.hasPrompt) return 'promptable';
-  const ios =
-    /iPhone|iPad|iPod/.test(env.userAgent) ||
-    (env.platform === 'MacIntel' && (env.maxTouchPoints ?? 0) > 1);
-  return ios ? 'ios-manual' : 'unavailable';
+  return isIos(env) ? 'ios-manual' : 'unavailable';
+}
+
+/**
+ * Running as the installed app on iOS/iPadOS. Popups are unreliable
+ * there, so Google re-authentication for account deletion goes
+ * straight to the redirect flow instead of trying a popup first
+ * (#252). Installed apps on other platforms keep the popup.
+ */
+export function isStandaloneIosEnv(env: InstallEnv): boolean {
+  return (env.standaloneDisplay || !!env.navigatorStandalone) && isIos(env);
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -69,9 +83,8 @@ export function initInstallPrompt(target: InstallEventTarget = window) {
   });
 }
 
-export function currentInstallState(): InstallState {
-  if (installed) return 'installed';
-  return classifyInstall({
+function currentEnv(): InstallEnv {
+  return {
     standaloneDisplay:
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -81,7 +94,17 @@ export function currentInstallState(): InstallState {
     platform: navigator.platform,
     maxTouchPoints: navigator.maxTouchPoints,
     hasPrompt: deferred !== null,
-  });
+  };
+}
+
+export function currentInstallState(): InstallState {
+  if (installed) return 'installed';
+  return classifyInstall(currentEnv());
+}
+
+/** True in the installed iOS/iPadOS app; see isStandaloneIosEnv. */
+export function isStandaloneIos(): boolean {
+  return typeof navigator !== 'undefined' && isStandaloneIosEnv(currentEnv());
 }
 
 /** Shows the captured install prompt. The event is single-use, so it is

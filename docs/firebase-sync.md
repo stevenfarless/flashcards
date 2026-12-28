@@ -208,6 +208,19 @@ Settings → Account → Delete account removes the account in stages
    user alive, app still signed in. Password accounts confirm with
    their password, Google accounts confirm with Google, and a failure
    here aborts with nothing touched, so the user can retry in place.
+   Google confirmation is a popup where popups work. In the installed
+   iOS app (where popups are unreliable), and when a popup is blocked
+   or unavailable, it is a redirect instead (#252): a
+   pending-deletion intent (account uid and timestamps only, no
+   credentials, 15-minute expiry) is persisted locally before leaving
+   for Google, and on return deletion resumes only when the same
+   account is signed in with a recent authentication *and* the user
+   confirms once more in the app — never silently on load. Cancel,
+   wrong account, an expired intent, or a confirmation that is no
+   longer recent when the user confirms (recency is re-checked at
+   that moment, inside a four-minute window) all clear the intent,
+   delete nothing, and say so. A dismissed popup is a cancellation
+   and does not fall back to redirect.
 1. Stop sync, then delete the user's Firestore subtree — all nine
    collections, paged and deleted in batches
    (`FirestoreSyncClient.deleteAccountData()`), repeating the sweep
@@ -322,8 +335,10 @@ only for account deletion, and proved for all nine collections by a
 dedicated test), tombstone rewrites are identical-only, and unused
 collections are denied;
 `tests/account-deletion.test.ts` proves subtree deletion (count and
-completeness), the staged `deleteAccount()` flow and its abort paths
-against a fake backend; `tests/firestore-sync.test.ts` proves reviews
+completeness), the staged `deleteAccount()` flow and its abort paths,
+and the redirect re-authentication intent lifecycle (resume after
+in-app confirmation, cancel, wrong account, expiry, stale
+confirmation) against a fake backend; `tests/firestore-sync.test.ts` proves reviews
 made during a quota outage are kept locally and land exactly once
 after the hourly probe; `tests/quota-banner.test.ts` proves the deck
 list shows the quota note only while sync is paused for quota.
@@ -331,7 +346,9 @@ list shows the quota note only while sync is paused for quota.
 Verified live on 2026-12-28 (see Status above): two-session sync, offline
 study and reconnection, offline app-shell reload, rules isolation, and
 in-app account deletion against real Firestore. Not yet verified live:
-Google sign-in, the Firestore SDK's `serverTimestamp` dispersion against
+Google sign-in, Google account deletion by redirect in the installed
+iOS app (#252; implemented and unit-tested, but the round trip needs a
+real iPhone), the Firestore SDK's `serverTimestamp` dispersion against
 the 5-minute lookback assumption, and real-device behaviour (iOS
 eviction, quota handling on a real phone). The in-repo payload-shape
 rules bounds are not deployed to the live project yet (#35).

@@ -130,9 +130,15 @@ things:
   account: first the synced data in Firestore, then the Firebase Auth
   user, then this device's local copy of the collection, and it removes
   the account from the device's remembered-accounts list. Firebase
-  requires a recent sign-in for this; if your session is old you will be
-  asked to sign in again and retry. Export a backup first if you want to
-  keep your cards — deletion is final.
+  requires a recent sign-in for this, so you confirm it's you first —
+  with your password, or with Google (by redirect in the installed iOS
+  app) — and nothing is deleted until that succeeds and, after a
+  redirect, you confirm once more in the app. While that confirmation
+  is pending, the app stores a short-lived note on this device (the
+  account identifier and two timestamps, no credentials) so it can
+  pick the deletion up when you return from Google; it is cleared when
+  you confirm, cancel, sign out, or after 15 minutes. Export a backup
+  first if you want to keep your cards — deletion is final.
 
 Account deletion covers the server copy and the device you run it on.
 Copies elsewhere are not deleted by it: the local copy on another device

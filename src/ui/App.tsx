@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { useRoute, useToast, applyTheme, col, navigate, toast, useAddCardSheet, useCol, useSession } from './state';
-import { Icon } from './components';
+import { Icon, Sheet } from './components';
+import { session } from './session';
+import { friendlyAuthError } from '../core/auth';
 import { AuthScreen } from './Auth';
 import { DeckList } from './DeckList';
 import { DeckDetail } from './DeckDetail';
@@ -105,6 +107,73 @@ function Sidebar({ head, due }: { head: string | undefined; due: number }) {
         </div>
       </div>
     </aside>
+  );
+}
+
+/**
+ * Return from a Google redirect re-authentication for account
+ * deletion (#252). Google has confirmed who the user is, but nothing
+ * has been deleted yet: deletion runs only if the user confirms
+ * again here. Cancelling (button, backdrop, or Escape) abandons the
+ * pending deletion and deletes nothing.
+ */
+export function PendingDeletionPrompt(props: { email: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const cancel = () => {
+    if (busy) return;
+    session.cancelPendingDeletion();
+    toast('Account deletion cancelled. Nothing was deleted.');
+  };
+  return (
+    <Sheet onClose={cancel} title="Finish deleting your account?">
+      <div class="dialog-body">
+        <p class="muted center" style="margin-top:0;white-space:pre-line">
+          {`Google confirmed it's you. Nothing has been deleted yet.\n\nDelete the account${props.email ? ` for ${props.email}` : ''}, its synced data on the server, and this device's copy of your collection? This cannot be undone.`}
+        </p>
+        <div class="dialog-actions">
+          <button class="btn" onClick={cancel} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            class="btn danger"
+            disabled={busy}
+            onClick={async () => {
+              if (busy) return;
+              setBusy(true);
+              try {
+                await session.resumePendingDeletion();
+                toast('Account deleted');
+              } catch (e) {
+                toast(friendlyAuthError(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? 'Deleting…' : 'Delete account'}
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Why a pending deletion did not resume; shown once, then dismissed. */
+export function DeletionNoticeDialog(props: { message: string }) {
+  const dismiss = () => session.clearDeletionNotice();
+  return (
+    <Sheet onClose={dismiss} title="Deletion not completed">
+      <div class="dialog-body">
+        <p class="muted center" style="margin-top:0;white-space:pre-line">
+          {props.message}
+        </p>
+        <div class="dialog-actions">
+          <button class="btn primary" onClick={dismiss} autoFocus>
+            OK
+          </button>
+        </div>
+      </div>
+    </Sheet>
   );
 }
 
@@ -287,6 +356,10 @@ export function App() {
           </div>
         )}
         {addCard && <CardSheet deckId={addCard.deckId} onClose={closeAddCard} />}
+        {snap.pendingDeletion && (
+          <PendingDeletionPrompt key={snap.pendingDeletion.uid} email={snap.pendingDeletion.email} />
+        )}
+        {!snap.pendingDeletion && snap.deletionNotice && <DeletionNoticeDialog message={snap.deletionNotice} />}
       </div>
     </div>
   );

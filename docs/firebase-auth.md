@@ -88,11 +88,21 @@ and this device's copy of the collection, in that order. Details and
 the abort behaviour are in `docs/firebase-sync.md` ("Account
 deletion"). Two things to know before tapping it:
 
-- Firebase requires a recent sign-in to delete a user. If the session
-  is old, deletion stops with a prompt to sign in again first; nothing
-  is deleted until then, except that the Firestore subtree is already
-  gone by that point — the retry after re-signing-in finds an empty
-  subtree and proceeds.
+- Firebase requires a recent sign-in to delete a user, so deletion
+  re-authenticates first and nothing is deleted until that succeeds:
+  password accounts re-enter their password, Google accounts confirm
+  with Google. Google confirmation uses a popup where popups work; in
+  the installed iOS app, and whenever a popup is blocked or
+  unavailable, it uses a redirect instead — the app leaves for Google
+  and, on return, asks once more before deleting anything. It never
+  deletes silently on return. Cancelling at Google or at that final
+  confirmation, confirming as a different account, or taking too long
+  (the pending deletion expires after 15 minutes, and the Google
+  confirmation must still be recent when deletion starts) all leave
+  the account untouched, with a message saying so. To bridge the
+  redirect the app stores a pending-deletion intent locally — the
+  account uid and two timestamps, no credentials — and clears it on
+  confirmation, cancellation, sign-out, or expiry.
 - Export a backup first if the cards matter: deletion is final, and
   the local-only database is not a copy of the account's collection.
 
@@ -138,7 +148,10 @@ and the mid-sync sign-out discard in `SyncClient`. `tests/device-meta.test.ts`
 covers the device-level store, and `tests/auth-screen.test.ts` covers the
 sign-in form's validation. `tests/account-deletion.test.ts` covers the
 deletion flow end to end with a fake auth provider and a fake Firestore
-backend (subtree deletion, Auth user deletion, local database deletion,
-known-account removal, and the abort paths). Live sign-in against the
-app's Firebase project is verified (see Status above); the remaining
-live checks are tracked in issues #34 and #35.
+backend (re-authentication first, subtree deletion, Auth user deletion,
+local database deletion, known-account removal, the abort paths, and
+the Google redirect intent lifecycle: resume only after in-app
+confirmation, cancel, wrong account, and expiry). Live sign-in against
+the app's Firebase project is verified (see Status above); Google
+sign-in and the installed-iOS redirect deletion round trip still need
+live verification on a real iPhone (#252).

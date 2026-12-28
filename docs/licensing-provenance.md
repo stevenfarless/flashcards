@@ -27,42 +27,39 @@ under the root [LICENSE](../LICENSE).
 
 The comparison uses Git tree blob identifiers, which identify exact file contents.
 
-- **This repository:** `stevenfarless/flashcards`, branch `main`, tree `f4a33795d81ef51130c52cdc7bbe3c38fdfcb177`.
+- **This repository:** `stevenfarless/flashcards`, branch `main` at
+  `273155a` with the #38 Cloudflare-sync retirement applied, compared
+  2026-12-28. (The previous comparison was against tree
+  `f4a33795d81ef51130c52cdc7bbe3c38fdfcb177`; the upstream reference is
+  unchanged.) The retirement removed the retained upstream files
+  `worker/access.ts`, `worker/index.ts`, `worker/syncStore.ts`,
+  `worker/tsconfig.json`, `wrangler.jsonc`, `schema.sql`,
+  `src/sync/protocol.ts`, and `tests/sync.test.ts`, so they no longer
+  appear in the lists below. Removing upstream material does not change
+  the notice position for what remains: `LICENSE-MIT` is retained.
 - **Upstream reference:** `mlynchdev/anki-flashcards-web`, commit [`9c916f14a76f6571ceb12839f3632276a35508c4`](https://github.com/mlynchdev/anki-flashcards-web/commit/9c916f14a76f6571ceb12839f3632276a35508c4), dated 2026-10-29.
 - The upstream reference is the snapshot immediately after the upstream project added cross-subdeck review ordering. It is used as a reproducible comparison point, not as a claim that no earlier or later upstream material exists.
 - The comparison covers tracked regular files in the two Git trees. It does not classify untracked local files, generated build output, dependency package contents, or code copied from sources other than this upstream repository.
 
-At the compared snapshots, this repository contains **161 tracked files** and the upstream reference contains **70**. The path-and-blob comparison produces:
+At the compared snapshots, this repository contains **177 tracked files** and the upstream reference contains **70**. The path-and-blob comparison produces:
 
 | Classification | Files | Meaning |
 |---|---:|---|
-| Exact same path and content | 18 | The current file is byte-for-byte identical to the upstream reference file. |
-| Same path, different content | 50 | The path existed upstream, but the current file has changed. Its retained upstream portions and later additions require line-level review. |
-| No same-path upstream file | 93 | No file at that path exists in the upstream reference. This alone does not prove that every line was independently written. |
+| Exact same path and content | 6 | The current file is byte-for-byte identical to the upstream reference file. |
+| Same path, different content | 54 | The path existed upstream, but the current file has changed. Its retained upstream portions and later additions require line-level review. |
+| No same-path upstream file | 117 | No file at that path exists in the upstream reference. This alone does not prove that every line was independently written. |
 | Exact content moved to a new path | 1 | A file has the same blob as an upstream file but a different path. This is also counted under “No same-path upstream file.” |
 
 ## Exact upstream matches
 
 These current files have the same path and exact content as the upstream reference. They are retained upstream material and are covered by the preserved MIT license.
 
-- `.claude/launch.json`
 - `public/apple-touch-icon.png`
 - `public/icon-192.png`
 - `public/icon-512.png`
 - `public/icon.svg`
-- `schema.sql`
-- `src/core/optimizer.ts`
-- `src/core/optimizer.worker.ts`
-- `src/core/optimizerClient.ts`
-- `src/sync/protocol.ts`
-- `src/ui/Editor.tsx`
 - `tests/search.test.ts`
-- `tests/sync.test.ts`
 - `tsconfig.json`
-- `worker/access.ts`
-- `worker/syncStore.ts`
-- `worker/tsconfig.json`
-- `wrangler.jsonc`
 
 ### Exact file moved or renamed
 
@@ -78,6 +75,9 @@ The following paths existed in the upstream reference but have different content
 - `src/core/db.ts`
 - `src/core/fsrs.ts`
 - `src/core/notetypes.ts`
+- `src/core/optimizer.ts`
+- `src/core/optimizer.worker.ts`
+- `src/core/optimizerClient.ts`
 - `src/core/scheduler.ts`
 - `src/core/search.ts`
 - `src/core/stats.ts`
@@ -98,6 +98,7 @@ The following paths existed in the upstream reference but have different content
 - `src/ui/CardView.tsx`
 - `src/ui/DeckList.tsx`
 - `src/ui/DeckOptions.tsx`
+- `src/ui/Editor.tsx`
 - `src/ui/Filtered.tsx`
 - `src/ui/Import.tsx`
 - `src/ui/Manage.tsx`
@@ -114,10 +115,10 @@ The following paths existed in the upstream reference but have different content
 - `tests/optimizer.test.ts`
 - `tests/scheduler.test.ts`
 - `tests/stats.test.ts`
-- `worker/index.ts`
 
 ### Configuration, metadata, and other files
 
+- `.claude/launch.json`
 - `.gitignore`
 - `LICENSE`
 - `README.md`
@@ -136,32 +137,37 @@ The existing FSRS audit in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) p
 
 The following current paths do not exist at the same path in the pinned upstream reference.
 
-### Application source and worker files
+### Application source files
 
 - `src/core/accounts.ts`
 - `src/core/auth.ts`
 - `src/core/deviceMeta.ts`
 - `src/core/event-order.ts`
+- `src/core/imageOcclusion.ts`
 - `src/core/noteMerge.ts`
 - `src/core/replay.ts`
+- `src/core/simulator.ts`
 - `src/core/storage.ts`
+- `src/core/typeanswer.ts`
 - `src/exporters/apkg.ts`
 - `src/firebase.ts`
 - `src/importers/limits.ts`
 - `src/sync/firestoreBackend.ts`
 - `src/sync/firestoreState.ts`
 - `src/sync/firestoreTransport.ts`
-- `src/sync/workerMarker.ts`
 - `src/ui/Auth.tsx`
 - `src/ui/ChangeNotetype.tsx`
 - `src/ui/DeckDetail.tsx`
 - `src/ui/GuidedTour.tsx`
+- `src/ui/ImageOcclusionEditor.tsx`
 - `src/ui/cardCss.ts`
 - `src/ui/deckUtil.ts`
 - `src/ui/install.ts`
+- `src/ui/math.ts`
 - `src/ui/session.ts`
 - `src/ui/sheets.tsx`
 - `src/ui/swUpdate.ts`
+- `src/ui/tts.ts`
 
 ### Tests
 
@@ -172,20 +178,30 @@ The following current paths do not exist at the same path in the pinned upstream
 - `tests/backup-restore.test.ts`
 - `tests/cardCss.test.ts`
 - `tests/change-notetype-ui.test.ts`
+- `tests/cloze.test.ts`
 - `tests/colpkg-export.test.ts`
 - `tests/csp.test.ts`
 - `tests/deck-delete-undo.test.ts`
+- `tests/deck-options-ui.test.ts`
+- `tests/delete-notetype-ui.test.ts`
 - `tests/device-meta.test.ts`
+- `tests/effect-drain.test.ts`
 - `tests/export-round-trip.test.ts`
 - `tests/firestore-backend-query.test.ts`
 - `tests/firestore-rules.test.ts`
 - `tests/firestore-sync.test.ts`
+- `tests/fsrs-extras.test.ts`
 - `tests/guided-tour-flow.test.ts`
 - `tests/guided-tour.test.ts`
+- `tests/image-occlusion-ui.test.ts`
+- `tests/image-occlusion.test.ts`
 - `tests/import-limits.test.ts`
 - `tests/load-balancer.test.ts`
+- `tests/math.test.ts`
 - `tests/notetypes.test.ts`
+- `tests/number-row.test.ts`
 - `tests/pwa.test.ts`
+- `tests/queue-order.test.ts`
 - `tests/quota-banner.test.ts`
 - `tests/redesign-decks.test.ts`
 - `tests/redesign-pr4.test.ts`
@@ -194,10 +210,14 @@ The following current paths do not exist at the same path in the pinned upstream
 - `tests/replay.test.ts`
 - `tests/review-events-sync.test.ts`
 - `tests/revlog-dedup-undo-stack.test.ts`
+- `tests/setup.ts`
 - `tests/storage-warning-copy.test.ts`
 - `tests/storage.test.ts`
+- `tests/sync-status.test.ts`
 - `tests/time.test.ts`
-- `tests/worker-sync-gate.test.ts`
+- `tests/tts.test.ts`
+- `tests/typeanswer.test.ts`
+- `tests/zero-card-notes.test.ts`
 
 ### Documentation and repository governance
 
@@ -212,6 +232,7 @@ The following current paths do not exist at the same path in the pinned upstream
 - `THIRD_PARTY_NOTICES.md`
 - `docs/adr/0001-deterministic-fuzz-seed.md`
 - `docs/adr/0002-load-balancer-snapshot-pinning.md`
+- `docs/adr/0003-katex-for-latex.md`
 - `docs/dependency-audit.md`
 - `docs/dependency-inventory.md`
 - `docs/export-round-trip.md`
@@ -219,6 +240,9 @@ The following current paths do not exist at the same path in the pinned upstream
 - `docs/firebase-sync.md`
 - `docs/glossary.md`
 - `docs/ios-storage.md`
+- `docs/licensing-provenance.md`
+- `docs/privacy.md`
+- `docs/release-checklist.md`
 - `docs/scheduler-parity.md`
 - `docs/screenshots/browse-phone.png`
 - `docs/screenshots/decks-desktop.png`
@@ -226,6 +250,7 @@ The following current paths do not exist at the same path in the pinned upstream
 - `docs/screenshots/stats-phone.png`
 - `docs/screenshots/study-desktop.png`
 - `docs/screenshots/study-phone.png`
+- `docs/self-hosting.md`
 
 ### Other project files
 
@@ -254,7 +279,7 @@ A file can contain material from more than one source. File-level labels are a p
 
 ## Remaining work and limitations
 
-This comparison makes the file-level boundary more transparent, but it does not complete a line-by-line copyright audit of every changed upstream file. The main unresolved group is the **50 changed upstream paths** listed above. The highest-value next step is to review those source files against the pinned upstream versions and record retained sections, rewritten sections, and independent additions where that distinction can be supported by history or code comparison.
+This comparison makes the file-level boundary more transparent, but it does not complete a line-by-line copyright audit of every changed upstream file. The main unresolved group is the **54 changed upstream paths** listed above. The highest-value next step is to review those source files against the pinned upstream versions and record retained sections, rewritten sections, and independent additions where that distinction can be supported by history or code comparison.
 
 The current record also does not certify the provenance of every algorithmic similarity. In particular:
 

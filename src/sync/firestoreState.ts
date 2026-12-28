@@ -1,8 +1,8 @@
 /**
  * Persisted Firestore sync state (issue #34, FIREBASE_SYNC_DESIGN.md §9).
  *
- * This is the structured sync state that replaces the single Durable Object
- * cursor: one pull cursor per collection, a per-device completeness vector
+ * This is the structured sync state for Firestore sync: one pull cursor
+ * per collection, a per-device completeness vector
  * with gap detection, and the bookkeeping for tombstones, counters, note
  * merge bases, and quarantined events. It lives in the account's IndexedDB
  * `meta` store (Collection field `firestoreSyncState`, meta key

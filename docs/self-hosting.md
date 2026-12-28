@@ -28,9 +28,11 @@ them:
   and sync pauses until it resets; local study is unaffected. See
   [firebase-sync.md](firebase-sync.md) ("Backoff and quota" and
   "Registration pause").
-- The `worker/` directory is retained upstream Cloudflare Worker code.
-  This fork does not deploy it, and it is slated for removal; do not
-  build on it.
+- There is no server deck-content source and no second sync transport.
+  The upstream Cloudflare Worker and its D1 deck-content database were
+  never deployed by this fork and were removed (#38); deck content
+  arrives by import or local creation, and signed-in sync is Firestore
+  only.
 
 The project is maintained in the open through GitHub issues and the
 project board linked from the README. There is no hosted-service

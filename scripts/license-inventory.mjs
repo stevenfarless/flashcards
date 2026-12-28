@@ -125,10 +125,8 @@ ${familyCounts(devOnly)}
 ## Optional platform dependencies (${optional.length} entries)
 
 Per-platform install-time binaries for the build machine (esbuild,
-Rollup, Sharp/libvips, workerd, and similar). They are a subset of the
-build-only entries above and are not shipped. The Sharp/libvips entries
-are LGPL-3.0-or-later (some also list Apache-2.0 and/or MIT); they run
-only at build time to generate icons.
+Rollup, Lightning CSS, and similar). They are a subset of the
+build-only entries above and are not shipped.
 `;
 
 if (write) {

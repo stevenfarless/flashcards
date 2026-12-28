@@ -1,7 +1,7 @@
 /**
  * Per-account session lifecycle (issue #33, FIREBASE_SYNC_DESIGN.md §12).
  *
- * Owns the current Collection and SyncClient and swaps them on sign-in,
+ * Owns the current Collection and sync client and swaps them on sign-in,
  * sign-out, and account switch. Invariants:
  *
  * - Exactly one account's collection is open at a time. Teardown (stop the
@@ -36,7 +36,7 @@ import { IdbPersistence, MemoryPersistence, STORES, type Persistence, type Store
 import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase } from '../core/accounts';
 import { deviceMeta, type DeviceMetaLike } from '../core/deviceMeta';
 import { createAuthProvider, friendlyAuthError, type AuthProvider, type AuthUser } from '../core/auth';
-import { SyncClient, httpTransport, type SyncClientLike } from '../sync/client';
+import { LocalSyncClient, type SyncClientLike } from '../sync/client';
 import { FirestoreSyncClient } from '../sync/firestoreTransport';
 import { isFirebaseConfigured } from '../firebase';
 
@@ -55,7 +55,7 @@ export interface SessionDeps {
   deviceMetaStore?: DeviceMetaLike;
   /** Creates persistence for a named IndexedDB database (production: IdbPersistence). */
   createPersistence?: (dbName: string) => Persistence;
-  /** Creates the sync client for a session (test seam; production default is Firestore when configured, Worker otherwise). */
+  /** Creates the sync client for a session (test seam; production default is Firestore for a signed-in account when configured, local-only otherwise). */
   createSyncClient?: (col: Collection, user: AuthUser | null) => SyncClientLike;
   /** Deletes a named IndexedDB database (test seam; production default deletes it for real). */
   deletePersistence?: (dbName: string) => Promise<void>;
@@ -106,7 +106,7 @@ export class AccountSession {
     this.onReplace = deps.onReplace;
     const placeholder = new Collection(new MemoryPersistence());
     this.current = { status: 'loading', user: null, col: placeholder, authError: null };
-    this.syncClientInstance = new SyncClient(placeholder, httpTransport);
+    this.syncClientInstance = new LocalSyncClient();
   }
 
   get snapshot(): SessionSnapshot {
@@ -150,14 +150,14 @@ export class AccountSession {
   private replace(snapshot: SessionSnapshot): void {
     this.current = snapshot;
     // A signed-in account with Firebase configured syncs through Firestore
-    // (issue #34); every other session keeps the Worker transport, and a
-    // local-only session keeps a client that never fires (startServerSync
-    // returns early when neither path applies).
+    // (issue #34), the only sync transport. Every other session — guest,
+    // local-only, signed-out placeholder — gets the local-only client,
+    // which never touches the network.
     this.syncClientInstance =
       this.syncClientFactory?.(snapshot.col, snapshot.user) ??
       (snapshot.user && isFirebaseConfigured()
         ? new FirestoreSyncClient(snapshot.col, snapshot.user.uid)
-        : new SyncClient(snapshot.col, httpTransport));
+        : new LocalSyncClient());
     this.onReplace?.(snapshot.col, this.syncClientInstance);
     this.emit();
   }

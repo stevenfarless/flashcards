@@ -85,6 +85,16 @@ No advisory affected an optional platform package (the `@esbuild/*`,
 per-platform binaries in the lockfile). They are install-time
 binaries for the build machine, not shipped code.
 
+## Update 2026-12-28: wrangler removed
+
+The Cloudflare sync retirement (#38) removed `wrangler` and
+`@cloudflare/workers-types` from the devDependencies, along with their
+transitive tree (miniflare, workerd, Sharp/libvips, and 89 lockfile
+entries in total; 648 locked entries remain). The wrangler-chain rows
+above are the historical record of the 2026-12-12 audit; those packages
+are no longer in the dependency graph. No retained package changed
+version in the removal.
+
 ## Ongoing check
 
 CI runs `npm audit --omit=dev --audit-level=moderate` as a hard gate

@@ -356,7 +356,6 @@ export class Collection {
   version = 0;
   /** Local changes not yet pushed to the sync server: `${store}:${id}` -> change time. */
   syncJournal = new Map<string, number>();
-  syncState: { clientId: string; cursor: number } = { clientId: '', cursor: 0 };
   /**
    * Firestore sync state (issue #34, design §9): per-collection pull
    * cursors, the per-device completeness vector, tombstones, note merge
@@ -390,8 +389,6 @@ export class Collection {
   private pendingDeckDeleteTimers = new Map<number, ReturnType<typeof setTimeout>>();
   /** Card UIDs whose replay is frozen by an event with an unsupported scheduler version (local-only, re-derived whenever the card's events replay). */
   schedVersionBlockedCards = new Set<string>();
-  /** Local-only key/value data (not synced), e.g. the loaded content version. */
-  localMeta: Record<string, unknown> = {};
   private applyingRemote = false;
   /** When set, journal entries get this timestamp instead of the current time. */
   private journalAt: number | undefined;
@@ -454,8 +451,6 @@ export class Collection {
     // Journal the migrated settings after syncJournal is loaded from meta so the
     // reload above doesn't wipe the entry and sync pushes/preserves the 0 (#130).
     if (migratedLearnAhead) this.journal('settings', 'settings');
-    const st = meta.find((m) => m.key === 'syncState')?.value as Collection['syncState'] | undefined;
-    this.syncState = st?.clientId ? st : { clientId: randomGuid().replace(/[^a-zA-Z0-9]/g, 'x'), cursor: 0 };
     this.firestoreSyncState = loadFirestoreSyncState(meta.find((m) => m.key === 'firestoreSyncState')?.value);
     this.syncConflicts = loadSyncConflicts(meta.find((m) => m.key === 'syncConflicts')?.value);
     const bases = meta.find((m) => m.key === 'noteBases')?.value as [string, NoteMergeBase][] | undefined;
@@ -488,7 +483,6 @@ export class Collection {
     for (const event of this.events.values()) {
       this.lamport = Math.max(this.lamport, event.lamport);
     }
-    this.localMeta = (meta.find((m) => m.key === 'local')?.value as Record<string, unknown>) ?? {};
     const mediaNames = (this.persistence as { mediaNames?: () => Promise<string[]> }).mediaNames;
     if (mediaNames) this.mediaNames = new Set(await mediaNames.call(this.persistence));
     this.reindex();
@@ -1224,16 +1218,6 @@ export class Collection {
     this.queuePut('meta', 'settings', { key: 'settings', value: this.settings });
     this.journal('settings', 'settings');
     this.emit();
-  }
-
-  saveSyncState(patch: Partial<Collection['syncState']>) {
-    this.syncState = { ...this.syncState, ...patch };
-    this.queuePut('meta', 'syncState', { key: 'syncState', value: this.syncState });
-  }
-
-  saveLocalMeta(patch: Record<string, unknown>) {
-    this.localMeta = { ...this.localMeta, ...patch };
-    this.queuePut('meta', 'local', { key: 'local', value: this.localMeta });
   }
 
   /** Records for the pending journal entries, oldest first. */
@@ -4946,10 +4930,8 @@ export class Collection {
     const meta = puts.get('meta')!;
     meta.set('settings', { key: 'settings', value: source.settings });
     meta.set('syncJournal', { key: 'syncJournal', value: [...source.syncJournal] });
-    meta.set('syncState', { key: 'syncState', value: source.syncState });
     meta.set('device', { key: 'device', value: { deviceId: source.deviceId } });
     meta.set('deviceSequence', { key: 'deviceSequence', value: source.deviceSequence });
-    meta.set('local', { key: 'local', value: source.localMeta });
 
     // Some persistence implementations load media lazily. The staging
     // collection used for backup restore is in-memory, but keep this method
@@ -5005,7 +4987,6 @@ export class Collection {
     this.listeners.clear();
     this.flushErrorListeners.clear();
     this.schedVersionBlockedCards.clear();
-    this.localMeta = {};
     this.version = 0;
   }
 

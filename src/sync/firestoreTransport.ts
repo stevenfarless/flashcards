@@ -30,14 +30,10 @@
  *   outside event batches, never incremented, never regressing.
  *
  * What this does NOT do (separate issues / pending decisions):
- * - Security rules are issue #35: until they land, the transport relies on
- *   client-side checks (create-only via the pre-check, no overwrites).
- *   Do not treat this as an access boundary.
- * - No live Firestore verification exists yet: no Firebase project exists
- *   for this app (see docs/firebase-sync.md). The engine is verified
- *   against the in-memory fake backend in tests/firestore-sync.test.ts;
- *   the real SDK path (RealFirestoreBackend) is untested against a live
- *   project and must be verified after project creation.
+ * - Access control rests on the Firestore security rules
+ *   (firestore.rules, issue #35), not on this client. The payload-shape
+ *   bounds in the in-repo rules are not yet deployed to the live
+ *   project; see docs/firebase-sync.md and docs/release-checklist.md.
  * - Media stays local-only (§13.2, issue #36); settings sync whole-doc
  *   LWW (spec §13 note); non-note records order by (rev, updatedBy) —
  *   the §11 headHash transaction protocol is future work, not silent LWW

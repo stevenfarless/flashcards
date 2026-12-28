@@ -121,11 +121,10 @@ DOMPurify is dual-licensed under MPL-2.0 or Apache-2.0. This project relies on t
 
 ## Development and build dependencies
 
-The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json` and inventoried in [`docs/dependency-inventory.md`](docs/dependency-inventory.md): 737 locked entries (137 production-tree, 600 build-only, 131 of the build-only entries optional per-platform binaries). Of these, 23 packages ship in the bundle (above; five are Workbox packages from the build tree) and 119 production-tree entries are excluded by tree-shaking. All entries have license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
+The complete version and license metadata for the locked dependency graph is recorded in `package-lock.json` and inventoried in [`docs/dependency-inventory.md`](docs/dependency-inventory.md): 648 locked entries (137 production-tree, 511 build-only, 100 of the build-only entries optional per-platform binaries). Of these, 23 packages ship in the bundle (above; five are Workbox packages from the build tree) and 119 production-tree entries are excluded by tree-shaking. All entries have license metadata. The non-development entries are MIT, ISC, BSD-3-Clause, 0BSD, or Apache-2.0 (including the DOMPurify dual license and Firebase, listed above).
 
 Development-only tooling includes additional license families that are not included in the production application bundle:
 
-- Optional Sharp/libvips platform packages: LGPL-3.0-or-later, with some packages also listing Apache-2.0 and/or MIT.
 - Lightning CSS and platform packages: MPL-2.0.
 - caniuse-lite: CC-BY-4.0.
 - Several command-line tooling packages: BlueOak-1.0.0.

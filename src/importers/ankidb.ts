@@ -1,4 +1,6 @@
-// Imports the SQLite card store described in schema.sql (decks / sources / cards tables).
+// Imports a local SQLite card store file (decks / sources / cards tables,
+// the .db import format). Deck content arrives by import or local
+// creation only; there is no server deck-content source (#38).
 // Card text there is plain text, so it is escaped and newlines become <br>.
 import type { Collection } from '../core/collection';
 import { CardState, SCHEMA_VERSION, newUuid } from '../core/types';
@@ -10,8 +12,6 @@ import { countRows, openDatabase, rows, tableNames, type ImportResult } from './
 import type { Database } from 'sql.js';
 
 export interface CardStoreRow {
-  id?: number;
-  created_at?: string;
   guid: string;
   deck: string;
   card_type: string;
@@ -62,41 +62,19 @@ export async function importCardStore(
   }
 }
 
-/** FNV-1a, for deterministic deck ids. */
-function hash32(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
-  return h;
-}
-
 /**
- * Imports card store rows. With `deterministic`, deck/note/card ids are derived from the source
- * rows so every device that loads the same content (e.g. from the D1 API) agrees on ids, which
- * lets per-user scheduling state sync between devices.
+ * Imports card store rows from a local file. Notes are matched by GUID
+ * on re-import, so importing the same file again updates in place
+ * instead of duplicating.
  */
-export function importRows(col: Collection, list: CardStoreRow[], opts: { deterministic?: boolean } = {}): ImportResult {
+export function importRows(col: Collection, list: CardStoreRow[]): ImportResult {
   const deckNames = [...new Set(list.map((r) => r.deck))];
   const deckIds = new Map<string, number>();
   let added = 0;
   let updated = 0;
   let cards = 0;
   col.bulk('Import', (api) => {
-    for (const name of deckNames) {
-      if (!opts.deterministic) {
-        deckIds.set(name, col.getOrCreateDeck(name).id);
-        continue;
-      }
-      const parts = name.split('::');
-      for (let i = 1; i <= parts.length; i++) {
-        const n = parts.slice(0, i).join('::');
-        let d = col.deckByName(n);
-        if (!d) {
-          d = { id: 3_000_000_000 + hash32(n.toLowerCase()), uid: newUuid(), rev: 1, v: SCHEMA_VERSION, name: n, configId: 1, mod: Date.now() };
-          api.putDeck(d);
-        }
-        if (i === parts.length) deckIds.set(name, d.id);
-      }
-    }
+    for (const name of deckNames) deckIds.set(name, col.getOrCreateDeck(name).id);
     let pos = col.nextNewPosition();
     for (const r of list) {
       const cloze = r.card_type === 'cloze';
@@ -119,33 +97,25 @@ export function importRows(col: Collection, list: CardStoreRow[], opts: { determ
         const have = new Set(col.cardsOfNote(existing.id).map((c) => c.ord));
         for (const ord of cardOrdinals(nt, fields)) {
           if (!have.has(ord)) {
-            const card = col.newCard(existing.id, deckIds.get(r.deck)!, ord, pos++);
-            if (opts.deterministic) card.id = existing.id * 100 + ord;
-            api.putCard(card);
+            api.putCard(col.newCard(existing.id, deckIds.get(r.deck)!, ord, pos++));
             cards++;
           }
         }
         continue;
       }
-      let noteId = api.newId();
-      if (opts.deterministic && r.id !== undefined) {
-        const base = Date.parse(r.created_at ?? '') || 1_700_000_000_000;
-        const candidate = Math.floor(base / 1000) * 1000 + (r.id % 1000);
-        if (!col.notes.has(candidate)) noteId = candidate;
-      }
+      const noteId = api.newId();
       api.putNote({ id: noteId, uid: newUuid(), rev: 1, v: SCHEMA_VERSION, guid, notetypeId: ntId, fields, tags, mod: now });
       for (const ord of cardOrdinals(nt, fields)) {
-        const card = col.newCard(noteId, deckIds.get(r.deck)!, ord, opts.deterministic && r.id !== undefined ? r.id : pos);
-        if (opts.deterministic && r.id !== undefined) card.id = noteId * 100 + ord;
+        const card = col.newCard(noteId, deckIds.get(r.deck)!, ord, pos);
         api.putCard({ ...card, state: CardState.New });
         cards++;
       }
       pos++;
       added++;
     }
-  }, { lowPriority: opts.deterministic });
+  });
   return {
-    format: opts.deterministic ? 'Card store (server)' : 'Card store (.db)',
+    format: 'Card store (.db)',
     notesAdded: added,
     notesUpdated: updated,
     cards,

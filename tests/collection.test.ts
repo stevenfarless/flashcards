@@ -1049,8 +1049,12 @@ describe('UUID review/event identity', () => {
     const { col, deck } = await make(1);
     for (const c of col.cards.values()) expect(c.uid).toMatch(UUID_RE);
     for (const n of col.notes.values()) expect(n.uid).toMatch(UUID_RE);
-    for (const d of col.decks.values()) expect(d.uid).toMatch(UUID_RE);
-    for (const c of col.configs.values()) expect(c.uid).toMatch(UUID_RE);
+    // The Default deck/config carry deterministic builtin uids (#244), so
+    // every device agrees on their identity instead of minting duplicates.
+    for (const d of col.decks.values()) expect(d.uid).toMatch(/^(builtin-deck-1|[0-9a-f-]{36})$/);
+    for (const c of col.configs.values()) expect(c.uid).toMatch(/^(builtin-config-1|[0-9a-f-]{36})$/);
+    expect(col.decks.get(1)?.uid).toBe('builtin-deck-1');
+    expect(col.configs.get(1)?.uid).toBe('builtin-config-1');
     for (const nt of col.notetypes.values()) expect(nt.uid).toMatch(/^(builtin-notetype-[1-6]|[0-9a-f-]{36})$/);
     // Uids are unique within each store.
     expect(new Set([...col.cards.values()].map((c) => c.uid)).size).toBe(col.cards.size);

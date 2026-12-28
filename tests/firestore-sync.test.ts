@@ -368,6 +368,70 @@ describe('Firestore sync transport (fake backend)', () => {
     expect(fake.events.size).toBe(1);
   });
 
+  it('three fresh devices hold exactly one Default deck and config (#244)', async () => {
+    const fake = new FakeFirestoreBackend();
+    const devices: { col: Collection; client: FirestoreSyncClient }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const col = new Collection(new MemoryPersistence());
+      col.clock = () => NOW;
+      await col.load();
+      const client = new FirestoreSyncClient(col, 'user-1', {
+        backend: fake,
+        now: () => fake.clock.now,
+        random: () => 0.5,
+      });
+      // Two syncs: the first pull adopts any existing Default records
+      // before the pristine local ones may push; the second pushes.
+      await client.sync();
+      await client.sync();
+      devices.push({ col, client });
+    }
+    const serverDecks = await fake.queryCollection('decks', { startAfter: null, lookbackMs: 0, limit: 500 });
+    const serverConfigs = await fake.queryCollection('configs', { startAfter: null, lookbackMs: 0, limit: 500 });
+    expect(serverDecks).toHaveLength(1);
+    expect(serverConfigs).toHaveLength(1);
+    expect(serverDecks[0].data.name).toBe('Default');
+    expect(serverConfigs[0].data.name).toBe('Default');
+    for (const { col } of devices) {
+      expect(col.decks.get(1)?.uid).toBe(serverDecks[0].id);
+      expect(col.configs.get(1)?.uid).toBe(serverConfigs[0].id);
+      expect(col.sortedDecks().map((d) => d.name)).toEqual(['Default']);
+    }
+  });
+
+  it('a fresh device adopts a legacy random-uid Default deck and config (#244)', async () => {
+    const fake = new FakeFirestoreBackend();
+    // Default records minted before the deterministic builtin uids.
+    fake.injectDoc(
+      'decks',
+      'legacy-deck-uid',
+      { id: 1, uid: 'legacy-deck-uid', name: 'Default', configId: 1, rev: 1, v: 1, mod: NOW, updatedBy: 'old-device' },
+      NOW - 1000,
+    );
+    fake.injectDoc(
+      'configs',
+      'legacy-config-uid',
+      { id: 1, uid: 'legacy-config-uid', name: 'Default', rev: 1, v: 1, mod: NOW, updatedBy: 'old-device' },
+      NOW - 1000,
+    );
+    const col = new Collection(new MemoryPersistence());
+    col.clock = () => NOW;
+    await col.load();
+    const client = new FirestoreSyncClient(col, 'user-1', {
+      backend: fake,
+      now: () => fake.clock.now,
+      random: () => 0.5,
+    });
+    await client.sync();
+    await client.sync();
+    const serverDecks = await fake.queryCollection('decks', { startAfter: null, lookbackMs: 0, limit: 500 });
+    const serverConfigs = await fake.queryCollection('configs', { startAfter: null, lookbackMs: 0, limit: 500 });
+    expect(serverDecks.map((d) => d.id)).toEqual(['legacy-deck-uid']);
+    expect(serverConfigs.map((d) => d.id)).toEqual(['legacy-config-uid']);
+    expect(col.decks.get(1)?.uid).toBe('legacy-deck-uid');
+    expect(col.configs.get(1)?.uid).toBe('legacy-config-uid');
+  });
+
   it('lost response after commit is acked already-applied with no duplicate (§2.1)', async () => {
     const fake = new FakeFirestoreBackend();
     const a = await makeDevice(fake);

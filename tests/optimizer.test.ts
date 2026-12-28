@@ -368,6 +368,8 @@ describe('optimizer validation (#46)', () => {
       expect(initDist(res.w)).toBeLessThan(initDist(DEFAULT_W));
       expect(res.after).toBeLessThan(evaluate([...TRUE_W], data).logLoss + 0.005);
     },
-    20_000,
+    // Generous budget for slow shared hardware: the numerical fit itself
+    // takes ~28s there, so 20s produced false timeouts (#247).
+    60_000,
   );
 });

@@ -37,6 +37,16 @@ import { orderByDeviceStream, orderByLamport } from './event-order';
 
 export const DEFAULT_DECK_ID = 1;
 export const DEFAULT_CONFIG_ID = 1;
+/**
+ * Deterministic sync identities for the built-in Default deck and config,
+ * like the built-in notetypes: every device mints the same uid, so a fresh
+ * device's first push upserts the one server document instead of creating
+ * a duplicate Default deck/config per device (#244). Accounts whose
+ * Default records predate this (random uid on the server) are adopted on
+ * the first pull instead; see FirestoreSyncClient.pushRecords.
+ */
+export const DEFAULT_DECK_UID = 'builtin-deck-1';
+export const DEFAULT_CONFIG_UID = 'builtin-config-1';
 
 /** Undo window for a deck delete (ms): matches the toast action lifetime (5.2s, redesign spec section 9). */
 export const DELETE_UNDO_MS = 5200;
@@ -491,10 +501,10 @@ export class Collection {
     const now = this.clock();
     for (const nt of builtinNotetypes(now)) if (!this.notetypes.has(nt.id)) this.put('notetypes', nt);
     if (!this.configs.has(DEFAULT_CONFIG_ID)) {
-      this.put('configs', { ...CLONE(DEFAULT_CONFIG), id: DEFAULT_CONFIG_ID, uid: newUuid(), name: 'Default', mod: now });
+      this.put('configs', { ...CLONE(DEFAULT_CONFIG), id: DEFAULT_CONFIG_ID, uid: DEFAULT_CONFIG_UID, name: 'Default', mod: now });
     }
     if (!this.decks.has(DEFAULT_DECK_ID)) {
-      this.put('decks', { id: DEFAULT_DECK_ID, uid: newUuid(), name: 'Default', configId: DEFAULT_CONFIG_ID, mod: now });
+      this.put('decks', { id: DEFAULT_DECK_ID, uid: DEFAULT_DECK_UID, name: 'Default', configId: DEFAULT_CONFIG_ID, mod: now });
     }
   }
 
@@ -549,8 +559,9 @@ export class Collection {
   /**
    * One-time backfill for records stored before UUID identity existed: every
    * entity gains a uid (rev 1, v SCHEMA_VERSION); every revlog row gains an
-   * eventId (`legacy-<id>`). Built-in notetypes (fixed ids 1-5) get a stable
-   * deterministic uid so all devices agree on their identity. Backfilled
+   * eventId (`legacy-<id>`). Built-in notetypes (fixed ids 1-5) and the
+   * Default deck/config (id 1) get stable deterministic uids so all devices
+   * agree on their identity. Backfilled
    * records are queued for persistence. Idempotent: a second load finds the
    * fields present and writes nothing.
    */
@@ -558,7 +569,14 @@ export class Collection {
     const stampEntity = (store: StoreName, rec: { id: number; uid?: string; rev?: number; v?: number }) => {
       let dirty = false;
       if (!rec.uid) {
-        rec.uid = store === 'notetypes' && rec.id >= 1 && rec.id <= 5 ? `builtin-notetype-${rec.id}` : newUuid();
+        rec.uid =
+          store === 'notetypes' && rec.id >= 1 && rec.id <= 5
+            ? `builtin-notetype-${rec.id}`
+            : store === 'decks' && rec.id === DEFAULT_DECK_ID
+              ? DEFAULT_DECK_UID
+              : store === 'configs' && rec.id === DEFAULT_CONFIG_ID
+                ? DEFAULT_CONFIG_UID
+                : newUuid();
         dirty = true;
       }
       if (rec.rev === undefined) {

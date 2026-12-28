@@ -22,9 +22,15 @@ export function AuthScreen() {
   const [busy, setBusy] = useState(false);
   const [known, setKnown] = useState<{ uid: string; email: string | null }[]>([]);
 
+  // Refetch whenever the session snapshot changes, not only on mount:
+  // account deletion shows this screen (via the auth-state listener)
+  // before the deleted account is removed from the known-accounts list,
+  // and the screen is not remounted when deletion finishes, so a
+  // mount-only load would keep listing the deleted email until reload
+  // (#246).
   useEffect(() => {
     void session.getKnownAccounts().then(setKnown);
-  }, []);
+  }, [snap]);
 
   async function submit(e: Event) {
     e.preventDefault();

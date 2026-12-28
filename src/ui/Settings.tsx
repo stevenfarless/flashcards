@@ -10,7 +10,7 @@ import { formatBytes } from '../core/storage';
 import { syncClient, useSyncStatus } from './sync';
 import { syncStatusLabel } from '../sync/client';
 import { applyUpdate, updateStatusText, useUpdateCheck } from './swUpdate';
-import { promptInstall, useInstallState } from './install';
+import { isStandaloneIos, promptInstall, useInstallState } from './install';
 
 // Redesign PR 4 — Settings (spec section 8).
 //
@@ -290,10 +290,20 @@ function AccountGroup() {
             danger
             onClick={async () => {
               if (busy) return;
+              const googleOnly =
+                !!snap.user?.providers?.includes('google.com') && !snap.user.providers.includes('password');
+              // In the installed iOS app Google confirmation leaves
+              // for Google and comes back (#252); say so before the
+              // page navigates away, and that nothing is deleted
+              // until the user confirms again on return.
+              const redirectNote =
+                googleOnly && isStandaloneIos()
+                  ? ' You will be taken to Google to confirm it\'s you, then asked once more here before anything is deleted.'
+                  : '';
               if (
                 !(await confirm(
                   'Delete your account?',
-                  'This permanently deletes your account, your synced data on the server, and this device\'s copy of your collection. Export a backup first if you want to keep your cards.',
+                  `This permanently deletes your account, your synced data on the server, and this device's copy of your collection. Export a backup first if you want to keep your cards.${redirectNote}`,
                   'Delete account',
                   true,
                 ))
@@ -315,8 +325,12 @@ function AccountGroup() {
               }
               setBusy(true);
               try {
-                await session.deleteAccount(password);
-                toast('Account deleted');
+                const result = await session.deleteAccount(password);
+                toast(
+                  result.redirecting
+                    ? 'Taking you to Google to confirm. Nothing is deleted yet.'
+                    : 'Account deleted',
+                );
               } catch (e) {
                 toast(friendlyAuthError(e));
               } finally {

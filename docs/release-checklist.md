@@ -160,15 +160,14 @@ recorded on the linked issue.
 - [ ] **Google sign-in live verification, and redirect-based
   re-authentication for account deletion (#252).** Google sign-in
   has not been tested live. Account deletion re-authenticates first
-  (PR #251); password accounts re-enter their password, but Google
-  accounts use a popup, and popups are unreliable in an installed
-  iOS PWA, so a Google user may have no working deletion path in
-  the installed app (nothing is deleted in that state). Done looks
-  like: Google sign-in verified live, and a Google account in the
-  installed iOS app completing deletion end to end via redirect
-  re-authentication, with the half-deleted state still impossible.
-  Unblocked by: a Google account test pass and the redirect work in
-  #252, verified on a real iPhone.
+  (PR #251), and Google confirmation now uses a redirect in the
+  installed iOS app and when a popup is blocked or unavailable,
+  resuming only after an in-app confirmation on return (#252,
+  unit-tested). Done looks like: Google sign-in verified live, and a
+  Google account in the installed iOS app completing deletion end
+  to end via redirect re-authentication on a real iPhone, with the
+  half-deleted state still impossible. Unblocked by: a Google
+  account test pass on a real iPhone.
 - [ ] **Duplicate Default deck/config cleanup (#250).** PR #248
   stopped new duplicate Default deck/config documents from being
   minted per device, but accounts that already accumulated

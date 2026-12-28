@@ -1,21 +1,40 @@
 /**
- * Account deletion tests (issue #35).
+ * Account deletion tests (issues #35, #249, #252).
  *
  * FirestoreSyncClient.deleteAccountData() against a small in-memory
  * backend, and AccountSession.deleteAccount() end to end with a fake
- * auth provider: subtree deletion, Auth user deletion, local database
- * deletion, and known-account removal — plus the abort paths, where a
- * failure must leave the account signed in with its local data intact.
+ * auth provider: re-authentication before anything destructive,
+ * subtree deletion, Auth user deletion, local database deletion, and
+ * known-account removal — plus the abort paths, where a failure must
+ * leave the account signed in with its local data intact. The Google
+ * redirect path (#252) is covered by modelling the return load as a
+ * fresh session over the same device state.
  *
- * Live Firestore deletion is not tested here: no Firebase project
- * exists for this app yet (docs/firebase-sync.md). The fake backend
- * proves the staging and the counts; the real backend path is verified
- * after project creation.
+ * Live deletion against real Firestore is verified separately (see
+ * docs/firebase-sync.md); the installed-iOS redirect round trip still
+ * needs a real iPhone (#252).
  */
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { accountDbName, LEGACY_DB_NAME } from '../src/core/accounts';
-import { friendlyAuthError, type AuthProvider, type AuthUser } from '../src/core/auth';
+import {
+  friendlyAuthError,
+  NO_REDIRECT,
+  type AuthProvider,
+  type AuthUser,
+  type RedirectOutcome,
+} from '../src/core/auth';
+import {
+  createPendingDeletionIntent,
+  evaluatePendingDeletion,
+  isAuthRecentForIntent,
+  localStoragePendingDeletionStore,
+  PENDING_DELETION_KEY,
+  PENDING_DELETION_TTL_MS,
+  RECENT_AUTH_WINDOW_MS,
+  type PendingDeletionStore,
+} from '../src/core/pendingDeletion';
+import { isStandaloneIosEnv } from '../src/ui/install';
 import type { DeviceMetaLike, KnownAccount } from '../src/core/deviceMeta';
 import { Collection } from '../src/core/collection';
 import { MemoryPersistence, type Persistence } from '../src/core/db';
@@ -253,6 +272,15 @@ class FakeAuthProvider implements AuthProvider {
   /** Providers on the signed-in user; password accounts must re-authenticate with 'secret1'. */
   providers: string[] = ['password'];
   reauthentications: (string | undefined)[] = [];
+  /** When set, reauthenticate() rejects with this (e.g. a blocked popup). */
+  reauthError: unknown = null;
+  redirectReauthCalls = 0;
+  /** When set, starting the redirect rejects with this. */
+  redirectReauthError: unknown = null;
+  /** ID-token auth_time the provider reports, ms since epoch. */
+  authTimeMs: number | null = null;
+  /** Outcome checkRedirect() reports for this load. */
+  redirectOutcome: RedirectOutcome = NO_REDIRECT;
   private reauthenticated = false;
   private current: AuthUser | null = null;
   private listeners = new Set<(u: AuthUser | null) => void>();
@@ -286,8 +314,18 @@ class FakeAuthProvider implements AuthProvider {
     this.current = null;
     this.emit();
   }
+  get currentUser() {
+    return this.current;
+  }
+  /** Restores a persisted session, as a page reload after a redirect would. */
+  restore(user: AuthUser | null, reauthenticated = false) {
+    this.current = user;
+    this.reauthenticated = reauthenticated;
+    if (user?.providers) this.providers = user.providers;
+  }
   async reauthenticate(password?: string) {
     this.reauthentications.push(password);
+    if (this.reauthError) throw this.reauthError;
     if (this.providers.includes('password') && password !== 'secret1') {
       throw Object.assign(new Error('wrong password'), { code: 'auth/invalid-credential' });
     }
@@ -306,8 +344,17 @@ class FakeAuthProvider implements AuthProvider {
     this.current = null;
     this.emit();
   }
-  async checkRedirectError() {
-    return null;
+  async reauthenticateWithGoogleRedirect() {
+    this.redirectReauthCalls++;
+    if (this.redirectReauthError) throw this.redirectReauthError;
+    // In the real app the page now navigates to Google; the return
+    // is modelled by respawning the session (see makeSessionHarness).
+  }
+  async lastAuthTime() {
+    return this.authTimeMs;
+  }
+  async checkRedirect() {
+    return this.redirectOutcome;
   }
 }
 
@@ -318,6 +365,24 @@ interface SessionHarness {
   backend: MapBackend;
   stores: Map<string, Persistence>;
   deletedDbs: string[];
+  pendingStore: PendingDeletionStore;
+  /** Raw persisted intent JSON, as localStorage would hold it. */
+  rawPending: () => string | null;
+  clock: { now: number };
+  preferRedirect: { value: boolean };
+  /** When true, persisting the intent throws, as in private browsing. */
+  failPendingSave: { value: boolean };
+  /**
+   * A fresh session over the same device state (persisted auth,
+   * intent store, databases, backend), modelling the page reload
+   * that follows a Google redirect.
+   */
+  respawn: (opts?: {
+    user?: AuthUser | null;
+    authTimeMs?: number | null;
+    redirectOutcome?: RedirectOutcome;
+    reauthenticated?: boolean;
+  }) => { session: AccountSession; auth: FakeAuthProvider };
 }
 
 function makeSessionHarness(): SessionHarness {
@@ -326,27 +391,67 @@ function makeSessionHarness(): SessionHarness {
   const backend = new MapBackend();
   const stores = new Map<string, Persistence>();
   const deletedDbs: string[] = [];
-  const session = new AccountSession({
-    authProvider: auth,
-    deviceMetaStore: meta,
-    createPersistence: (name) => {
-      let p = stores.get(name);
-      if (!p) {
-        p = new MemoryPersistence();
-        stores.set(name, p);
-      }
-      return p;
+  const clock = { now: NOW };
+  const preferRedirect = { value: false };
+  const storageData = new Map<string, string>();
+  const failPendingSave = { value: false };
+  const pendingStore = localStoragePendingDeletionStore({
+    getItem: (k) => storageData.get(k) ?? null,
+    setItem: (k, v) => {
+      if (failPendingSave.value) throw new Error('storage unavailable');
+      storageData.set(k, v);
     },
-    createSyncClient: (col, user) =>
-      user
-        ? new FirestoreSyncClient(col, user.uid, { backend, now: () => NOW, random: () => 0.5 })
-        : new LocalSyncClient(),
-    deletePersistence: async (name) => {
-      deletedDbs.push(name);
-      stores.delete(name);
-    },
+    removeItem: (k) => void storageData.delete(k),
   });
-  return { session, auth, meta, backend, stores, deletedDbs };
+  const createPersistence = (name: string) => {
+    let p = stores.get(name);
+    if (!p) {
+      p = new MemoryPersistence();
+      stores.set(name, p);
+    }
+    return p;
+  };
+  const createSyncClient = (col: Collection, user: AuthUser | null) =>
+    user
+      ? new FirestoreSyncClient(col, user.uid, { backend, now: () => NOW, random: () => 0.5 })
+      : new LocalSyncClient();
+  const deletePersistence = async (name: string) => {
+    deletedDbs.push(name);
+    stores.delete(name);
+  };
+  const makeSession = (provider: FakeAuthProvider) =>
+    new AccountSession({
+      authProvider: provider,
+      deviceMetaStore: meta,
+      createPersistence,
+      createSyncClient,
+      deletePersistence,
+      pendingDeletionStore: pendingStore,
+      now: () => clock.now,
+      preferRedirectReauth: () => preferRedirect.value,
+    });
+  const session = makeSession(auth);
+  const respawn: SessionHarness['respawn'] = (opts = {}) => {
+    const nextAuth = new FakeAuthProvider();
+    nextAuth.restore(opts.user !== undefined ? opts.user : auth.currentUser, opts.reauthenticated ?? false);
+    nextAuth.authTimeMs = opts.authTimeMs ?? null;
+    nextAuth.redirectOutcome = opts.redirectOutcome ?? NO_REDIRECT;
+    return { session: makeSession(nextAuth), auth: nextAuth };
+  };
+  return {
+    session,
+    auth,
+    meta,
+    backend,
+    stores,
+    deletedDbs,
+    pendingStore,
+    rawPending: () => storageData.get(PENDING_DELETION_KEY) ?? null,
+    clock,
+    preferRedirect,
+    failPendingSave,
+    respawn,
+  };
 }
 
 async function addDeckWithNote(col: Collection, deckName: string) {
@@ -504,17 +609,491 @@ describe('AccountSession.deleteAccount', () => {
   });
 });
 
+/* ------------------------------------------------------------------ */
+/* Pending-deletion intent lifecycle (#252)                            */
+/* ------------------------------------------------------------------ */
+
+describe('pending-deletion intent store', () => {
+  function mapStore() {
+    const data = new Map<string, string>();
+    const store = localStoragePendingDeletionStore({
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => void data.set(k, v),
+      removeItem: (k) => void data.delete(k),
+    });
+    return { data, store };
+  }
+
+  it('round-trips an intent holding only uid and timestamps, no credentials', () => {
+    const { data, store } = mapStore();
+    const intent = createPendingDeletionIntent('uid-1', NOW);
+    store.save(intent);
+    const raw = data.get(PENDING_DELETION_KEY)!;
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['createdAt', 'expiresAt', 'uid', 'v']);
+    expect(raw).not.toMatch(/password|token|credential|email/i);
+    expect(store.load()).toEqual(intent);
+    expect(intent.expiresAt - intent.createdAt).toBe(PENDING_DELETION_TTL_MS);
+    store.clear();
+    expect(store.load()).toBeNull();
+  });
+
+  it('drops malformed or wrong-shaped stored intents instead of honouring them', () => {
+    const { data, store } = mapStore();
+    for (const raw of [
+      '{not json',
+      JSON.stringify({ v: 2, uid: 'uid-1', createdAt: NOW, expiresAt: NOW + 1000 }),
+      JSON.stringify({ v: 1, uid: '', createdAt: NOW, expiresAt: NOW + 1000 }),
+      JSON.stringify({ v: 1, uid: 'uid-1', createdAt: NOW, expiresAt: NOW }),
+      JSON.stringify({ v: 1, uid: 'uid-1', createdAt: 'now', expiresAt: NOW + 1000 }),
+    ]) {
+      data.set(PENDING_DELETION_KEY, raw);
+      expect(store.load()).toBeNull();
+      expect(data.has(PENDING_DELETION_KEY)).toBe(false);
+    }
+  });
+
+  it('auth recency requires authentication after the intent and inside the window', () => {
+    const intent = createPendingDeletionIntent('uid-1', NOW);
+    expect(isAuthRecentForIntent(intent, NOW + MIN, NOW + 2 * MIN)).toBe(true);
+    // Authenticated before the intent existed: the old session, not a
+    // re-authentication for this deletion.
+    expect(isAuthRecentForIntent(intent, NOW - 10 * MIN, NOW + MIN)).toBe(false);
+    // Authenticated for the intent, but deletion would start too late.
+    expect(isAuthRecentForIntent(intent, NOW + MIN, NOW + MIN + RECENT_AUTH_WINDOW_MS + 1)).toBe(false);
+    expect(isAuthRecentForIntent(intent, null, NOW)).toBe(false);
+  });
+
+  it('evaluatePendingDeletion covers resume, expiry, wrong account, cancel, and stale auth', () => {
+    const intent = createPendingDeletionIntent('uid-1', NOW);
+    const base = { intent, uid: 'uid-1', authTimeMs: NOW + MIN, now: NOW + 2 * MIN };
+    expect(evaluatePendingDeletion({ ...base, intent: null }).kind).toBe('none');
+    expect(evaluatePendingDeletion(base).kind).toBe('resume');
+    expect(
+      evaluatePendingDeletion({ ...base, authTimeMs: null, redirectReauthenticated: true }).kind,
+    ).toBe('resume');
+    // Firebase reporting the redirect re-authentication is proof on
+    // its own; a device clock ahead of the auth time must not veto it
+    // while the authentication is still recent.
+    expect(
+      evaluatePendingDeletion({ ...base, authTimeMs: NOW - 2 * MIN, redirectReauthenticated: true }).kind,
+    ).toBe('resume');
+    expect(evaluatePendingDeletion({ ...base, now: intent.expiresAt + 1 }).kind).toBe('expired');
+    expect(evaluatePendingDeletion({ ...base, uid: 'uid-2' }).kind).toBe('wrong-account');
+    expect(evaluatePendingDeletion({ ...base, uid: null }).kind).toBe('wrong-account');
+    expect(evaluatePendingDeletion({ ...base, redirectError: 'nope' }).kind).toBe('redirect-error');
+    // Back with only the pre-intent authentication: cancelled at Google.
+    expect(evaluatePendingDeletion({ ...base, authTimeMs: NOW - 30 * MIN }).kind).toBe('not-confirmed');
+    expect(evaluatePendingDeletion({ ...base, authTimeMs: null }).kind).toBe('not-confirmed');
+    // Re-authenticated, but the app was reopened after the window.
+    expect(
+      evaluatePendingDeletion({ ...base, now: NOW + MIN + RECENT_AUTH_WINDOW_MS + 1 }).kind,
+    ).toBe('stale-auth');
+  });
+
+  it('standalone iOS detection requires both installed and iOS', () => {
+    const base = { standaloneDisplay: false, userAgent: '', hasPrompt: false };
+    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)';
+    expect(isStandaloneIosEnv({ ...base, standaloneDisplay: true, userAgent: iphone })).toBe(true);
+    expect(isStandaloneIosEnv({ ...base, navigatorStandalone: true, userAgent: iphone })).toBe(true);
+    expect(isStandaloneIosEnv({ ...base, userAgent: iphone })).toBe(false);
+    expect(
+      isStandaloneIosEnv({ ...base, standaloneDisplay: true, userAgent: 'Mozilla/5.0 (Windows NT 10.0)' }),
+    ).toBe(false);
+    // iPadOS reporting a desktop Mac agent, installed.
+    expect(
+      isStandaloneIosEnv({
+        ...base,
+        standaloneDisplay: true,
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)',
+        platform: 'MacIntel',
+        maxTouchPoints: 5,
+      }),
+    ).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Redirect re-authentication for Google deletion (#252)               */
+/* ------------------------------------------------------------------ */
+
+async function setupGoogleAccount(h: SessionHarness) {
+  h.auth.providers = ['google.com'];
+  await h.session.init();
+  const user = await h.session.signUpWithEmail('g@example.com', 'secret1');
+  await addDeckWithNote(h.session.col, 'G-deck');
+  await h.session.syncClient.sync();
+  const before = h.backend.docCount();
+  expect(before).toBeGreaterThan(0);
+  return { user, before };
+}
+
+/** Starts a redirect deletion and returns the persisted intent. */
+async function startRedirect(h: SessionHarness) {
+  const result = await h.session.deleteAccount();
+  expect(result).toEqual({ deletedDocs: 0, redirecting: true });
+  const intent = h.pendingStore.load();
+  expect(intent).not.toBeNull();
+  return intent!;
+}
+
+/** Models the return load after a successful Google re-authentication. */
+async function returnFromGoogle(h: SessionHarness, user: AuthUser) {
+  h.clock.now += MIN;
+  const next = h.respawn({
+    authTimeMs: h.clock.now,
+    redirectOutcome: {
+      error: null,
+      errorCode: null,
+      operationType: 'reauthenticate',
+      uid: user.uid,
+    },
+    reauthenticated: true,
+  });
+  await next.session.init();
+  return next;
+}
+
+describe('AccountSession redirect deletion (#252)', () => {
+  it('installed iOS Google account goes straight to redirect, deleting nothing first', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+
+    const intent = await startRedirect(h);
+    expect(intent.uid).toBe(user.uid);
+    expect(h.auth.redirectReauthCalls).toBe(1);
+    // No popup was attempted, and nothing was deleted before the
+    // re-authentication succeeds (#249 invariant).
+    expect(h.auth.reauthentications).toEqual([]);
+    expect(h.backend.docCount()).toBe(before);
+    expect(h.auth.deletedUids).toEqual([]);
+    expect(h.deletedDbs).toEqual([]);
+    expect(h.session.status).toBe('signed-in');
+    expect(h.rawPending()).not.toMatch(/password|token|credential/i);
+  });
+
+  it('a blocked or unavailable popup falls back to redirect with nothing deleted', async () => {
+    for (const code of ['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment']) {
+      const h = makeSessionHarness();
+      const { before } = await setupGoogleAccount(h);
+      h.auth.reauthError = Object.assign(new Error(code), { code });
+
+      const intent = await startRedirect(h);
+      expect(intent.uid).toBeTruthy();
+      expect(h.auth.reauthentications).toEqual([undefined]);
+      expect(h.auth.redirectReauthCalls).toBe(1);
+      expect(h.backend.docCount()).toBe(before);
+      expect(h.auth.deletedUids).toEqual([]);
+    }
+  });
+
+  it('popup fallback applies even when the snapshot provider list is unknown', async () => {
+    const h = makeSessionHarness();
+    h.auth.providers = [];
+    await h.session.init();
+    await h.session.signUpWithEmail('g@example.com', 'secret1');
+    await addDeckWithNote(h.session.col, 'G-deck');
+    await h.session.syncClient.sync();
+    const before = h.backend.docCount();
+    h.auth.reauthError = Object.assign(new Error('blocked'), { code: 'auth/popup-blocked' });
+
+    await startRedirect(h);
+    expect(h.auth.redirectReauthCalls).toBe(1);
+    expect(h.backend.docCount()).toBe(before);
+  });
+
+  it('a dismissed popup is a cancellation: no redirect, no intent, nothing deleted', async () => {
+    const h = makeSessionHarness();
+    const { before } = await setupGoogleAccount(h);
+    h.auth.reauthError = Object.assign(new Error('closed'), { code: 'auth/popup-closed-by-user' });
+
+    await expect(h.session.deleteAccount()).rejects.toThrow(/closed/);
+    expect(h.auth.redirectReauthCalls).toBe(0);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(h.auth.deletedUids).toEqual([]);
+    expect(h.session.status).toBe('signed-in');
+  });
+
+  it('a redirect that cannot start clears the intent and deletes nothing', async () => {
+    const h = makeSessionHarness();
+    const { before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    h.auth.redirectReauthError = new Error('redirect unavailable');
+
+    await expect(h.session.deleteAccount()).rejects.toThrow(/redirect unavailable/);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(h.auth.deletedUids).toEqual([]);
+  });
+
+  it('an intent that cannot be persisted fails before leaving for Google', async () => {
+    const h = makeSessionHarness();
+    const { before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    h.failPendingSave.value = true;
+
+    await expect(h.session.deleteAccount()).rejects.toThrow(/Nothing was deleted/);
+    expect(h.auth.redirectReauthCalls).toBe(0);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+  });
+
+  it('password accounts never redirect, even in the installed app', async () => {
+    const h = makeSessionHarness();
+    await h.session.init();
+    await h.session.signUpWithEmail('a@example.com', 'secret1');
+    await addDeckWithNote(h.session.col, 'A-deck');
+    await h.session.syncClient.sync();
+    h.preferRedirect.value = true;
+
+    await h.session.deleteAccount('secret1');
+    expect(h.auth.redirectReauthCalls).toBe(0);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.session.status).toBe('signed-out');
+  });
+
+  it('on return it asks before deleting, then confirmation completes both halves', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    const next = await returnFromGoogle(h, user);
+    // Never auto-delete silently on load: the prompt is armed and
+    // every half is still intact.
+    expect(next.session.snapshot.pendingDeletion).toEqual({ uid: user.uid, email: 'g@example.com' });
+    expect(next.session.snapshot.deletionNotice).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+    expect(h.deletedDbs).toEqual([]);
+    expect(next.session.status).toBe('signed-in');
+
+    const { deletedDocs } = await next.session.resumePendingDeletion();
+    expect(deletedDocs).toBe(before);
+    expect(h.backend.docCount()).toBe(0);
+    expect(next.auth.deletedUids).toEqual([user.uid]);
+    expect(h.deletedDbs).toEqual([await accountDbName(user.uid)]);
+    expect(await h.meta.getKnownAccounts()).toEqual([]);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.status).toBe('signed-out');
+  });
+
+  it('resume tolerates a device clock ahead of the Firebase auth time', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    // Auth time reads two minutes before the intent was created
+    // (device clock ahead), but Firebase reported the redirect
+    // re-authentication and it is still inside the window.
+    h.clock.now += MIN;
+    const next = h.respawn({
+      authTimeMs: NOW - 2 * MIN,
+      redirectOutcome: {
+        error: null,
+        errorCode: null,
+        operationType: 'reauthenticate',
+        uid: user.uid,
+      },
+      reauthenticated: true,
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).not.toBeNull();
+    const { deletedDocs } = await next.session.resumePendingDeletion();
+    expect(deletedDocs).toBe(before);
+    expect(next.auth.deletedUids).toEqual([user.uid]);
+  });
+
+  it('cancelling at the in-app confirmation deletes nothing and clears the intent', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+    const next = await returnFromGoogle(h, user);
+    expect(next.session.snapshot.pendingDeletion).not.toBeNull();
+
+    next.session.cancelPendingDeletion();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+    expect(next.session.status).toBe('signed-in');
+    await expect(next.session.resumePendingDeletion()).rejects.toThrow(/waiting for confirmation/);
+  });
+
+  it('a different account on return clears the intent and deletes nothing', async () => {
+    const h = makeSessionHarness();
+    const { before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    h.clock.now += MIN;
+    const next = h.respawn({
+      user: { uid: 'uid-other@example.com', email: 'other@example.com', providers: ['google.com'] },
+      authTimeMs: h.clock.now,
+      reauthenticated: true,
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.snapshot.deletionNotice).toMatch(/different account/i);
+    expect(next.session.snapshot.deletionNotice).toMatch(/nothing was deleted/i);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+    next.session.clearDeletionNotice();
+    expect(next.session.snapshot.deletionNotice).toBeNull();
+  });
+
+  it('a wrong-account redirect error is explained and deletes nothing', async () => {
+    const h = makeSessionHarness();
+    const { before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    h.clock.now += MIN;
+    const next = h.respawn({
+      authTimeMs: NOW - 30 * MIN,
+      redirectOutcome: {
+        error: friendlyAuthError({ code: 'auth/user-mismatch' }),
+        errorCode: 'auth/user-mismatch',
+        operationType: null,
+        uid: null,
+      },
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.snapshot.deletionNotice).toMatch(/different account/i);
+    expect(next.session.snapshot.deletionNotice).toMatch(/nothing was deleted/i);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+    expect(next.session.status).toBe('signed-in');
+  });
+
+  it('cancelling at Google returns without fresh auth: no prompt, nothing deleted', async () => {
+    const h = makeSessionHarness();
+    const { before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    h.clock.now += MIN;
+    const next = h.respawn({ authTimeMs: NOW - 30 * MIN });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.snapshot.deletionNotice).toMatch(/not completed/i);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+  });
+
+  it('an expired intent never resumes, even with a fresh authentication', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    h.clock.now += PENDING_DELETION_TTL_MS + MIN;
+    const next = h.respawn({
+      authTimeMs: h.clock.now,
+      redirectOutcome: {
+        error: null,
+        errorCode: null,
+        operationType: 'reauthenticate',
+        uid: user.uid,
+      },
+      reauthenticated: true,
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.snapshot.deletionNotice).toMatch(/expired/i);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+  });
+
+  it('returning after the recent-auth window asks for a fresh start', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    // Re-authenticated promptly, but the app was only reopened later.
+    h.clock.now += RECENT_AUTH_WINDOW_MS + 2 * MIN;
+    const next = h.respawn({
+      authTimeMs: NOW + MIN,
+      redirectOutcome: {
+        error: null,
+        errorCode: null,
+        operationType: 'reauthenticate',
+        uid: user.uid,
+      },
+      reauthenticated: true,
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.snapshot.deletionNotice).toMatch(/no longer recent enough/i);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+  });
+
+  it('waiting too long at the confirmation prompt aborts before deleting anything', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+    const next = await returnFromGoogle(h, user);
+    expect(next.session.snapshot.pendingDeletion).not.toBeNull();
+
+    h.clock.now += RECENT_AUTH_WINDOW_MS + MIN;
+    await expect(next.session.resumePendingDeletion()).rejects.toThrow(/no longer recent enough/i);
+    expect(h.backend.docCount()).toBe(before);
+    expect(next.auth.deletedUids).toEqual([]);
+    expect(h.deletedDbs).toEqual([]);
+    expect(h.pendingStore.load()).toBeNull();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.status).toBe('signed-in');
+  });
+
+  it('signing out abandons a pending deletion', async () => {
+    const h = makeSessionHarness();
+    const { user, before } = await setupGoogleAccount(h);
+    h.preferRedirect.value = true;
+    await startRedirect(h);
+
+    await h.session.signOut();
+    expect(h.pendingStore.load()).toBeNull();
+
+    // Even signing back in as the same account with a fresh auth
+    // time does not resurrect the prompt.
+    h.clock.now += MIN;
+    const next = h.respawn({ user, authTimeMs: h.clock.now, reauthenticated: true });
+    await next.session.init();
+    expect(next.session.snapshot.pendingDeletion).toBeNull();
+    expect(next.session.snapshot.deletionNotice).toBeNull();
+    expect(h.backend.docCount()).toBe(before);
+  });
+});
+
 describe('friendlyAuthError', () => {
   it('maps requires-recent-login to a re-sign-in prompt', () => {
     expect(friendlyAuthError({ code: 'auth/requires-recent-login' })).toMatch(/sign in again/i);
   });
 
-  it('maps popup-blocked to browser-tab guidance, not a sign-out retry loop', () => {
+  it('maps popup-blocked to a nothing-deleted message (#252 fallback handles the rest)', () => {
     const message = friendlyAuthError({ code: 'auth/popup-blocked' });
+    expect(message).toMatch(/blocked/i);
     expect(message).toMatch(/nothing was deleted/i);
-    expect(message).toMatch(/browser tab or on desktop/i);
-    expect(message).toContain('#252');
     expect(message).not.toMatch(/sign out/i);
+  });
+
+  it('maps user-mismatch to a different-account, nothing-deleted message', () => {
+    const message = friendlyAuthError({ code: 'auth/user-mismatch' });
+    expect(message).toMatch(/different account/i);
+    expect(message).toMatch(/nothing was deleted/i);
   });
 });
 

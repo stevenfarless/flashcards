@@ -43,15 +43,49 @@ export interface AuthProvider {
    */
   reauthenticate(password?: string): Promise<void>;
   /**
+   * Re-authenticates the signed-in Google account through a full-page
+   * redirect (#252). The page navigates away to Google and returns;
+   * the result arrives through checkRedirect() on the next load. Used
+   * where popups are unreliable (installed iOS PWA) or after a popup
+   * was blocked. The caller persists any state it needs across the
+   * round trip before calling this.
+   */
+  reauthenticateWithGoogleRedirect(): Promise<void>;
+  /**
+   * When the signed-in account last authenticated (ms since epoch),
+   * from the ID token's auth_time, or null when signed out or the
+   * token cannot be read. Account deletion uses this to prove the
+   * redirect re-authentication is still inside Firebase's
+   * recent-login window before deleting anything (#249, #252).
+   */
+  lastAuthTime(): Promise<number | null>;
+  /**
    * Permanently deletes the signed-in Auth user (issue #35). Firebase
    * requires a recent sign-in for this; an old session rejects with
    * auth/requires-recent-login and the caller must ask the user to sign
    * in again first. Deleting the user also signs them out.
    */
   deleteUser(): Promise<void>;
-  /** An error from a completed Google redirect, if the load followed one. */
-  checkRedirectError(): Promise<string | null>;
+  /**
+   * The outcome of a completed Google redirect, if this load followed
+   * one: a friendly error, or which operation finished (sign-in or
+   * re-authentication) and for which account.
+   */
+  checkRedirect(): Promise<RedirectOutcome>;
 }
+
+export interface RedirectOutcome {
+  /** Friendly message when the redirect failed; null otherwise. */
+  error: string | null;
+  /** Firebase error code when the redirect failed; null otherwise. */
+  errorCode: string | null;
+  /** 'signIn' | 'reauthenticate' | 'link' when a redirect completed. */
+  operationType: string | null;
+  /** Uid the completed redirect authenticated, if any. */
+  uid: string | null;
+}
+
+export const NO_REDIRECT: RedirectOutcome = { error: null, errorCode: null, operationType: null, uid: null };
 
 export function toAuthUser(user: User): AuthUser {
   return { uid: user.uid, email: user.email, providers: user.providerData.map((p) => p.providerId) };
@@ -86,7 +120,9 @@ export function friendlyAuthError(err: unknown): string {
     case 'auth/requires-recent-login':
       return 'For security, sign in again, then delete your account.';
     case 'auth/popup-blocked':
-      return 'The Google sign-in window was blocked, so your account could not be confirmed. Nothing was deleted. Try again in a browser tab or on desktop; redirect-based confirmation for the installed app is tracked in issue #252.';
+      return 'The Google confirmation window was blocked, so your account could not be confirmed. Nothing was deleted.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Google confirmation is not supported in this browser view, so your account could not be confirmed. Nothing was deleted.';
     case 'auth/user-mismatch':
       return 'That sign-in was for a different account. Nothing was deleted.';
     default:
@@ -165,18 +201,36 @@ export class FirebaseAuthProvider implements AuthProvider {
       return;
     }
     if (providers.includes('google.com')) {
-      // Popup, not redirect: a redirect would leave the deletion flow
-      // half-confirmed and lose the user's place. If the popup is
-      // blocked (common in an installed iOS PWA) or dismissed this
-      // rejects before anything is deleted, and the message directs
-      // the user to a browser tab or desktop instead of a sign-out/
-      // sign-in retry, which would hit the same blocked popup.
-      // Redirect-based re-authentication is tracked in #252.
+      // Popup where popups work. The session sends installed-iOS
+      // users straight to the redirect flow instead, and falls back
+      // to it when this popup is blocked or unavailable (#252); a
+      // dismissed popup rejects here and deletes nothing.
       const { GoogleAuthProvider, reauthenticateWithPopup } = await import('firebase/auth');
       await reauthenticateWithPopup(user, new GoogleAuthProvider());
       return;
     }
     throw new Error('Sign out, sign in again, then delete your account.');
+  }
+
+  async reauthenticateWithGoogleRedirect(): Promise<void> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { GoogleAuthProvider, reauthenticateWithRedirect } = await import('firebase/auth');
+    await reauthenticateWithRedirect(user, new GoogleAuthProvider());
+  }
+
+  async lastAuthTime(): Promise<number | null> {
+    try {
+      const auth = await this.getAuth();
+      const user = auth.currentUser;
+      if (!user) return null;
+      const result = await user.getIdTokenResult();
+      const ms = Date.parse(result.authTime);
+      return Number.isFinite(ms) ? ms : null;
+    } catch {
+      return null;
+    }
   }
 
   async deleteUser(): Promise<void> {
@@ -187,16 +241,27 @@ export class FirebaseAuthProvider implements AuthProvider {
     await deleteUser(user);
   }
 
-  async checkRedirectError(): Promise<string | null> {
-    if (this.redirectChecked) return null;
+  async checkRedirect(): Promise<RedirectOutcome> {
+    if (this.redirectChecked) return NO_REDIRECT;
     this.redirectChecked = true;
     try {
       const auth = await this.getAuth();
       const { getRedirectResult } = await import('firebase/auth');
-      await getRedirectResult(auth);
-      return null;
+      const result = await getRedirectResult(auth);
+      if (!result) return NO_REDIRECT;
+      return {
+        error: null,
+        errorCode: null,
+        operationType: result.operationType,
+        uid: result.user.uid,
+      };
     } catch (err) {
-      return friendlyAuthError(err);
+      return {
+        error: friendlyAuthError(err),
+        errorCode: (err as { code?: string })?.code ?? null,
+        operationType: null,
+        uid: null,
+      };
     }
   }
 }

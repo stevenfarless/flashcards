@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { accountDbName, isValidEmail, LEGACY_DB_NAME, passwordError } from '../src/core/accounts';
-import { friendlyAuthError, type AuthProvider, type AuthUser } from '../src/core/auth';
+import { friendlyAuthError, NO_REDIRECT, type AuthProvider, type AuthUser } from '../src/core/auth';
 import type { DeviceMetaLike, KnownAccount } from '../src/core/deviceMeta';
 import { Collection } from '../src/core/collection';
 import { IdbPersistence, MemoryPersistence, type Persistence, type StoreName } from '../src/core/db';
@@ -71,13 +71,17 @@ class FakeAuthProvider implements AuthProvider {
     this.emit();
   }
   async reauthenticate() {}
+  async reauthenticateWithGoogleRedirect() {}
+  async lastAuthTime() {
+    return null;
+  }
   async deleteUser() {
     if (!this.current) throw new Error('No account is signed in');
     this.current = null;
     this.emit();
   }
-  async checkRedirectError() {
-    return null;
+  async checkRedirect() {
+    return NO_REDIRECT;
   }
   /** Simulates signing out in another tab. */
   simulateExternalSignOut() {

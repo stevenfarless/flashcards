@@ -25,6 +25,11 @@
  *   A failure before the Auth user is deleted aborts with the account
  *   signed in and its local data intact; a failure in the last stage
  *   still ends signed-out, since the account is already gone remotely.
+ *   Google accounts re-authenticate by popup where popups work and by
+ *   redirect in the installed iOS app or when a popup is blocked
+ *   (#252): the redirect persists a pending-deletion intent (no
+ *   credentials) and, on return, deletion resumes only after the user
+ *   confirms again in the app — never silently on load.
  *
  * The module-level `col` / `syncClient` bindings are live: UI code keeps
  * importing them from here (via src/ui/state.ts) and always sees the
@@ -35,7 +40,24 @@ import { Collection } from '../core/collection';
 import { IdbPersistence, MemoryPersistence, STORES, type Persistence, type StoreName } from '../core/db';
 import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase } from '../core/accounts';
 import { deviceMeta, type DeviceMetaLike } from '../core/deviceMeta';
-import { createAuthProvider, friendlyAuthError, type AuthProvider, type AuthUser } from '../core/auth';
+import {
+  createAuthProvider,
+  friendlyAuthError,
+  NO_REDIRECT,
+  type AuthProvider,
+  type AuthUser,
+  type RedirectOutcome,
+} from '../core/auth';
+import {
+  createPendingDeletionIntent,
+  evaluatePendingDeletion,
+  isAuthRecentForIntent,
+  isAuthTimeRecent,
+  localStoragePendingDeletionStore,
+  type PendingDeletionIntent,
+  type PendingDeletionStore,
+} from '../core/pendingDeletion';
+import { isStandaloneIos } from './install';
 import { LocalSyncClient, type SyncClientLike } from '../sync/client';
 import { FirestoreSyncClient } from '../sync/firestoreTransport';
 import { isFirebaseConfigured } from '../firebase';
@@ -48,6 +70,14 @@ export interface SessionSnapshot {
   col: Collection;
   /** A sign-in error to surface on the auth screen (e.g. a failed Google redirect). */
   authError: string | null;
+  /**
+   * A redirect re-authentication for account deletion completed and
+   * is waiting for the user to confirm deletion in the app (#252).
+   * Nothing has been deleted yet; the UI must ask, never auto-delete.
+   */
+  pendingDeletion: { uid: string; email: string | null } | null;
+  /** Why a pending deletion did not resume, to show once and dismiss. */
+  deletionNotice: string | null;
 }
 
 export interface SessionDeps {
@@ -61,6 +91,12 @@ export interface SessionDeps {
   deletePersistence?: (dbName: string) => Promise<void>;
   /** Called whenever the current collection (and its sync client) changes. */
   onReplace?: (col: Collection, client: SyncClientLike) => void;
+  /** Persists the pending-deletion intent across the Google redirect (test seam; production: localStorage). */
+  pendingDeletionStore?: PendingDeletionStore;
+  /** Clock for intent creation/expiry and auth recency (test seam). */
+  now?: () => number;
+  /** True when Google re-authentication should skip the popup and redirect (test seam; production: installed iOS app). */
+  preferRedirectReauth?: () => boolean;
 }
 
 function rowsToPuts(rows: Record<StoreName, unknown[]>): Map<StoreName, Map<IDBValidKey, unknown>> {
@@ -94,6 +130,17 @@ export class AccountSession {
   private current: SessionSnapshot;
   private syncClientInstance: SyncClientLike;
   private initDone = false;
+  private pendingStore: PendingDeletionStore;
+  private nowFn: () => number;
+  private preferRedirectReauth: () => boolean;
+  /** Intent awaiting the user's in-app confirmation after a redirect return. */
+  private pendingResume: {
+    intent: PendingDeletionIntent;
+    email: string | null;
+    /** Firebase reported this load's redirect re-authenticated the account. */
+    redirectReauthenticated: boolean;
+  } | null = null;
+  private deletionNoticeState: string | null = null;
   /** Serialises transitions so a listener event can never interleave with an explicit sign-in/out. */
   private transition: Promise<void> = Promise.resolve();
 
@@ -104,8 +151,18 @@ export class AccountSession {
     this.syncClientFactory = deps.createSyncClient;
     this.deletePersistence = deps.deletePersistence ?? deleteIndexedDatabase;
     this.onReplace = deps.onReplace;
+    this.pendingStore = deps.pendingDeletionStore ?? localStoragePendingDeletionStore();
+    this.nowFn = deps.now ?? (() => Date.now());
+    this.preferRedirectReauth = deps.preferRedirectReauth ?? isStandaloneIos;
     const placeholder = new Collection(new MemoryPersistence());
-    this.current = { status: 'loading', user: null, col: placeholder, authError: null };
+    this.current = {
+      status: 'loading',
+      user: null,
+      col: placeholder,
+      authError: null,
+      pendingDeletion: null,
+      deletionNotice: null,
+    };
     this.syncClientInstance = new LocalSyncClient();
   }
 
@@ -147,8 +204,39 @@ export class AccountSession {
     for (const l of this.listeners) l();
   }
 
-  private replace(snapshot: SessionSnapshot): void {
-    this.current = snapshot;
+  /** Re-publishes the snapshot after pending-deletion state changed. */
+  private refreshSnapshot(): void {
+    this.current = {
+      ...this.current,
+      pendingDeletion: this.pendingResume
+        ? { uid: this.pendingResume.intent.uid, email: this.pendingResume.email }
+        : null,
+      deletionNotice: this.deletionNoticeState,
+    };
+    this.emit();
+  }
+
+  /** Drops any stored intent and any waiting confirmation. Deletes nothing. */
+  private clearPendingDeletion(): void {
+    this.pendingStore.clear();
+    this.pendingResume = null;
+  }
+
+  /** An intent belongs to one account; another account signing in abandons it. */
+  private clearPendingDeletionForOther(uid: string | null): void {
+    const intent = this.pendingStore.load();
+    if (intent && intent.uid !== uid) this.clearPendingDeletion();
+    if (this.pendingResume && this.pendingResume.intent.uid !== uid) this.pendingResume = null;
+  }
+
+  private replace(snapshot: Omit<SessionSnapshot, 'pendingDeletion' | 'deletionNotice'>): void {
+    this.current = {
+      ...snapshot,
+      pendingDeletion: this.pendingResume
+        ? { uid: this.pendingResume.intent.uid, email: this.pendingResume.email }
+        : null,
+      deletionNotice: this.deletionNoticeState,
+    };
     // A signed-in account with Firebase configured syncs through Firestore
     // (issue #34), the only sync transport. Every other session — guest,
     // local-only, signed-out placeholder — gets the local-only client,
@@ -180,33 +268,49 @@ export class AccountSession {
       await this.runTransition(() => this.openLocalInner());
       return;
     }
-    let redirectError: string | null = null;
+    let redirect: RedirectOutcome = NO_REDIRECT;
     try {
-      redirectError = await provider.checkRedirectError();
+      redirect = await provider.checkRedirect();
     } catch {
-      redirectError = null;
+      redirect = NO_REDIRECT;
     }
+    let redirectError = redirect.error;
     let user: AuthUser | null = null;
     try {
       user = await provider.ready();
     } catch (err) {
       redirectError = friendlyAuthError(err);
     }
+    // A stored deletion intent explains a redirect error in deletion
+    // terms (the notice below); showing the bare sign-in error on the
+    // auth screen as well would say the same thing twice.
+    const hasIntent = this.pendingStore.load() !== null;
     if (user) {
       await this.runTransition(() => this.openAccountInner(user));
     } else {
       await this.runTransition(async () => {
         await this.teardownCurrent();
         const placeholder = await this.freshPlaceholder();
-        this.replace({ status: 'signed-out', user: null, col: placeholder, authError: redirectError });
+        this.replace({
+          status: 'signed-out',
+          user: null,
+          col: placeholder,
+          authError: hasIntent ? null : redirectError,
+        });
       });
     }
+    // If this load is the return from a deletion re-authentication
+    // redirect, decide whether deletion may resume. This only ever
+    // arms the in-app confirmation prompt or explains why not; it
+    // deletes nothing (#252).
+    if (hasIntent) await this.evaluatePendingDeletionOnReturn(redirect, user);
     provider.onAuthStateChanged((u) => void this.handleAuthChange(u));
   }
 
   async signInWithEmail(email: string, password: string): Promise<AuthUser> {
     const provider = this.requireProvider();
     const user = await provider.signInWithEmail(email.trim(), password);
+    this.clearPendingDeletionForOther(user.uid);
     await this.runTransition(() => this.openAccountInner(user));
     return user;
   }
@@ -214,6 +318,7 @@ export class AccountSession {
   async signUpWithEmail(email: string, password: string): Promise<AuthUser> {
     const provider = this.requireProvider();
     const user = await provider.signUpWithEmail(email.trim(), password);
+    this.clearPendingDeletionForOther(user.uid);
     await this.runTransition(() => this.openAccountInner(user));
     return user;
   }
@@ -224,6 +329,9 @@ export class AccountSession {
   }
 
   async signOut(): Promise<void> {
+    // Signing out abandons any pending deletion: a later sign-in,
+    // even as the same account, must not resurrect the prompt.
+    this.clearPendingDeletion();
     await this.runTransition(async () => {
       if (this.current.status !== 'signed-in') return;
       const provider = this.authProvider;
@@ -250,7 +358,13 @@ export class AccountSession {
    *    a stale session or a wrong password aborts with nothing touched
    *    — sync still running, subtree and local data intact — and the
    *    user can retry in place. Password accounts pass the password
-   *    they just typed; Google accounts re-authenticate with Google.
+   *    they just typed; Google accounts re-authenticate with Google —
+   *    by popup where popups work, and by redirect in the installed
+   *    iOS app or when a popup is blocked or unavailable (#252). The
+   *    redirect path returns { redirecting: true } with nothing
+   *    deleted: a pending-deletion intent is persisted first, and on
+   *    return the user confirms once more in the app before
+   *    resumePendingDeletion() runs stages 1-3.
    * 1. Stop sync, then delete the user's Firestore subtree (all nine
    *    collections). A failure here aborts with the Auth user still
    *    present and the local database intact, and sync is restarted
@@ -266,19 +380,201 @@ export class AccountSession {
    *    unreachable, keyed as it is by the deleted account's UID, and
    *    the error is reported so the user knows.
    *
-   * Returns the number of Firestore documents deleted. Never deletes
-   * the legacy local-only database or any other account's data.
+   * Returns the number of Firestore documents deleted, or
+   * { deletedDocs: 0, redirecting: true } when Google confirmation
+   * continues by redirect and nothing has been deleted yet. Never
+   * deletes the legacy local-only database or any other account's data.
    */
-  async deleteAccount(password?: string): Promise<{ deletedDocs: number }> {
+  async deleteAccount(password?: string): Promise<{ deletedDocs: number; redirecting?: boolean }> {
     const user = this.current.user;
     if (this.current.status !== 'signed-in' || !user) {
       throw new Error('No account is signed in');
+    }
+    // A fresh attempt supersedes any earlier pending intent.
+    this.clearPendingDeletion();
+    const providers = user.providers ?? [];
+    const googleOnly = providers.includes('google.com') && !providers.includes('password');
+    if (googleOnly && this.preferRedirectReauth()) {
+      // Installed iOS app: popups are unreliable there, so confirm
+      // with Google by redirect, as sign-in already does (#252).
+      return this.startRedirectDeletion(user);
     }
     // Stage 0 (#249): prove a recent sign-in before any destructive
     // step. Outside the transition below on purpose: a failure here
     // must not stop sync or touch the subtree, so the account is left
     // exactly as it was and the user can retry immediately.
-    await this.requireProvider().reauthenticate(password);
+    try {
+      await this.requireProvider().reauthenticate(password);
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        // These codes only come from the Google popup path, so this
+        // is safe even when the snapshot's provider list is unknown.
+        // The popup could not open at all; the user already asked to
+        // delete and to confirm with Google, so continue that same
+        // confirmation by redirect. A dismissed popup
+        // (auth/popup-closed-by-user) is a cancellation and does not
+        // fall through to here.
+        return this.startRedirectDeletion(user);
+      }
+      throw e;
+    }
+    return this.deleteAccountAfterReauth(user);
+  }
+
+  /**
+   * Persists the pending-deletion intent, then leaves for Google.
+   * The intent (uid and timestamps only, no credentials) is what the
+   * return load checks before offering to resume; if it cannot be
+   * persisted the redirect would be a dead end, so fail here instead,
+   * with nothing deleted.
+   */
+  private async startRedirectDeletion(user: AuthUser): Promise<{ deletedDocs: number; redirecting: true }> {
+    const intent = createPendingDeletionIntent(user.uid, this.nowFn());
+    this.pendingStore.save(intent);
+    const saved = this.pendingStore.load();
+    if (!saved || saved.uid !== intent.uid || saved.createdAt !== intent.createdAt) {
+      this.pendingStore.clear();
+      throw new Error(
+        'This browser would not save the pending deletion, so Google confirmation cannot continue here. Nothing was deleted. Try again in a browser tab or on desktop.',
+      );
+    }
+    try {
+      await this.requireProvider().reauthenticateWithGoogleRedirect();
+    } catch (e) {
+      this.pendingStore.clear();
+      throw e;
+    }
+    return { deletedDocs: 0, redirecting: true };
+  }
+
+  /**
+   * Decides, on the load that follows a redirect, whether a stored
+   * deletion intent may resume. Arms the confirmation prompt only
+   * for the same account, unexpired, with a recent authentication;
+   * every other outcome clears the intent and leaves a notice.
+   * Deletes nothing either way.
+   */
+  private async evaluatePendingDeletionOnReturn(redirect: RedirectOutcome, user: AuthUser | null): Promise<void> {
+    const intent = this.pendingStore.load();
+    if (!intent) return;
+    let authTimeMs: number | null = null;
+    if (user && user.uid === intent.uid) {
+      authTimeMs = await this.requireProvider()
+        .lastAuthTime()
+        .catch(() => null);
+    }
+    const outcome = evaluatePendingDeletion({
+      intent,
+      uid: user?.uid ?? null,
+      authTimeMs,
+      redirectReauthenticated:
+        redirect.operationType === 'reauthenticate' && redirect.uid === intent.uid,
+      redirectError: redirect.error,
+      now: this.nowFn(),
+    });
+    switch (outcome.kind) {
+      case 'resume':
+        this.pendingResume = {
+          intent: outcome.intent,
+          email: user?.email ?? null,
+          redirectReauthenticated: outcome.redirectReauthenticated,
+        };
+        break;
+      case 'expired':
+        this.clearPendingDeletion();
+        this.deletionNoticeState =
+          'Your account was not deleted: the Google confirmation took too long and expired. Nothing was deleted. Start again from Settings if you still want to delete your account.';
+        break;
+      case 'wrong-account':
+        this.clearPendingDeletion();
+        this.deletionNoticeState = user
+          ? 'Your account was not deleted: a different account is signed in now. Nothing was deleted.'
+          : 'Your account was not deleted: no account is signed in now. Nothing was deleted.';
+        break;
+      case 'redirect-error':
+        this.clearPendingDeletion();
+        this.deletionNoticeState = /nothing was deleted/i.test(outcome.error)
+          ? `Your account was not deleted. ${outcome.error}`
+          : `Your account was not deleted: ${outcome.error} Nothing was deleted.`;
+        break;
+      case 'stale-auth':
+        this.clearPendingDeletion();
+        this.deletionNoticeState =
+          'Your account was not deleted: the Google confirmation is no longer recent enough. Nothing was deleted. Start again from Settings if you still want to delete your account.';
+        break;
+      case 'not-confirmed':
+        this.clearPendingDeletion();
+        this.deletionNoticeState =
+          'Your account was not deleted: Google confirmation was not completed. Nothing was deleted.';
+        break;
+      case 'none':
+        break;
+    }
+    this.refreshSnapshot();
+  }
+
+  /**
+   * Runs the deletion the user just confirmed in the app after a
+   * redirect re-authentication (#252). Recency is re-checked at this
+   * moment, not just on return: a user who sat at the prompt past
+   * Firebase's recent-login window is asked to start again, with
+   * nothing deleted, rather than discovering it after the subtree
+   * is gone (#249).
+   */
+  async resumePendingDeletion(): Promise<{ deletedDocs: number }> {
+    const pending = this.pendingResume;
+    if (!pending) throw new Error('No account deletion is waiting for confirmation');
+    const user = this.current.user;
+    const stored = this.pendingStore.load();
+    const fail = (message: string): never => {
+      this.clearPendingDeletion();
+      this.refreshSnapshot();
+      throw new Error(message);
+    };
+    if (this.current.status !== 'signed-in' || !user || user.uid !== pending.intent.uid) {
+      fail('Your account was not deleted: a different account is signed in now. Nothing was deleted.');
+    }
+    if (!stored || stored.uid !== pending.intent.uid || stored.createdAt !== pending.intent.createdAt) {
+      fail('Your account was not deleted: the pending deletion is no longer saved. Nothing was deleted. Start again from Settings.');
+    }
+    if (this.nowFn() > pending.intent.expiresAt) {
+      fail('Your account was not deleted: the Google confirmation expired. Nothing was deleted. Start again from Settings.');
+    }
+    const authTimeMs = await this.requireProvider()
+      .lastAuthTime()
+      .catch(() => null);
+    const recent = pending.redirectReauthenticated
+      ? isAuthTimeRecent(authTimeMs, this.nowFn())
+      : isAuthRecentForIntent(pending.intent, authTimeMs, this.nowFn());
+    if (!recent) {
+      fail(
+        'Your account was not deleted: the Google confirmation is no longer recent enough. Nothing was deleted. Start again from Settings.',
+      );
+    }
+    return this.deleteAccountAfterReauth(user!);
+  }
+
+  /** Cancels a deletion waiting for in-app confirmation. Deletes nothing. */
+  cancelPendingDeletion(): void {
+    this.clearPendingDeletion();
+    this.refreshSnapshot();
+  }
+
+  /** Dismisses the notice explaining why a pending deletion did not resume. */
+  clearDeletionNotice(): void {
+    this.deletionNoticeState = null;
+    this.refreshSnapshot();
+  }
+
+  /**
+   * Stages 1-3 of account deletion, after stage 0 re-authentication
+   * has succeeded (popup, password, or a confirmed redirect resume).
+   */
+  private async deleteAccountAfterReauth(user: AuthUser): Promise<{ deletedDocs: number }> {
+    // The intent has done its job once deletion starts; a failure or
+    // a crash from here must not resurrect the prompt on next load.
+    this.clearPendingDeletion();
     const dbName = await accountDbName(user.uid);
     let deletedDocs = 0;
     // Phase 1 (remote): subtree, then Auth user. Any failure restores
@@ -354,6 +650,9 @@ export class AccountSession {
   }
 
   private async handleAuthChange(user: AuthUser | null): Promise<void> {
+    // Signed out or switched account elsewhere: a pending deletion
+    // for the previous account must not follow into this session.
+    this.clearPendingDeletionForOther(user?.uid ?? null);
     await this.runTransition(async () => {
       if (user) {
         await this.openAccountInner(user);

@@ -86,7 +86,7 @@ export function friendlyAuthError(err: unknown): string {
     case 'auth/requires-recent-login':
       return 'For security, sign in again, then delete your account.';
     case 'auth/popup-blocked':
-      return 'The sign-in window was blocked. Allow popups for this site, or sign out, sign in again, then delete your account.';
+      return 'The Google sign-in window was blocked, so your account could not be confirmed. Nothing was deleted. Try again in a browser tab or on desktop; redirect-based confirmation for the installed app is tracked in issue #252.';
     case 'auth/user-mismatch':
       return 'That sign-in was for a different account. Nothing was deleted.';
     default:
@@ -167,8 +167,11 @@ export class FirebaseAuthProvider implements AuthProvider {
     if (providers.includes('google.com')) {
       // Popup, not redirect: a redirect would leave the deletion flow
       // half-confirmed and lose the user's place. If the popup is
-      // blocked or dismissed this rejects before anything is deleted,
-      // and the message tells the user the sign-out/sign-in retry path.
+      // blocked (common in an installed iOS PWA) or dismissed this
+      // rejects before anything is deleted, and the message directs
+      // the user to a browser tab or desktop instead of a sign-out/
+      // sign-in retry, which would hit the same blocked popup.
+      // Redirect-based re-authentication is tracked in #252.
       const { GoogleAuthProvider, reauthenticateWithPopup } = await import('firebase/auth');
       await reauthenticateWithPopup(user, new GoogleAuthProvider());
       return;

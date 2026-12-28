@@ -508,6 +508,14 @@ describe('friendlyAuthError', () => {
   it('maps requires-recent-login to a re-sign-in prompt', () => {
     expect(friendlyAuthError({ code: 'auth/requires-recent-login' })).toMatch(/sign in again/i);
   });
+
+  it('maps popup-blocked to browser-tab guidance, not a sign-out retry loop', () => {
+    const message = friendlyAuthError({ code: 'auth/popup-blocked' });
+    expect(message).toMatch(/nothing was deleted/i);
+    expect(message).toMatch(/browser tab or on desktop/i);
+    expect(message).toContain('#252');
+    expect(message).not.toMatch(/sign out/i);
+  });
 });
 
 describe('deleteIndexedDatabase naming', () => {

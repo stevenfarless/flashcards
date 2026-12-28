@@ -10,13 +10,13 @@ below is checked. Nothing in this document should be read as a claim
 that the public release is signed off.
 
 Last audited against the repository and issue history on 2026-12-28,
-at main `273155a` (PR #251 merged; CI and Pages green, live site
+at main `f0d0088` (PR #256 merged; CI and Pages green, live site
 HTTP 200).
 
 ## Already verified
 
 - [x] **CI and Pages deploy green on main.** The CI workflow and the
-  "Deploy to GitHub Pages" workflow both succeeded on `273155a`, and
+  "Deploy to GitHub Pages" workflow both succeeded on `f0d0088`, and
   the live site at https://stevenfarless.github.io/flashcards/ returns
   HTTP 200.
 - [x] **Live fresh-user acceptance legs (#47).** Verified 2026-12-28
@@ -51,9 +51,9 @@ HTTP 200).
 - [x] **Sync and account live verification (#34, #35).** The
   two-session sync, offline reconnection, rules isolation, and
   in-app account deletion legs above are the live verification those
-  issues waited on. Both issues stay open for the specific items
-  below (rules deployment, Google sign-in, duplicate cleanup), not
-  for the transport or deletion flows themselves.
+  issues waited on. Both issues are closed (#34 on 2026-12-28,
+  #35 on 2026-12-28 after the rules deployment below). Google
+  sign-in live verification remains owed; see below.
 - [x] **Retire Cloudflare sync (#38).** The upstream Cloudflare
   Worker, D1 deck-content database, Durable Object sync store,
   `httpTransport`, Worker marker, and server-content path are
@@ -89,8 +89,8 @@ HTTP 200).
     degradation ([firebase-sync.md](firebase-sync.md),
     "Registration pause").
   - Payload-shape validation in `firestore.rules` was added by
-    PR #234, with emulator rules tests. Deploying those rules to the
-    live project is still owed; see below.
+    PR #234, with emulator rules tests, and those rules are now
+    deployed to the live project; see below.
 - [x] **Import limits implemented.** Covered by
   `src/importers/limits.ts` as above.
 - [x] **Export implemented, automated format checks passing.**
@@ -124,22 +124,27 @@ HTTP 200).
   output was not verified (headless Chromium has no voices); see
   below.
 
+- [x] **Payload-bound Firestore rules deployed live (#35).** The
+  rules from main were published to `flashcards-ab977` on 2026-12-28
+  and verified live with a throwaway account (deleted after): a
+  normal record write passed (200), an oversized identity string
+  (200 chars) was denied (403) where the previous rules had accepted
+  it, anonymous read was denied (403), and owner read passed (200).
+  The previous rules version remains in console version history as
+  the rollback point. Evidence recorded on #35, now closed.
+- [x] **Duplicate Default deck/config documents dispositioned
+  (#250).** PR #248 stopped new duplicates from being minted per
+  device. For accounts that already accumulated inert duplicates
+  server-side, the owner decided on 2026-12-28 to leave them rather
+  than risk destructive convergence code on pre-release accounts;
+  #250 closed as wontfix, to reopen if a real user reports visible
+  duplicate Default decks.
+
 ## Blocked or owed
 
 Each item stays unchecked until its "done" condition is met and
 recorded on the linked issue.
 
-- [ ] **Deploy the in-repo Firestore rules to the live project
-  (#35).** The payload-shape bounds from PR #234 exist in-repo only:
-  on 2026-12-28, oversized identity strings (200-500 chars) were
-  accepted by the live rules, so the bounds are not in effect.
-  Done looks like: `firebase deploy --only firestore:rules
-  --project flashcards-ab977` run after confirming the owning
-  account, the deployed rules confirmed in effect (oversized writes
-  denied live), and the deployment recorded on #35; console version
-  history is the rollback. Unblocked by: Firebase CLI authentication
-  for the owning account — there is no Firebase CLI auth in the
-  development VM, so this cannot be run from there.
 - [ ] **Real-iPhone acceptance (#39).** Done looks like: the iOS PWA
   checks in #39 (install/startup image, airplane-mode study,
   kill/relaunch, storage persistence, update prompt) performed on a
@@ -165,17 +170,6 @@ recorded on the linked issue.
   to end via redirect re-authentication on a real iPhone, with the
   half-deleted state still impossible. Unblocked by: a Google
   account test pass on a real iPhone.
-- [ ] **Duplicate Default deck/config cleanup (#250).** PR #248
-  stopped new duplicate Default deck/config documents from being
-  minted per device, but accounts that already accumulated
-  duplicates server-side keep them; devices converge and the orphans
-  are inert. Done looks like: an account with multiple Default
-  deck/config documents converges to one of each on every device
-  with no deck settings or reviews lost, or the owner explicitly
-  accepts inert orphans and #250 closes as wontfix. Unblocked by: an
-  explicit cleanup policy and owner acceptance, since deleting
-  server documents other devices may still reference is a
-  destructive sync decision.
 - [ ] **Audible sound confirmation (Anki Desktop).** Backend and GUI
   import are verified (Anki 26.11, 2026-12-25 and 2026-12-26; see
   [export-round-trip.md](export-round-trip.md)): both formats import

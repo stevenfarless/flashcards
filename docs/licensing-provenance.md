@@ -12,6 +12,17 @@ This document records the file-level provenance comparison used to distinguish r
 - Retained upstream material remains subject to its MIT license and notice requirements. The combined project is distributed under GPL-3.0-only; the MIT license is compatible with that distribution.
 - Third-party packages and separately sourced implementations retain their own licenses. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and the [licenses directory](../licenses/).
 
+## Fork origin and independence
+
+Flashcards began as a fork of
+[mlynchdev/anki-flashcards-web](https://github.com/mlynchdev/anki-flashcards-web)
+and is now an independent product, developed on its own roadmap and
+released on its own schedule. That independence does not change the
+license position recorded here: the upstream MIT copyright and permission
+notice is retained in [LICENSE-MIT](../LICENSE-MIT) for retained upstream
+portions, and this project's original contributions are GPL-3.0-only
+under the root [LICENSE](../LICENSE).
+
 ## Comparison method and reference points
 
 The comparison uses Git tree blob identifiers, which identify exact file contents.

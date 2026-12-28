@@ -10,6 +10,14 @@ Live at **https://stevenfarless.github.io/flashcards/**.
 Anki is a trademark of Ankitects Pty Ltd. This is an independent project and
 is not affiliated with or endorsed by Ankitects.
 
+Flashcards began as a fork of
+[mlynchdev/anki-flashcards-web](https://github.com/mlynchdev/anki-flashcards-web).
+It is now an independent product, developed on its own roadmap and released
+on its own schedule. The upstream project's MIT license notice is retained
+in [LICENSE-MIT](LICENSE-MIT) for the portions that originated there; this
+project's original contributions are licensed under the GNU General Public
+License v3.0 only (GPL-3.0-only). See [License](#license) below.
+
 ## Screenshots
 
 | Decks | Study |
@@ -226,14 +234,14 @@ src/core/       data model, FSRS + SM-2 scheduler, search parser, collection sto
 src/importers/  apkg/colpkg, card store .db, CSV, JSON backup
 src/exporters/  apkg/colpkg export
 src/sync/       Firestore sync transport, plus the upstream worker client
-worker/         Cloudflare Worker from upstream (not deployed by this fork; slated for removal)
+worker/         Cloudflare Worker from upstream (not deployed by this project; slated for removal)
 src/ui/         screens (Preact)
 tests/          unit tests
 ```
 
 ## Deployment
 
-This fork deploys to GitHub Pages. Two workflows run on every push to `main`:
+This project deploys to GitHub Pages. Two workflows run on every push to `main`:
 
 - `CI` (`.github/workflows/ci.yml`): install, production dependency audit, license check,
   typecheck, tests, production build, and the Firestore security-rules tests against an
@@ -249,7 +257,7 @@ from static hosting with no backend. Sync between devices is live for signed-in 
 Sync above.
 
 The `worker/` directory still holds the upstream Cloudflare Worker (Access JWT check, D1
-content API, UserState Durable Object). This fork does not deploy it. It is slated for removal
+content API, UserState Durable Object). This project does not deploy it. It is slated for removal
 now that Firebase sync is live.
 
 ## Project planning

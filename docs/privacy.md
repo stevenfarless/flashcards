@@ -7,6 +7,8 @@ code in this repository. A self-hosted copy is run by whoever deploys it,
 with their own hosting and, if they enable it, their own Firebase project;
 see [self-hosting](self-hosting.md).
 
+Effective December 28, 2026.
+
 ## The short version
 
 - You can use the app without an account. Signed out, your collection is
@@ -149,6 +151,17 @@ Synced data otherwise stays in Firestore until you delete the account or
 delete the underlying decks, notes, and cards (deletions sync as
 tombstone records so other devices converge; see
 [firebase-sync.md](firebase-sync.md)).
+
+## Contact
+
+Questions about this page or how the app handles data: if you have a
+GitHub account, please
+[open an issue](https://github.com/stevenfarless/flashcards/issues) in
+the repository, where the answer stays visible for the next person with
+the same question. For anything involving your own account or data, or
+if you do not use GitHub, email
+[matter-ember-water@duck.com](mailto:matter-ember-water@duck.com)
+instead, so account details stay private.
 
 ## Changes to this page
 

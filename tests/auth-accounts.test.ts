@@ -6,8 +6,8 @@ import type { DeviceMetaLike, KnownAccount } from '../src/core/deviceMeta';
 import { Collection } from '../src/core/collection';
 import { IdbPersistence, MemoryPersistence, type Persistence, type StoreName } from '../src/core/db';
 import { AccountSession } from '../src/ui/session';
-import { SyncClient } from '../src/sync/client';
-import type { SyncResponse } from '../src/sync/protocol';
+import { FirestoreSyncClient } from '../src/sync/firestoreTransport';
+import type { FirestoreBackend } from '../src/sync/firestoreBackend';
 import { NT_BASIC } from '../src/core/notetypes';
 
 /** In-memory stand-in for the device-level meta store. */
@@ -358,6 +358,10 @@ describe('AccountSession', () => {
     await session.init();
     expect(session.status).toBe('local');
     expect(session.authConfigured).toBe(false);
+    // Guest/local sessions get the local-only client, never a network
+    // transport (#38).
+    expect(session.syncClient.kind).toBe('local');
+    expect(session.syncClient.status.state).toBe('disabled');
     await addDeckWithNote(session.col, 'Local-deck');
     await session.showAuthScreen();
     expect(session.status).toBe('local');
@@ -365,7 +369,7 @@ describe('AccountSession', () => {
   });
 });
 
-describe('SyncClient.stop', () => {
+describe('FirestoreSyncClient.stop', () => {
   it('discards an in-flight sync instead of applying it after sign-out', async () => {
     const col = new Collection(new MemoryPersistence());
     await col.load();
@@ -374,17 +378,23 @@ describe('SyncClient.stop', () => {
 
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const transport = async (): Promise<SyncResponse> => {
-      await gate;
-      return { cursor: 99, rows: [], more: false, accepted: 1 };
-    };
-    const client = new SyncClient(col, transport);
+    // The backend factory is gated, so the run is still in flight when
+    // stop() lands; the backend itself is never reached.
+    const client = new FirestoreSyncClient(col, 'user-1', {
+      backend: async () => {
+        await gate;
+        return {} as FirestoreBackend;
+      },
+    });
     const running = client.sync();
     client.stop();
     release();
     await running;
-    // The ack never landed: the journal is intact and nothing was applied.
+    // Nothing was pushed or acked: the journal is intact.
     expect(col.syncJournal.size).toBeGreaterThan(0);
+    expect(client.status.state).toBe('disabled');
+    // A stopped client never starts another run.
+    await client.sync();
     expect(client.status.state).toBe('disabled');
   });
 });

@@ -56,7 +56,7 @@ async function start() {
   session.onChange(() => {
     attachFlushErrorHandler();
     stopServerSync();
-    if (session.status === 'local' || session.status === 'signed-in') void startServerSync();
+    if (session.status === 'signed-in') void startServerSync();
   });
   // Flush pending writes when the page is hidden (e.g. app switched on iOS).
   // Failures are reported via onFlushError above; swallow the rejection so
@@ -69,7 +69,7 @@ async function start() {
   // pressure. Safari's seven-day inactivity cleanup is a separate policy;
   // iPhone users should install and use the Home Screen web app.
   void refreshStorageStatus();
-  if (session.status === 'local' || session.status === 'signed-in') void startServerSync();
+  if (session.status === 'signed-in') void startServerSync();
 }
 
 // Capture the install prompt before it can fire and be lost (#39).

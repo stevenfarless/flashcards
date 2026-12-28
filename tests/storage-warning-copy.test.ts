@@ -48,7 +48,7 @@ describe('storage warning copy (#108)', () => {
 
   it('keeps the factual Settings rows without the warning', () => {
     // Sync row: still states the local-only sync state.
-    expect(settings).toContain('Served without the sync API (static hosting or local dev).');
+    expect(settings).toContain('Sign in to sync between devices. Signed out, your cards stay on this device.');
     expect(settings).toContain('Local only');
     // Storage row: still reports usage, and the granted case still says so.
     expect(settings).toContain('Storage used');

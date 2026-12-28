@@ -15,6 +15,7 @@ import {
 import type { CountedThrough } from '../src/sync/firestoreState';
 import { mergeNoteFields } from '../src/core/noteMerge';
 import { startServerSync, stopServerSync } from '../src/ui/sync';
+import { LocalSyncClient, type SyncClientLike } from '../src/sync/client';
 
 const NOW = new Date(2026, 9, 29, 12, 0, 0).getTime();
 const MIN = 60_000;
@@ -1098,40 +1099,82 @@ describe('startServerSync generation guard', () => {
   afterEach(() => {
     stopServerSync();
     vi.useRealTimers();
+    delete (globalThis as { window?: unknown }).window;
+    delete (globalThis as { document?: unknown }).document;
   });
 
-  it('a stop followed by a second start inside one identity round-trip registers one interval', async () => {
-    vi.useFakeTimers();
-    // jsdom-free node test env: stub the window/document surface sync.ts uses.
+  function stubDom() {
     const listeners = new Map<string, Set<() => void>>();
+    const add = (type: string, fn: () => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(fn);
+    };
+    const remove = (type: string, fn: () => void) => listeners.get(type)?.delete(fn);
     (globalThis as unknown as { window: unknown }).window = {
-      addEventListener: vi.fn((type: string, fn: () => void) => {
-        if (!listeners.has(type)) listeners.set(type, new Set());
-        listeners.get(type)!.add(fn);
-      }),
-      removeEventListener: vi.fn(),
+      addEventListener: vi.fn(add),
+      removeEventListener: vi.fn(remove),
     };
     (globalThis as unknown as { document: unknown }).document = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      querySelector: () => null,
+      addEventListener: vi.fn(add),
+      removeEventListener: vi.fn(remove),
       visibilityState: 'visible',
     };
-    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
-    let resolveFirst: ((value: { email: string }) => void) | undefined;
-    let calls = 0;
-    const identity = () => {
-      calls++;
-      if (calls === 1) return new Promise<{ email: string }>((resolve) => (resolveFirst = resolve));
-      return Promise.resolve({ email: 'user@example.com' });
+    return listeners;
+  }
+
+  it('a stop followed by a second start inside one in-flight first sync registers one live set of timers/listeners', async () => {
+    vi.useFakeTimers();
+    const listeners = stubDom();
+    const col = new Collection(new MemoryPersistence());
+    await col.load();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let syncCalls = 0;
+    const client: SyncClientLike = {
+      kind: 'firestore',
+      status: { state: 'disabled' },
+      onChange: () => () => {},
+      sync: async () => {
+        syncCalls++;
+        await gate;
+      },
+      stop: () => {},
+      pendingCount: () => 0,
+      markPending: () => {},
     };
-    const first = startServerSync(identity);
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    const first = startServerSync(client, col);
     stopServerSync();
-    const second = startServerSync(identity);
-    resolveFirst!({ email: 'user@example.com' });
+    const second = startServerSync(client, col);
+    // Two registrations happened, but the first was torn down: exactly
+    // one live interval and one live listener per event remain.
+    expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(listeners.get('online')?.size).toBe(1);
+    expect(listeners.get('pagehide')?.size).toBe(1);
+    expect(listeners.get('visibilitychange')?.size).toBe(1);
+    release();
     await first;
     await second;
-    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(syncCalls).toBe(2);
+    stopServerSync();
+    expect(listeners.get('online')?.size).toBe(0);
+    expect(listeners.get('pagehide')?.size).toBe(0);
+    expect(listeners.get('visibilitychange')?.size).toBe(0);
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+  });
+
+  it('registers nothing for a local-only client (guest session)', async () => {
+    vi.useFakeTimers();
+    const listeners = stubDom();
+    const col = new Collection(new MemoryPersistence());
+    await col.load();
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    await startServerSync(new LocalSyncClient(), col);
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
     setIntervalSpy.mockRestore();
   });
 });

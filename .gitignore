@@ -7,8 +7,6 @@ cards/
 # Tooling
 node_modules/
 dist/
-.wrangler/
-.dev.vars
 .env*
 .DS_Store
 

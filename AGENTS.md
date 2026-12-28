@@ -75,7 +75,7 @@ These constraints apply unless the user explicitly changes them:
 - Do not add required API keys, paid services, mandatory accounts, ads, telemetry, or tracking without explicit user authorization.
 - Do not introduce a backend, hosting provider, or subscription dependency when the existing static GitHub Pages architecture can meet the requirement.
 - Preserve the current GitHub Pages project base path `/flashcards/` unless the deployment target is intentionally changed. Check Vite and workflow configuration together when changing deployment paths.
-- The `worker/` directory contains retained upstream Cloudflare Worker code and is not deployed by this fork. Do not assume it is part of the live architecture or revive it without a deliberate, documented decision.
+- Firestore is the only sync transport. The upstream Cloudflare Worker, D1 deck-content database, and Durable Object sync store were removed in #38 and were never deployed by this fork; deck content arrives by import or local creation. Do not revive a server sync or deck-content path without a deliberate, documented decision.
 - Do not claim AnkiWeb synchronization, media synchronization, or feature parity for capabilities listed as unimplemented in `README.md`.
 
 If a proposed change conflicts with one of these constraints, explain the conflict and do not implement it without explicit authorization.

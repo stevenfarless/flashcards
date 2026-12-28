@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
+import type { Collection } from '../core/collection';
+import type { SyncClientLike, SyncStatus } from '../sync/client';
 import { col, session, syncClient } from './session';
-import { toast } from './state';
-import { AuthRequiredError, loadServerContent, serverIdentity, type SyncStatus } from '../sync/client';
 
 /**
  * The current account's sync client. A live binding owned by the account
@@ -29,20 +29,21 @@ export function useSyncStatus(): SyncStatus {
 
 let started = false;
 /**
- * Generation counter for startServerSync (issue #34 follow-up to the #106
- * re-review). `started` alone cannot close the stop-start-stop race: a
- * start whose serverIdentity() round-trip is still in flight, followed by
- * a stop and a second start, would see `started === true` (set by the
- * second start) after its own await and register a second set of timers
- * and listeners against the new session — leaking a 60s interval plus
- * duplicate listeners. Every start claims a fresh generation before the
- * await and validates it after; a stop bumps the generation, so a
- * superseded start returns without registering anything.
+ * Generation counter for startServerSync. Every start claims a fresh
+ * generation and every stop bumps it, so a start superseded by a
+ * stop/start pair (rapid sign-out/sign-in) cannot leave a second set
+ * of timers and listeners registered against the new session: the
+ * superseded start's first sync may still be in flight, but its
+ * registration was already torn down by the stop, and it registers
+ * nothing further when it resumes.
  */
 let syncGeneration = 0;
 let interval: ReturnType<typeof setInterval> | undefined;
 let offCol: (() => void) | undefined;
 let pushScheduler: PushScheduler | undefined;
+let onOnline: (() => void) | undefined;
+let onVisibility: (() => void) | undefined;
+let onPageHide: (() => void) | undefined;
 
 /**
  * How soon a local change is pushed (#245). The old schedule was a
@@ -101,99 +102,72 @@ export function createPushScheduler(
   };
 }
 
-const onOnline = () => void syncClient.sync();
-const onVisibility = () => {
-  if (document.visibilityState === 'visible') {
-    void syncClient.sync();
-  } else {
-    // Hiding is the last reliable chance to push before the OS may
-    // freeze or kill the page (#245): attempt the waiting push now
-    // instead of leaving it to a debounce timer that may never fire.
-    // Best effort — the outbox is durable, so anything that does not
-    // land still syncs on the next launch.
-    pushScheduler?.flush();
-  }
-};
-const onPageHide = () => pushScheduler?.flush();
-
 /**
- * Connects the sync timers and listeners for the current session: the
- * Worker API when the app is served by it (pull state, load D1 content,
- * keep syncing), or the Firestore transport when the account syncs through
- * Firestore (issue #34). The identity lookup is injectable for tests; the
- * production call uses serverIdentity().
+ * Connects the sync timers and listeners for the current session.
+ * Firestore is the only sync transport, so this is a no-op unless the
+ * session's client is the Firestore client: guest, local-only, and
+ * signed-out sessions register nothing and make no requests. The
+ * client and collection are injectable for tests; production uses the
+ * session's live bindings.
  */
 export async function startServerSync(
-  identity: () => Promise<{ email: string } | null> = serverIdentity,
+  client: SyncClientLike = syncClient,
+  collection: Collection = col,
 ) {
-  if (started) return;
-  // Claim the guard (and a fresh generation) before the await: two rapid
-  // session changes would otherwise both pass it and register the
-  // timers/listeners twice.
+  if (started || client.kind !== 'firestore') return;
   started = true;
   const generation = ++syncGeneration;
-  let me: { email: string } | null;
-  try {
-    me = await identity();
-  } catch (e) {
-    if (e instanceof AuthRequiredError) syncClient.status = { state: 'auth', message: e.message };
-    started = false;
-    return;
-  }
-  // A stop — or a second start — that landed while the identity check was
-  // in flight wins: this start is superseded and registers nothing.
-  if (generation !== syncGeneration || !started) return;
-  const firestore = syncClient.kind === 'firestore';
-  if (!me && !firestore) {
-    started = false;
-    return; // static hosting or `vite dev`: local-only mode
-  }
   // Not 'idle' (#245): nothing has synced yet this session, and the
   // outbox may already hold waiting changes. The first run below
   // settles the state honestly (idle only over an empty outbox).
-  syncClient.status = {
-    state: syncClient.pendingCount() > 0 ? 'pending' : 'syncing',
-    email: me?.email ?? session.user?.email ?? undefined,
+  client.status = {
+    state: client.pendingCount() > 0 ? 'pending' : 'syncing',
+    email: session.user?.email ?? undefined,
   };
 
-  pushScheduler = createPushScheduler(() => void syncClient.sync());
-  offCol = col.subscribe(() => {
+  pushScheduler = createPushScheduler(() => void client.sync());
+  offCol = collection.subscribe(() => {
     // Remote applies emit too, and the outbox can be non-empty through
     // a whole pull (quarantined events, held-back entries): scheduling
     // on those emits would chain sync runs back to back forever. Only
     // a local change schedules a push; anything a pull itself journals
     // (a merged note) is drained by the run's own re-push pass.
-    if (col.isApplyingRemote) return;
-    if (syncClient.pendingCount() === 0) return;
+    if (collection.isApplyingRemote) return;
+    if (client.pendingCount() === 0) return;
     // Say so at once (#245): the status must not keep reading
     // 'Up to date' through the debounce window.
-    syncClient.markPending();
+    client.markPending();
     pushScheduler?.noteChange();
   });
-  interval = setInterval(() => void syncClient.sync(), 60_000);
+  interval = setInterval(() => void client.sync(), 60_000);
+  onOnline = () => void client.sync();
+  onVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      void client.sync();
+    } else {
+      // Hiding is the last reliable chance to push before the OS may
+      // freeze or kill the page (#245): attempt the waiting push now
+      // instead of leaving it to a debounce timer that may never fire.
+      // Best effort — the outbox is durable, so anything that does not
+      // land still syncs on the next launch.
+      pushScheduler?.flush();
+    }
+  };
+  onPageHide = () => pushScheduler?.flush();
   window.addEventListener('online', onOnline);
   window.addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVisibility);
 
-  await syncClient.sync();
+  await client.sync();
+  // A stop — or a stop/start pair — that landed while the first sync
+  // was in flight owns the registration now; this start adds nothing.
   if (generation !== syncGeneration || !started) return;
-  if (me) {
-    try {
-      const n = await loadServerContent(col);
-      if (n) toast(`Loaded ${n} notes from the server`);
-    } catch (e) {
-      console.warn('content load failed', e);
-    }
-    await syncClient.sync();
-    if (generation !== syncGeneration || !started) return;
-  }
-
 }
 
 /**
  * Stops the sync timers and listeners (e.g. on sign-out, before the next
  * account's collection opens). Bumps the generation so a start whose
- * identity check is still in flight is superseded. The sync client itself
+ * first sync is still in flight is superseded. The sync client itself
  * is stopped by the account session teardown, not here.
  */
 export function stopServerSync() {
@@ -203,19 +177,13 @@ export function stopServerSync() {
   pushScheduler?.cancel();
   pushScheduler = undefined;
   clearInterval(interval);
+  interval = undefined;
   offCol?.();
   offCol = undefined;
-  window.removeEventListener('online', onOnline);
-  window.removeEventListener('pagehide', onPageHide);
-  document.removeEventListener('visibilitychange', onVisibility);
-}
-
-export async function reloadServerContent() {
-  try {
-    const n = await loadServerContent(col, true);
-    toast(n ? `Updated ${n} notes from the server` : 'Content is up to date');
-    await syncClient.sync();
-  } catch (e) {
-    toast((e as Error).message);
-  }
+  if (onOnline) window.removeEventListener('online', onOnline);
+  if (onPageHide) window.removeEventListener('pagehide', onPageHide);
+  if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
+  onOnline = undefined;
+  onPageHide = undefined;
+  onVisibility = undefined;
 }

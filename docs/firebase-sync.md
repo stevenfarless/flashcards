@@ -12,11 +12,17 @@ executable form of the test plan.
 > (`flashcards-ab977`); Auth is verified live (issue #33) and Firestore sync
 > is verified live against real Firestore (issue #138). The only other
 > Firebase project on record is the RSS Reader's `rss-reader-8a16d`, which
-> must not be reused. Everything below marked "verified" was verified
-> against the in-memory fake backend in `tests/firestore-sync.test.ts`,
-> not against live Firestore, unless noted otherwise. Two-session sync and
-> offline reconnection are still pending live verification under issue #34,
-> and in-app account deletion under issue #35.
+> must not be reused. Live verification on 2026-12-28 (evidence recorded on
+> #34, #35, and #47) covered two-session sync, offline study and
+> reconnection, offline app-shell reload, rules isolation (cross-user and
+> anonymous access denied), and in-app account deletion with the Firestore
+> subtree emptied and re-sign-in rejected. Everything below marked
+> "verified" was verified against the in-memory fake backend in
+> `tests/firestore-sync.test.ts`, not against live Firestore, unless noted
+> otherwise. Still owed: deploying the in-repo payload-shape rules bounds
+> to the live project (#35; they are not in effect live), Google sign-in
+> live verification, and the items in
+> [release-checklist.md](release-checklist.md).
 
 ## Layout
 
@@ -271,13 +277,27 @@ wall-clock LWW.
 
 ## Session wiring
 
-`AccountSession.replace()` creates a `FirestoreSyncClient` for a signed-in
-account when Firebase is configured, and the Worker `SyncClient`
-otherwise. `startServerSync()` (`src/ui/sync.ts`) registers the same
-timers/listeners for both; for Firestore it skips the Worker content load.
-A generation counter closes the stop-start-stop race: a start whose
-identity check is still in flight is superseded by a stop or a second
-start and registers nothing.
+Firestore is the only sync transport. `AccountSession.replace()` creates a
+`FirestoreSyncClient` for a signed-in account when Firebase is configured,
+and a `LocalSyncClient` (`src/sync/client.ts`) otherwise: guest,
+local-only, and signed-out sessions hold a client that never touches the
+network and reports 'Local only'. `startServerSync()` (`src/ui/sync.ts`)
+registers the push scheduler, interval, and online/visibility listeners
+only for the Firestore client and is a no-op for the local-only client. A
+generation counter closes the stop-start-stop race: a start superseded by
+a stop or a second start registers nothing further.
+
+## Deck content: no server source (decision, #38)
+
+The upstream app served deck content from a Cloudflare D1 database through
+its Worker. That path was never deployed by this fork, and the decision in
+#38 is to drop it rather than replace it: the Worker, the D1 schema, the
+server-content load, and the deterministic server-import ids are removed.
+Deck content arrives by import (`.apkg`, `.colpkg`, `.anki2`, `.db` card
+store, CSV, JSON backup) or local creation, lives in IndexedDB, and syncs
+through Firestore like the rest of the collection. The local `.db` card
+store import remains as a file format; it reads a file the user picks and
+makes no network request.
 
 ## What is verified (fake transport) and what is not
 
@@ -308,9 +328,10 @@ made during a quota outage are kept locally and land exactly once
 after the hourly probe; `tests/quota-banner.test.ts` proves the deck
 list shows the quota note only while sync is paused for quota.
 
-Not yet verified live (see Status above): two-session sync and offline
-reconnection against real Firestore (the acceptance gate for closing
-#34), in-app account deletion against real Firestore (#35), the
-Firestore SDK's `serverTimestamp` dispersion against the 5-minute
-lookback assumption, and real-device behaviour (iOS eviction, quota
-handling on a real phone).
+Verified live on 2026-12-28 (see Status above): two-session sync, offline
+study and reconnection, offline app-shell reload, rules isolation, and
+in-app account deletion against real Firestore. Not yet verified live:
+Google sign-in, the Firestore SDK's `serverTimestamp` dispersion against
+the 5-minute lookback assumption, and real-device behaviour (iOS
+eviction, quota handling on a real phone). The in-repo payload-shape
+rules bounds are not deployed to the live project yet (#35).

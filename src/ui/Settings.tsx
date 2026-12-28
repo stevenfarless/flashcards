@@ -7,7 +7,7 @@ import { Icon, NavBar, Switch, confirm, prompt } from './components';
 import type { GestureAction, Settings as S } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { formatBytes } from '../core/storage';
-import { reloadServerContent, syncClient, useSyncStatus } from './sync';
+import { syncClient, useSyncStatus } from './sync';
 import { syncStatusLabel } from '../sync/client';
 import { applyUpdate, updateStatusText, useUpdateCheck } from './swUpdate';
 import { promptInstall, useInstallState } from './install';
@@ -448,7 +448,7 @@ function SyncGroup() {
       <>
         <p class="set-group-label">Sync</p>
         <div class="group">
-          <SetRow icon="cloud" tile="#8e8e93" title="Local only" sub="Served without the sync API (static hosting or local dev)." />
+          <SetRow icon="cloud" tile="#8e8e93" title="Local only" sub="Sign in to sync between devices. Signed out, your cards stay on this device." />
         </div>
       </>
     );
@@ -469,17 +469,9 @@ function SyncGroup() {
           sub={[st.email, st.lastSync ? `last sync ${new Date(st.lastSync).toLocaleTimeString()}` : '', st.message].filter(Boolean).join(' · ')}
           right={pending ? `${pending} pending` : undefined}
         />
-        <SetRow
-          icon="refresh"
-          tile="#0a84ff"
-          title={st.state === 'auth' ? 'Sign in again' : 'Sync now'}
-          onClick={() => (st.state === 'auth' ? location.reload() : void syncClient.sync())}
-        />
-        {syncClient.kind === 'worker' && (
-          <SetRow icon="refresh" tile="#0a84ff" title="Reload deck content from server" onClick={() => void reloadServerContent()} />
-        )}
+        <SetRow icon="refresh" tile="#0a84ff" title="Sync now" onClick={() => void syncClient.sync()} />
       </div>
-      <p class="group-footer">Reviews, scheduling, flags, deck options and settings sync to your account.{syncClient.kind === 'worker' ? ' Card content comes from the server database.' : ' Card content syncs through Firestore.'}</p>
+      <p class="group-footer">Reviews, scheduling, flags, deck options, settings and card content sync to your account through Firestore. Images and audio stay on this device.</p>
     </>
   );
 }

@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Collection } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
 import { NT_BASIC } from '../src/core/notetypes';
-import { SyncClient, syncStatusLabel, type SyncStatus } from '../src/sync/client';
+import { LocalSyncClient, syncStatusLabel, type SyncStatus } from '../src/sync/client';
 import type { FirestoreBackend, FirestoreDocSnapshot, PageQuery } from '../src/sync/firestoreBackend';
 import { FirestoreSyncClient } from '../src/sync/firestoreTransport';
 import { createPushScheduler, PUSH_DEBOUNCE_MS, PUSH_MAX_WAIT_MS } from '../src/ui/sync';
@@ -44,7 +44,6 @@ describe('syncStatusLabel (#245)', () => {
     expect(syncStatusLabel(status('offline'), 3)).toMatch(/Offline/);
     expect(syncStatusLabel(status('error'), 3)).toBe('Sync error');
     expect(syncStatusLabel(status('quota'), 3)).toMatch(/quota/);
-    expect(syncStatusLabel(status('auth'), 3)).toBe('Sign-in required');
   });
 });
 
@@ -110,41 +109,34 @@ async function makeCollection() {
   return col;
 }
 
-describe('Worker SyncClient status (#245)', () => {
-  it('reports pending, not idle, when an edit lands during a run', async () => {
+describe('LocalSyncClient (guest / local-only sessions, #38)', () => {
+  it('is disabled, never pending, and sync/markPending are no-ops', async () => {
     const col = await makeCollection();
-    let editDuringRun = false;
-    const client = new SyncClient(col, async () => {
-      if (editDuringRun) {
-        editDuringRun = false;
-        col.getOrCreateDeck('Created mid-sync');
-      }
-      return { cursor: 1, rows: [], more: false, accepted: 0 };
-    });
-    await client.sync();
+    col.getOrCreateDeck('Local deck');
+    expect(col.syncJournal.size).toBeGreaterThan(0);
+    const client = new LocalSyncClient();
+    expect(client.kind).toBe('local');
+    expect(client.status.state).toBe('disabled');
+    // Local changes journal for a later sign-in, but nothing is waiting
+    // on a transport, so Settings must read 'Local only', not pending.
     expect(client.pendingCount()).toBe(0);
-    expect(client.status.state).toBe('idle');
-
-    editDuringRun = true;
-    col.getOrCreateDeck('Before sync');
+    expect(syncStatusLabel(client.status, client.pendingCount())).toBe('Local only');
+    client.markPending();
     await client.sync();
-    expect(client.pendingCount()).toBeGreaterThan(0);
-    expect(client.status.state).toBe('pending');
-    expect(syncStatusLabel(client.status, client.pendingCount())).not.toBe('Up to date');
-
-    await client.sync();
-    expect(client.pendingCount()).toBe(0);
-    expect(client.status.state).toBe('idle');
+    expect(client.status.state).toBe('disabled');
+    expect(col.syncJournal.size).toBeGreaterThan(0);
   });
 
-  it('markPending turns idle into pending at once, and leaves other states alone', async () => {
-    const col = await makeCollection();
-    const client = new SyncClient(col, async () => ({ cursor: 1, rows: [], more: false, accepted: 0 }));
-    await client.sync();
-    expect(client.status.state).toBe('idle');
-    col.getOrCreateDeck('New deck');
-    client.markPending();
-    expect(client.status.state).toBe('pending');
+  it('stop keeps it disabled and notifies listeners; unsubscribe works', () => {
+    const client = new LocalSyncClient();
+    let calls = 0;
+    const off = client.onChange(() => calls++);
+    client.stop();
+    expect(client.status.state).toBe('disabled');
+    expect(calls).toBe(1);
+    off();
+    client.stop();
+    expect(calls).toBe(1);
   });
 });
 

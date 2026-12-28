@@ -171,13 +171,18 @@ See [iOS Safari storage and backup guidance](docs/ios-storage.md) for the instal
 
 ## Sync
 
-Device sync over Firestore is live. Sign in with email and password or with
-Google, and review events and collection data sync between devices through
-the app's Firebase project (`flashcards-ab977`). Sync covers text and data
-only: images and audio stay on the device that imported them. Each account
-keeps a separate collection on the device, and using the app signed out
-keeps everything local. See docs/firebase-sync.md for the current state and
-docs/firebase-auth.md for sign-in.
+Device sync over Firestore is live, and Firestore is the only sync
+transport. Sign in with email and password or with Google, and review
+events and collection data sync between devices through the app's Firebase
+project (`flashcards-ab977`). Sync covers text and data only: images and
+audio stay on the device that imported them. Each account keeps a separate
+collection on the device, and using the app signed out keeps everything
+local. There is no server deck-content source: deck content arrives by
+import or local creation, then syncs through Firestore like the rest of
+the collection. (The upstream Cloudflare Worker and its D1 deck-content
+database were never deployed by this project and were removed in #38.)
+See docs/firebase-sync.md for the current state and docs/firebase-auth.md
+for sign-in.
 
 ## Privacy and self-hosting
 
@@ -200,7 +205,7 @@ sign-off status is tracked in
 |---|---|
 | `.apkg` / `.colpkg` | Anki packages, both the legacy (`collection.anki2/anki21`) and the current zstd format (`collection.anki21b`). Imports notes, note types, decks, legacy deck options, scheduling state including FSRS memory, review history and media. |
 | `.anki2` | A bare Anki collection file. |
-| `.db` | The SQLite card store described in `schema.sql` (`decks`, `sources`, `cards`). Plain text is converted to HTML. |
+| `.db` | A local SQLite card store file (`decks`, `sources`, `cards` tables). Plain text is converted to HTML. |
 | `.csv` / `.txt` | Delimiter is detected automatically. Anki's `#separator`, `#html`, `#tags column` and `#deck column` headers are honoured. |
 | `.json` | A backup made by this app (replace or merge). |
 
@@ -208,8 +213,9 @@ Re-importing a file updates notes that have the same GUID instead of duplicating
 
 The app exports a deck as `.apkg` and the full collection as `.colpkg`, both
 with scheduling, review history and media. The exported packages pass
-automated format checks in CI; a manual import pass in Anki Desktop is still
-pending (see docs/export-round-trip.md). It also exports a full backup
+automated format checks in CI and a manual import pass in Anki Desktop
+(see docs/export-round-trip.md; audible sound confirmation is the one
+remaining check there). It also exports a full backup
 (JSON, including review history and media), a per-deck backup, and notes as
 tab-separated text that Anki can import.
 
@@ -233,8 +239,7 @@ implementation. See THIRD_PARTY_NOTICES.md for upstream attribution and license 
 src/core/       data model, FSRS + SM-2 scheduler, search parser, collection store, stats, optimizer
 src/importers/  apkg/colpkg, card store .db, CSV, JSON backup
 src/exporters/  apkg/colpkg export
-src/sync/       Firestore sync transport, plus the upstream worker client
-worker/         Cloudflare Worker from upstream (not deployed by this project; slated for removal)
+src/sync/       Firestore sync transport and the local-only sync client
 src/ui/         screens (Preact)
 tests/          unit tests
 ```
@@ -256,9 +261,10 @@ Signed out, the app runs entirely from IndexedDB: study, import, and review hist
 from static hosting with no backend. Sync between devices is live for signed-in accounts; see
 Sync above.
 
-The `worker/` directory still holds the upstream Cloudflare Worker (Access JWT check, D1
-content API, UserState Durable Object). This project does not deploy it. It is slated for removal
-now that Firebase sync is live.
+There is no server component to deploy besides the optional Firebase
+project: the upstream Cloudflare Worker, its D1 deck-content database, and
+its Durable Object sync store were removed in #38, and no code path
+references them.
 
 ## Project planning
 

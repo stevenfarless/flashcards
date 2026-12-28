@@ -23,7 +23,7 @@ import { NT_BASIC } from '../src/core/notetypes';
 import { CardState, type Card } from '../src/core/types';
 import { FirestoreTransportError, type FirestoreBackend, type FirestoreDocSnapshot, type PageQuery } from '../src/sync/firestoreBackend';
 import { FirestoreSyncClient } from '../src/sync/firestoreTransport';
-import { SyncClient, httpTransport } from '../src/sync/client';
+import { LocalSyncClient } from '../src/sync/client';
 import { AccountSession } from '../src/ui/session';
 
 const NOW = new Date(2026, 9, 29, 12, 0, 0).getTime();
@@ -340,7 +340,7 @@ function makeSessionHarness(): SessionHarness {
     createSyncClient: (col, user) =>
       user
         ? new FirestoreSyncClient(col, user.uid, { backend, now: () => NOW, random: () => 0.5 })
-        : new SyncClient(col, httpTransport),
+        : new LocalSyncClient(),
     deletePersistence: async (name) => {
       deletedDbs.push(name);
       stores.delete(name);

@@ -66,7 +66,9 @@ HTTP 200).
   `868688e`) added [privacy.md](privacy.md) and
   [self-hosting.md](self-hosting.md) and fixed the overstated
   `index.html` meta description tracked in #47. The privacy contact
-  method and effective date are still owed (#239, below).
+  method (GitHub issues, with an email address for account matters)
+  and the effective date (December 28, 2026) landed in
+  [privacy.md](privacy.md) via PR #255, closing #239.
 - [x] **Abuse controls audited and the genuine gap fixed in-repo.**
   Per the audit recorded on #47 (2026-12-25):
   - Upload/import validation: `src/importers/limits.ts` caps file size
@@ -152,11 +154,6 @@ recorded on the linked issue.
   resolved with qualified legal review and recorded. Unblocked by:
   qualified legal review; this is not closable from the repository
   alone.
-- [ ] **Privacy contact method and effective date (#239).**
-  `docs/privacy.md` has neither. Done looks like: the owner picks a
-  contact method to publish (an address, a GitHub issues link, or an
-  explicit choice to publish none) and an effective date, and both
-  land in `docs/privacy.md`. Unblocked by: the owner's decision.
 - [ ] **Google sign-in live verification, and redirect-based
   re-authentication for account deletion (#252).** Google sign-in
   has not been tested live. Account deletion re-authenticates first

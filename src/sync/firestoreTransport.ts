@@ -43,7 +43,7 @@
  *   the §11 headHash transaction protocol is future work, not silent LWW
  *   by wall clock.
  */
-import type { Collection } from '../core/collection';
+import { DEFAULT_CONFIG_ID, DEFAULT_DECK_ID, type Collection } from '../core/collection';
 import { SCHEMA_VERSION, type Note, type ReviewEvent, type SyncConflict } from '../core/types';
 import type { SyncClientLike, SyncStatus } from './client';
 import {
@@ -549,7 +549,30 @@ export class FirestoreSyncClient implements SyncClientLike {
    */
   private async pushRecords(backend: FirestoreBackend): Promise<SyncAck[]> {
     const acks: SyncAck[] = [];
-    const pending = this.col.pendingChanges(1000).filter((entry) => isRecordStore(entry.store) || entry.store === 'settings');
+    const pending = this.col
+      .pendingChanges(1000)
+      .filter((entry) => isRecordStore(entry.store) || entry.store === 'settings')
+      // A pristine Default deck/config (low-priority journal entry,
+      // changedAt 1) is not pushed on this device's first sync (#244):
+      // the pull that follows adopts the account's existing Default
+      // records — including ones minted with a random uid before the
+      // deterministic builtin uids — by overwriting the local id-1 rows,
+      // and the next sync pushes the adopted rows back as upserts of the
+      // same server documents. Pushing first would mint a duplicate
+      // Default deck/config document on every new device. Studying
+      // before the first sync keeps the entry at 1: today-counter writes
+      // are local-only and never journal (Collection.put). A genuinely
+      // edited Default (journal entry newer than 1) still pushes
+      // immediately — local edits win, push-before-pull.
+      .filter(
+        (entry) =>
+          this.state.lastSyncAt > 0 ||
+          entry.changedAt !== 1 ||
+          !(
+            (entry.store === 'decks' && entry.id === String(DEFAULT_DECK_ID)) ||
+            (entry.store === 'configs' && entry.id === String(DEFAULT_CONFIG_ID))
+          ),
+      );
     if (!pending.length) return acks;
     const byStore = new Map<string, { key: string; changedAt: number; id: string; data: unknown | null }[]>();
     for (const entry of pending) {

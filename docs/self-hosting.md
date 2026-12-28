@@ -121,8 +121,8 @@ Skip this section for a local-only deployment. To offer accounts:
    before inviting users:
 
    ```bash
-   firebase deploy --only firestore:rules
-   firebase deploy --only firestore:indexes
+   firebase deploy --only firestore:rules --project <your-project-id>
+   firebase deploy --only firestore:indexes --project <your-project-id>
    ```
 
    The rules are the access boundary: everything lives under

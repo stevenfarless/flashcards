@@ -5,6 +5,8 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
 import { AuthScreen } from '../src/ui/Auth';
+import { deviceMeta } from '../src/core/deviceMeta';
+import { session } from '../src/ui/session';
 
 // Preact schedules effects on requestAnimationFrame; a plain microtask tick
 // is not enough for them to flush in jsdom.
@@ -40,6 +42,28 @@ describe('AuthScreen', () => {
     root.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await tick();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('Password must be at least 6 characters.');
+
+    render(null, root);
+    root.remove();
+  });
+
+  it('drops a deleted account from the previously-signed-in list without a reload (#246)', async () => {
+    await deviceMeta.recordAccount('deleted-uid', 'deleted@example.com');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    render(h(AuthScreen, null), root);
+    await tick();
+    expect(root.textContent).toContain('Previously signed in on this device');
+    expect(root.textContent).toContain('deleted@example.com');
+
+    // Account deletion removes the known-account entry after the auth
+    // screen is already showing; the session snapshot change that ends
+    // deletion must refresh the list in place.
+    await deviceMeta.removeAccount('deleted-uid');
+    await session.continueLocally();
+    await tick();
+    expect(root.textContent).not.toContain('deleted@example.com');
+    expect(root.textContent).not.toContain('Previously signed in on this device');
 
     render(null, root);
     root.remove();

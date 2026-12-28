@@ -53,6 +53,25 @@ Document ids are deterministic: the event id / entity uid. Writes use
 3. **Push records** coalesced from the sync journal (latest state only).
    Record writes are upserts of identical bytes, so a retried batch is safe
    without a pre-check. Deletions delete the doc and write a tombstone.
+   The built-in Default deck/config carry deterministic uids
+   (`builtin-deck-1` / `builtin-config-1`, like the built-in notetypes),
+   and a pristine Default record is not pushed on a device's first sync:
+   that sync's pull first adopts the account's existing Default records
+   (including pre-deterministic random-uid ones), so a new device never
+   mints a duplicate Default deck/config document (#244). Studying on
+   the new device before that sync does not change this: deck `today`
+   counters are local bookkeeping (derived from the event log, plus this
+   device's custom-study extras), so a write that changes only `today`
+   neither bumps the deck's `rev` nor journals at normal priority, and
+   the record stays pristine. A genuinely edited Default record before
+   the first sync (renaming the deck, changing its preset or options)
+   is the opposite policy, deliberately: local edits win, so the edited
+   record pushes before the pull like any other edit. Against a
+   deterministic-uid server record that upserts the one document;
+   against a pre-deterministic random-uid record it pushes under the
+   builtin uid and leaves the legacy document untouched, so the account
+   keeps both documents rather than either side silently overwriting
+   the other.
    Deck docs carry no `today` field: counters are derived from the event
    log. Revlog rows are not pushed as records; their events are the
    transport and replay materialises the rows.
@@ -79,7 +98,7 @@ Document ids are deterministic: the event id / entity uid. Writes use
    `deviceSequence` values; the sweep fetches them by device with the
    `(deviceId, deviceSequence)` composite index (`firestore.indexes.json`
    at the repo root — deploy it with
-   `firebase deploy --only firestore:indexes` before the gap fill works
+   `firebase deploy --only firestore:indexes --project flashcards-ab977` before the gap fill works
    on a real project; without the index the query fails with
    `failed-precondition` instead of silently returning a partial
    sample), paging the device's log 500 docs at a time in sequence order
@@ -165,8 +184,8 @@ every other user:
 Tests: `tests/firestore-rules.test.ts` runs the rules against the
 Firestore emulator (`npm run test:rules`; CI `rules` job, Node 24 —
 the rules library needs it). Deploy after project creation, from the
-repo root: `firebase deploy --only firestore:rules` (indexes ship
-alongside: `firebase deploy --only firestore:indexes`). The rules are
+repo root: `firebase deploy --only firestore:rules --project flashcards-ab977` (indexes ship
+alongside: `firebase deploy --only firestore:indexes --project flashcards-ab977`). The rules are
 deployed for this app's project; until they are deployed, the transport
 relies on client-side checks only — do not treat that as an access
 boundary.

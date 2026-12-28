@@ -250,7 +250,7 @@ function PromptDialog(props: {
   initial: string;
   placeholder?: string;
   ok: string;
-  type?: 'text' | 'number';
+  type?: 'text' | 'number' | 'password';
   done: (v: string | null) => void;
 }) {
   const [value, setValue] = useState(props.initial);
@@ -269,14 +269,25 @@ function PromptDialog(props: {
         }}
       >
         {props.message && <p class="muted" style="margin-top:0">{props.message}</p>}
-        <input
-          ref={ref}
-          type="text"
-          inputMode={props.type === 'number' ? 'numeric' : undefined}
-          value={value}
-          placeholder={props.placeholder}
-          onInput={(e) => setValue((e.target as HTMLInputElement).value)}
-        />
+        {props.type === 'password' ? (
+          <input
+            ref={ref}
+            type="password"
+            autoComplete="current-password"
+            value={value}
+            placeholder={props.placeholder}
+            onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+          />
+        ) : (
+          <input
+            ref={ref}
+            type="text"
+            inputMode={props.type === 'number' ? 'numeric' : undefined}
+            value={value}
+            placeholder={props.placeholder}
+            onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+          />
+        )}
         <div class="dialog-actions">
           <button type="button" class="btn" onClick={() => props.done(null)}>
             Cancel
@@ -293,7 +304,7 @@ function PromptDialog(props: {
 export function prompt(
   title: string,
   initial = '',
-  opts: { message?: string; placeholder?: string; ok?: string; type?: 'text' | 'number' } = {},
+  opts: { message?: string; placeholder?: string; ok?: string; type?: 'text' | 'number' | 'password' } = {},
 ): Promise<string | null> {
   return mount<string | null>((done) => (
     <PromptDialog title={title} initial={initial} ok={opts.ok ?? 'OK'} {...opts} done={done} />

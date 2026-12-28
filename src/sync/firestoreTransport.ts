@@ -297,6 +297,14 @@ export class FirestoreSyncClient implements SyncClientLike {
     return () => this.listeners.delete(fn);
   }
 
+  pendingCount(): number {
+    return this.col.pendingSyncCount();
+  }
+
+  markPending() {
+    if (this.status.state === 'idle') this.set({ state: 'pending' });
+  }
+
   private set(s: Partial<SyncStatus>) {
     this.status = { ...this.status, ...s };
     for (const l of this.listeners) l();
@@ -351,7 +359,13 @@ export class FirestoreSyncClient implements SyncClientLike {
       return;
     }
     const now = this.now();
-    if (now < this.backoffUntil || now < this.quotaUntil) return;
+    if (now < this.backoffUntil || now < this.quotaUntil) {
+      // Waiting out a backoff with changes queued is not 'up to date'
+      // (#245); the error/quota state that set the backoff already
+      // says so, but never leave an 'idle' standing over an outbox.
+      if (this.status.state === 'idle' && this.pendingCount() > 0) this.set({ state: 'pending' });
+      return;
+    }
     this.set({ state: 'syncing', message: undefined });
     try {
       const backend = await this.resolveBackend();
@@ -378,9 +392,33 @@ export class FirestoreSyncClient implements SyncClientLike {
       this.quotaUntil = 0;
       this.state.lastSyncAt = this.now();
       this.saveState();
+      // Push again before finishing (#245). A run is push-then-pull,
+      // and the pull side is many sequential round trips: a record
+      // created while it ran (a new deck, say) would otherwise wait
+      // for a whole second run — another full pull — before it left
+      // the device, and closing the app in that window lost it on
+      // every other device. The same pass drains the pristine
+      // Default deck/config entries the first push deliberately held
+      // back until the pull could adopt the account's existing ones
+      // (#244): lastSyncAt is set now, so they push as upserts of
+      // whatever the pull settled on. Bounded, and stops when a pass
+      // makes no progress (quarantined events stay pending by design
+      // and must not spin the loop).
+      for (let pass = 0; pass < 3 && this.pendingCount() > 0; pass++) {
+        const before = this.pendingCount();
+        await this.pushEvents(backend);
+        if (generation !== this.generation) return;
+        await this.pushRecords(backend);
+        if (generation !== this.generation) return;
+        if (this.pendingCount() >= before) break;
+      }
+      this.saveState();
       await this.col.flush();
       if (generation !== this.generation) return;
-      this.set({ state: 'idle', lastSync: Date.now() });
+      // Never 'idle' over a non-empty outbox (#245): quarantined
+      // events and edits made during the final flush stay pending,
+      // and the status says so.
+      this.set({ state: this.pendingCount() > 0 ? 'pending' : 'idle', lastSync: Date.now() });
     } catch (e) {
       if (generation !== this.generation) return;
       if (isQuotaError(e)) {

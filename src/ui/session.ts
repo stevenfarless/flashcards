@@ -20,10 +20,11 @@
  *   changes: the old collection stays current and the caller reports it.
  * - Account deletion (deleteAccount, issue #35) is the only operation
  *   that deletes an account's database or its Firestore subtree. It is
- *   staged: subtree first, then the Auth user, then the local database.
- *   A failure in the first two stages aborts with the account signed in
- *   and its local data intact; a failure in the last stage still ends
- *   signed-out, since the account is already gone remotely.
+ *   staged: re-authenticate first (before anything destructive, #249),
+ *   then subtree, then the Auth user, then the local database.
+ *   A failure before the Auth user is deleted aborts with the account
+ *   signed in and its local data intact; a failure in the last stage
+ *   still ends signed-out, since the account is already gone remotely.
  *
  * The module-level `col` / `syncClient` bindings are live: UI code keeps
  * importing them from here (via src/ui/state.ts) and always sees the
@@ -241,14 +242,23 @@ export class AccountSession {
    * Permanently deletes the signed-in account (issue #35, FIREBASE_SYNC_DESIGN.md §12-13).
    *
    * Staged, in this order:
+   * 0. Re-authenticate (#249). Firebase refuses to delete an Auth user
+   *    whose sign-in is more than a few minutes old
+   *    (auth/requires-recent-login); discovering that after the subtree
+   *    is gone leaves a half-deleted account: synced data wiped, Auth
+   *    user alive, app still signed in. Re-authenticating first means
+   *    a stale session or a wrong password aborts with nothing touched
+   *    — sync still running, subtree and local data intact — and the
+   *    user can retry in place. Password accounts pass the password
+   *    they just typed; Google accounts re-authenticate with Google.
    * 1. Stop sync, then delete the user's Firestore subtree (all nine
-   *    collections). A failure here aborts with the account untouched:
-   *    the Auth user still exists, the local database is intact, and
-   *    sync is restarted so the user can retry.
-   * 2. Delete the Firebase Auth user. A failure here (e.g. the session
-   *    is too old and Firebase demands a recent sign-in) also aborts
-   *    with local data intact — but the subtree is already gone, so a
-   *    retry after re-signing-in finds an empty subtree and proceeds.
+   *    collections). A failure here aborts with the Auth user still
+   *    present and the local database intact, and sync is restarted
+   *    so the user can retry.
+   * 2. Delete the Firebase Auth user. The recent re-authentication
+   *    makes the recent-login refusal unreachable in practice; any
+   *    other failure here aborts with local data intact, and a retry
+   *    finds an empty subtree and proceeds.
    * 3. Close and delete the account's local IndexedDB database, drop
    *    the account from the device's known-accounts list, and show the
    *    sign-in screen. A failure here still ends signed-out (the
@@ -259,11 +269,16 @@ export class AccountSession {
    * Returns the number of Firestore documents deleted. Never deletes
    * the legacy local-only database or any other account's data.
    */
-  async deleteAccount(): Promise<{ deletedDocs: number }> {
+  async deleteAccount(password?: string): Promise<{ deletedDocs: number }> {
     const user = this.current.user;
     if (this.current.status !== 'signed-in' || !user) {
       throw new Error('No account is signed in');
     }
+    // Stage 0 (#249): prove a recent sign-in before any destructive
+    // step. Outside the transition below on purpose: a failure here
+    // must not stop sync or touch the subtree, so the account is left
+    // exactly as it was and the user can retry immediately.
+    await this.requireProvider().reauthenticate(password);
     const dbName = await accountDbName(user.uid);
     let deletedDocs = 0;
     // Phase 1 (remote): subtree, then Auth user. Any failure restores

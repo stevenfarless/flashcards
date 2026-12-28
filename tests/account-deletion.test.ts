@@ -250,6 +250,10 @@ class FakeAuthProvider implements AuthProvider {
   configured = true;
   deletedUids: string[] = [];
   failDeleteWith: unknown = null;
+  /** Providers on the signed-in user; password accounts must re-authenticate with 'secret1'. */
+  providers: string[] = ['password'];
+  reauthentications: (string | undefined)[] = [];
+  private reauthenticated = false;
   private current: AuthUser | null = null;
   private listeners = new Set<(u: AuthUser | null) => void>();
 
@@ -264,13 +268,13 @@ class FakeAuthProvider implements AuthProvider {
     for (const l of this.listeners) l(this.current);
   }
   async signInWithEmail(email: string) {
-    const u = { uid: `uid-${email}`, email };
+    const u = { uid: `uid-${email}`, email, providers: this.providers };
     this.current = u;
     this.emit();
     return u;
   }
   async signUpWithEmail(email: string) {
-    const u = { uid: `uid-${email}`, email };
+    const u = { uid: `uid-${email}`, email, providers: this.providers };
     this.current = u;
     this.emit();
     return u;
@@ -282,8 +286,21 @@ class FakeAuthProvider implements AuthProvider {
     this.current = null;
     this.emit();
   }
+  async reauthenticate(password?: string) {
+    this.reauthentications.push(password);
+    if (this.providers.includes('password') && password !== 'secret1') {
+      throw Object.assign(new Error('wrong password'), { code: 'auth/invalid-credential' });
+    }
+    this.reauthenticated = true;
+  }
   async deleteUser() {
     if (this.failDeleteWith) throw this.failDeleteWith;
+    // Firebase refuses to delete a user whose sign-in is not recent
+    // (#249): without a re-authentication in this session, deletion
+    // rejects exactly as the live service did minutes after sign-up.
+    if (!this.reauthenticated) {
+      throw Object.assign(new Error('requires recent login'), { code: 'auth/requires-recent-login' });
+    }
     if (!this.current) throw new Error('No account is signed in');
     this.deletedUids.push(this.current.uid);
     this.current = null;
@@ -353,7 +370,7 @@ describe('AccountSession.deleteAccount', () => {
     const dbName = await accountDbName(user.uid);
     expect(stores.has(dbName)).toBe(true);
 
-    const { deletedDocs } = await session.deleteAccount();
+    const { deletedDocs } = await session.deleteAccount('secret1');
     expect(deletedDocs).toBeGreaterThan(0);
     expect(backend.docCount()).toBe(0);
     expect(auth.deletedUids).toEqual([user.uid]);
@@ -371,18 +388,22 @@ describe('AccountSession.deleteAccount', () => {
     expect(session.col.cards.size).toBe(0);
   });
 
-  it('a deleteUser failure leaves the account signed in with local data intact', async () => {
+  it('a stale session re-authenticates first: a wrong password deletes nothing, the right one completes both halves (#249)', async () => {
     const { session, auth, meta, backend, stores, deletedDbs } = makeSessionHarness();
     await session.init();
     const user = await session.signUpWithEmail('a@example.com', 'secret1');
     await addDeckWithNote(session.col, 'A-deck');
     await session.syncClient.sync();
-    expect(backend.docCount()).toBeGreaterThan(0);
+    const before = backend.docCount();
+    expect(before).toBeGreaterThan(0);
 
-    auth.failDeleteWith = Object.assign(new Error('requires recent login'), { code: 'auth/requires-recent-login' });
-    // The session throws the provider error raw; the UI maps it with
-    // friendlyAuthError (asserted below), exactly like sign-in errors.
-    await expect(session.deleteAccount()).rejects.toThrow(/requires recent login/);
+    // The live failure: minutes after sign-up, deletion wiped the
+    // Firestore subtree and only then hit auth/requires-recent-login,
+    // leaving the Auth user alive and the app signed in over wiped
+    // data. Now re-authentication runs first, so a wrong password
+    // aborts with every half untouched.
+    await expect(session.deleteAccount('wrong-password')).rejects.toThrow(/wrong password/);
+    expect(backend.docCount()).toBe(before);
     expect(session.status).toBe('signed-in');
     expect(session.col.sortedDecks().map((d) => d.name)).toContain('A-deck');
     expect(auth.deletedUids).toEqual([]);
@@ -390,11 +411,60 @@ describe('AccountSession.deleteAccount', () => {
     expect(await meta.getKnownAccounts()).toHaveLength(1);
     const dbName = await accountDbName(user.uid);
     expect(stores.has(dbName)).toBe(true);
-    // The subtree is already gone (staged deletion); the retry after
-    // re-signing-in finds an empty subtree and proceeds.
+    // Sync was never stopped for the failed attempt.
+    expect(session.syncClient.status.state).not.toBe('disabled');
+
+    // No password at all is refused the same way, before any deletion.
+    await expect(session.deleteAccount()).rejects.toThrow(/wrong password/);
+    expect(backend.docCount()).toBe(before);
+    expect(auth.deletedUids).toEqual([]);
+
+    // The retry with the right password completes both halves in one
+    // flow: subtree, Auth user, local database, known account.
+    const { deletedDocs } = await session.deleteAccount('secret1');
+    expect(deletedDocs).toBe(before);
     expect(backend.docCount()).toBe(0);
-    auth.failDeleteWith = null;
+    expect(auth.deletedUids).toEqual([user.uid]);
+    expect(deletedDbs).toEqual([dbName]);
+    expect(session.status).toBe('signed-out');
+    expect(auth.reauthentications).toEqual(['wrong-password', undefined, 'secret1']);
+  });
+
+  it('a Google account re-authenticates without a password before anything is deleted (#249)', async () => {
+    const { session, auth, backend } = makeSessionHarness();
+    auth.providers = ['google.com'];
+    await session.init();
+    const user = await session.signUpWithEmail('g@example.com', 'secret1');
+    await addDeckWithNote(session.col, 'G-deck');
+    await session.syncClient.sync();
+    expect(backend.docCount()).toBeGreaterThan(0);
+
     await session.deleteAccount();
+    expect(auth.reauthentications).toEqual([undefined]);
+    expect(backend.docCount()).toBe(0);
+    expect(auth.deletedUids).toEqual([user.uid]);
+    expect(session.status).toBe('signed-out');
+  });
+
+  it('a deleteUser failure after re-authentication still aborts with local data intact and retries cleanly', async () => {
+    const { session, auth, meta, backend, stores, deletedDbs } = makeSessionHarness();
+    await session.init();
+    const user = await session.signUpWithEmail('a@example.com', 'secret1');
+    await addDeckWithNote(session.col, 'A-deck');
+    await session.syncClient.sync();
+    expect(backend.docCount()).toBeGreaterThan(0);
+
+    auth.failDeleteWith = new Error('auth service unavailable');
+    await expect(session.deleteAccount('secret1')).rejects.toThrow(/auth service unavailable/);
+    expect(session.status).toBe('signed-in');
+    expect(session.col.sortedDecks().map((d) => d.name)).toContain('A-deck');
+    expect(auth.deletedUids).toEqual([]);
+    expect(deletedDbs).toEqual([]);
+    expect(await meta.getKnownAccounts()).toHaveLength(1);
+    const dbName = await accountDbName(user.uid);
+    expect(stores.has(dbName)).toBe(true);
+    auth.failDeleteWith = null;
+    await session.deleteAccount('secret1');
     expect(session.status).toBe('signed-out');
     expect(auth.deletedUids).toEqual([user.uid]);
   });
@@ -409,7 +479,7 @@ describe('AccountSession.deleteAccount', () => {
     expect(before).toBeGreaterThan(0);
     backend.failDeletesWith = new Error('subtree delete failed');
 
-    await expect(session.deleteAccount()).rejects.toThrow(/subtree delete failed/);
+    await expect(session.deleteAccount('secret1')).rejects.toThrow(/subtree delete failed/);
     expect(session.status).toBe('signed-in');
     expect(auth.deletedUids).toEqual([]);
     expect(backend.docCount()).toBe(before);

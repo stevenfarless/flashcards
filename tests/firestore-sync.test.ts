@@ -610,6 +610,10 @@ describe('Firestore sync transport (fake backend)', () => {
     expect(a.client.getState().quarantinedEventIds).toContain(event.eventId);
     expect(fake.events.get(event.eventId)?.data.rating).toBe(1);
     expect(pendingEventIds(a.col)).toHaveLength(1);
+    // A quarantined event stays in the outbox, so the status must not
+    // read idle / 'Up to date' over it (#245).
+    expect(a.client.status.state).toBe('pending');
+    expect(a.client.pendingCount()).toBeGreaterThan(0);
     const callsBefore = fake.writeEventCalls;
     fake.clock.now += 2000;
     await a.client.sync();
@@ -1244,14 +1248,16 @@ describe('undefined values in events never poison sync (#149)', () => {
     expect(events).toHaveLength(2);
     fake.rejectEventIds.add(events[1].eventId);
     await a.client.sync();
-    expect(a.client.status.state).toBe('idle');
+    // The quarantined event remains in the outbox, so the status is
+    // pending, never idle / 'Up to date' over it (#245).
+    expect(a.client.status.state).toBe('pending');
     expect(fake.events.has(events[0].eventId)).toBe(true);
     expect(fake.events.has(events[1].eventId)).toBe(false);
     expect(pendingEventIds(a.col)).toEqual([events[1].eventId]);
     const callsAfterFirst = fake.writeEventCalls;
     await a.client.sync();
     expect(fake.writeEventCalls).toBe(callsAfterFirst);
-    expect(a.client.status.state).toBe('idle');
+    expect(a.client.status.state).toBe('pending');
   });
 
   it('a batch where every event fails validation rethrows instead of quarantining', async () => {

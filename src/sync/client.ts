@@ -10,10 +10,46 @@ export type Transport = (req: SyncRequest) => Promise<SyncResponse>;
 export class AuthRequiredError extends Error {}
 
 export interface SyncStatus {
-  state: 'disabled' | 'idle' | 'syncing' | 'offline' | 'auth' | 'error' | 'quota';
+  /**
+   * 'idle' means up to date: the outbox is empty. 'pending' means
+   * changes are waiting to be pushed (#245) — a client must never
+   * report 'idle' while its outbox is non-empty, and the Settings
+   * label is derived from the outbox count as well (syncStatusLabel),
+   * so a stale state cannot read 'Up to date' over waiting changes.
+   */
+  state: 'disabled' | 'idle' | 'pending' | 'syncing' | 'offline' | 'auth' | 'error' | 'quota';
   message?: string;
   lastSync?: number;
   email?: string;
+}
+
+/**
+ * The Settings sync label, derived from the client state AND the live
+ * outbox count (#245). Any non-empty outbox outranks an 'idle' report:
+ * the label reads as waiting, never 'Up to date'.
+ */
+export function syncStatusLabel(status: SyncStatus, pending: number): string {
+  if (pending > 0 && (status.state === 'idle' || status.state === 'pending')) {
+    return 'Changes waiting to sync';
+  }
+  switch (status.state) {
+    case 'idle':
+      return 'Up to date';
+    case 'pending':
+      return 'Changes waiting to sync';
+    case 'syncing':
+      return 'Syncing…';
+    case 'offline':
+      return 'Offline — changes are kept and sent later';
+    case 'auth':
+      return 'Sign-in required';
+    case 'error':
+      return 'Sync error';
+    case 'quota':
+      return 'Sync paused — shared quota used up';
+    case 'disabled':
+      return 'Local only';
+  }
 }
 
 /**
@@ -27,6 +63,15 @@ export interface SyncClientLike {
   onChange(fn: () => void): () => void;
   sync(): Promise<void>;
   stop(): void;
+  /** Changes still waiting to be pushed, in this client's outbox terms. */
+  pendingCount(): number;
+  /**
+   * Notes that a local change is waiting (#245): an 'idle' client
+   * becomes 'pending' at once, instead of reading 'Up to date' until
+   * the next scheduled push starts. Other states already say more
+   * (syncing, offline, error, quota) and are left alone.
+   */
+  markPending(): void;
   /**
    * Deletes every document in the signed-in user's Firestore subtree
    * and returns the count (issue #35). Only the Firestore client
@@ -74,6 +119,16 @@ export class SyncClient implements SyncClientLike {
   onChange(fn: () => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  pendingCount(): number {
+    // The Worker transport pushes the sync journal; review events are
+    // Firestore-transport outbox entries and never clear here.
+    return this.col.syncJournal.size;
+  }
+
+  markPending() {
+    if (this.status.state === 'idle') this.set({ state: 'pending' });
   }
 
   private set(s: Partial<SyncStatus>) {
@@ -124,7 +179,10 @@ export class SyncClient implements SyncClientLike {
       if (generation !== this.generation) return;
       await this.col.flush();
       if (generation !== this.generation) return;
-      this.set({ state: 'idle', lastSync: Date.now() });
+      // Edits made while this run was in flight are still waiting:
+      // report pending, not up to date (#245). The follow-up run (or
+      // the next scheduled push) drains them.
+      this.set({ state: this.pendingCount() > 0 ? 'pending' : 'idle', lastSync: Date.now() });
     } catch (e) {
       if (generation !== this.generation) return;
       if (e instanceof AuthRequiredError) this.set({ state: 'auth', message: e.message });

@@ -3,11 +3,12 @@ import { useEffect, useState } from 'preact/hooks';
 import { applyTheme, col, downloadFile, navigate, refreshStorageStatus, toast, useCol, useSession, useStorageStatus } from './state';
 import { session } from './session';
 import { friendlyAuthError } from '../core/auth';
-import { Icon, NavBar, Switch, confirm } from './components';
+import { Icon, NavBar, Switch, confirm, prompt } from './components';
 import type { GestureAction, Settings as S } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { formatBytes } from '../core/storage';
 import { reloadServerContent, syncClient, useSyncStatus } from './sync';
+import { syncStatusLabel } from '../sync/client';
 import { applyUpdate, updateStatusText, useUpdateCheck } from './swUpdate';
 import { promptInstall, useInstallState } from './install';
 
@@ -298,9 +299,23 @@ function AccountGroup() {
                 ))
               )
                 return;
+              // Re-authentication happens inside deleteAccount before
+              // anything is deleted (#249); password accounts confirm
+              // with their password here, Google accounts confirm with
+              // Google there. Cancelling the prompt deletes nothing.
+              let password: string | undefined;
+              if (snap.user?.providers?.includes('password')) {
+                const entered = await prompt('Confirm your password', '', {
+                  message: 'Enter your password to confirm deleting your account. Nothing is deleted until this checks out.',
+                  ok: 'Delete account',
+                  type: 'password',
+                });
+                if (entered === null) return;
+                password = entered;
+              }
               setBusy(true);
               try {
-                await session.deleteAccount();
+                await session.deleteAccount(password);
                 toast('Account deleted');
               } catch (e) {
                 toast(friendlyAuthError(e));
@@ -438,14 +453,11 @@ function SyncGroup() {
       </>
     );
   }
-  const label: Record<string, string> = {
-    idle: 'Up to date',
-    syncing: 'Syncing…',
-    offline: 'Offline — changes are kept and sent later',
-    auth: 'Sign-in required',
-    error: 'Sync error',
-    quota: 'Sync paused — shared quota used up',
-  };
+  // Derived from the outbox as well as the client state (#245): with
+  // changes still waiting, this must never read 'Up to date', whatever
+  // state the client last reported.
+  const pending = syncClient.pendingCount();
+  const title = syncStatusLabel(st, pending);
   return (
     <>
       <p class="set-group-label">Sync</p>
@@ -453,9 +465,9 @@ function SyncGroup() {
         <SetRow
           icon="cloud"
           tile="#30d158"
-          title={label[st.state]}
+          title={title}
           sub={[st.email, st.lastSync ? `last sync ${new Date(st.lastSync).toLocaleTimeString()}` : '', st.message].filter(Boolean).join(' · ')}
-          right={col.pendingSyncCount() ? `${col.pendingSyncCount()} pending` : undefined}
+          right={pending ? `${pending} pending` : undefined}
         />
         <SetRow
           icon="refresh"

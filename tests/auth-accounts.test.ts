@@ -70,6 +70,7 @@ class FakeAuthProvider implements AuthProvider {
     this.current = null;
     this.emit();
   }
+  async reauthenticate() {}
   async deleteUser() {
     if (!this.current) throw new Error('No account is signed in');
     this.current = null;

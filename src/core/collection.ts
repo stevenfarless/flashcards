@@ -548,6 +548,11 @@ export class Collection {
     return () => this.listeners.delete(fn);
   }
 
+  /** True while pulled remote records are being applied (not a local edit). */
+  get isApplyingRemote(): boolean {
+    return this.applyingRemote;
+  }
+
   emit() {
     this.version++;
     for (const l of this.listeners) l();

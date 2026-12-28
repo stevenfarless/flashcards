@@ -13,6 +13,8 @@ import { getFirebaseAuth, isFirebaseConfigured } from '../firebase';
 export interface AuthUser {
   uid: string;
   email: string | null;
+  /** Sign-in provider ids ('password', 'google.com'); empty when unknown. */
+  providers?: string[];
 }
 
 export interface AuthProvider {
@@ -31,6 +33,16 @@ export interface AuthProvider {
   signInWithGoogle(): Promise<void>;
   signOut(): Promise<void>;
   /**
+   * Re-authenticates the signed-in user so a sensitive operation that
+   * follows (account deletion) satisfies Firebase's recent-login
+   * requirement. Password accounts pass the password the user just
+   * typed; Google accounts re-authenticate through Google. Rejects
+   * without changing anything when the credential is wrong or the
+   * flow is dismissed, so callers can run this before any destructive
+   * step and abort cleanly (#249).
+   */
+  reauthenticate(password?: string): Promise<void>;
+  /**
    * Permanently deletes the signed-in Auth user (issue #35). Firebase
    * requires a recent sign-in for this; an old session rejects with
    * auth/requires-recent-login and the caller must ask the user to sign
@@ -42,7 +54,7 @@ export interface AuthProvider {
 }
 
 export function toAuthUser(user: User): AuthUser {
-  return { uid: user.uid, email: user.email };
+  return { uid: user.uid, email: user.email, providers: user.providerData.map((p) => p.providerId) };
 }
 
 /** Firebase error codes mapped to plain-language messages. */
@@ -73,6 +85,10 @@ export function friendlyAuthError(err: unknown): string {
       return 'This sign-in method is not enabled for the app yet.';
     case 'auth/requires-recent-login':
       return 'For security, sign in again, then delete your account.';
+    case 'auth/popup-blocked':
+      return 'The Google sign-in window was blocked, so your account could not be confirmed. Nothing was deleted. Try again in a browser tab or on desktop; redirect-based confirmation for the installed app is tracked in issue #252.';
+    case 'auth/user-mismatch':
+      return 'That sign-in was for a different account. Nothing was deleted.';
     default:
       return (err as Error)?.message ?? 'Sign-in failed.';
   }
@@ -134,6 +150,33 @@ export class FirebaseAuthProvider implements AuthProvider {
     const auth = await this.getAuth();
     const { signOut } = await import('firebase/auth');
     await signOut(auth);
+  }
+
+  async reauthenticate(password?: string): Promise<void> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const providers = user.providerData.map((p) => p.providerId);
+    if (providers.includes('password')) {
+      if (!user.email) throw new Error('This account has no email address to re-authenticate with');
+      if (!password) throw new Error('Enter your password to confirm account deletion');
+      const { EmailAuthProvider, reauthenticateWithCredential } = await import('firebase/auth');
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+      return;
+    }
+    if (providers.includes('google.com')) {
+      // Popup, not redirect: a redirect would leave the deletion flow
+      // half-confirmed and lose the user's place. If the popup is
+      // blocked (common in an installed iOS PWA) or dismissed this
+      // rejects before anything is deleted, and the message directs
+      // the user to a browser tab or desktop instead of a sign-out/
+      // sign-in retry, which would hit the same blocked popup.
+      // Redirect-based re-authentication is tracked in #252.
+      const { GoogleAuthProvider, reauthenticateWithPopup } = await import('firebase/auth');
+      await reauthenticateWithPopup(user, new GoogleAuthProvider());
+      return;
+    }
+    throw new Error('Sign out, sign in again, then delete your account.');
   }
 
   async deleteUser(): Promise<void> {

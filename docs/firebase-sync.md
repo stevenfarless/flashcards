@@ -192,9 +192,16 @@ boundary.
 
 ## Account deletion (issue #35)
 
-Settings → Account → Delete account removes the account in three
-stages (`AccountSession.deleteAccount()`):
+Settings → Account → Delete account removes the account in stages
+(`AccountSession.deleteAccount()`):
 
+0. Re-authenticate. Firebase refuses to delete an Auth user whose
+   sign-in is more than a few minutes old
+   (`auth/requires-recent-login`); checking that after the subtree is
+   gone would leave a half-deleted account — synced data wiped, Auth
+   user alive, app still signed in. Password accounts confirm with
+   their password, Google accounts confirm with Google, and a failure
+   here aborts with nothing touched, so the user can retry in place.
 1. Stop sync, then delete the user's Firestore subtree — all nine
    collections, paged and deleted in batches
    (`FirestoreSyncClient.deleteAccountData()`), repeating the sweep
@@ -204,18 +211,16 @@ stages (`AccountSession.deleteAccount()`):
    complete against real Firestore; without that, the first non-empty
    events/settings/counters batch would fail with permission-denied
    and the account could never be deleted.
-2. Delete the Firebase Auth user. Firebase requires a recent sign-in
-   for this; an old session fails with a plain-language prompt to sign
-   in again first.
+2. Delete the Firebase Auth user. The stage-0 re-authentication is
+   what satisfies Firebase's recent-login requirement for this.
 3. Close and delete the account's local IndexedDB database
    (`anki-web-{uid-hash}`), drop the account from the device's
    known-accounts list, and show the sign-in screen.
 
-A failure in stage 1 or 2 aborts with the account signed in and its
-local data intact, and sync restarts so the user can retry. The one
-asymmetry: a stage-2 failure happens after the subtree is already
-gone, so the retry after re-signing-in finds an empty subtree and
-proceeds. A failure in stage 3 still ends signed-out (the account is
+A failure in stage 0, 1, or 2 aborts with the account signed in and
+its local data intact, and sync restarts so the user can retry. The
+one asymmetry: a stage-2 failure happens after the subtree is already
+gone, so the retry finds an empty subtree and proceeds. A failure in stage 3 still ends signed-out (the account is
 gone remotely); the local database is orphaned but unreachable, keyed
 as it is by the deleted account's UID, and the error is reported.
 Deleting an account never touches the legacy local-only database or

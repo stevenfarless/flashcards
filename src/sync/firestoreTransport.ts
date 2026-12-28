@@ -559,8 +559,11 @@ export class FirestoreSyncClient implements SyncClientLike {
       // deterministic builtin uids — by overwriting the local id-1 rows,
       // and the next sync pushes the adopted rows back as upserts of the
       // same server documents. Pushing first would mint a duplicate
-      // Default deck/config document on every new device. An edited
-      // Default (journal entry newer than 1) still pushes immediately.
+      // Default deck/config document on every new device. Studying
+      // before the first sync keeps the entry at 1: today-counter writes
+      // are local-only and never journal (Collection.put). A genuinely
+      // edited Default (journal entry newer than 1) still pushes
+      // immediately — local edits win, push-before-pull.
       .filter(
         (entry) =>
           this.state.lastSyncAt > 0 ||

@@ -58,7 +58,20 @@ Document ids are deterministic: the event id / entity uid. Writes use
    and a pristine Default record is not pushed on a device's first sync:
    that sync's pull first adopts the account's existing Default records
    (including pre-deterministic random-uid ones), so a new device never
-   mints a duplicate Default deck/config document (#244).
+   mints a duplicate Default deck/config document (#244). Studying on
+   the new device before that sync does not change this: deck `today`
+   counters are local bookkeeping (derived from the event log, plus this
+   device's custom-study extras), so a write that changes only `today`
+   neither bumps the deck's `rev` nor journals at normal priority, and
+   the record stays pristine. A genuinely edited Default record before
+   the first sync (renaming the deck, changing its preset or options)
+   is the opposite policy, deliberately: local edits win, so the edited
+   record pushes before the pull like any other edit. Against a
+   deterministic-uid server record that upserts the one document;
+   against a pre-deterministic random-uid record it pushes under the
+   builtin uid and leaves the legacy document untouched, so the account
+   keeps both documents rather than either side silently overwriting
+   the other.
    Deck docs carry no `today` field: counters are derived from the event
    log. Revlog rows are not pushed as records; their events are the
    transport and replay materialises the rows.

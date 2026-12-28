@@ -432,6 +432,120 @@ describe('Firestore sync transport (fake backend)', () => {
     expect(col.configs.get(1)?.uid).toBe('legacy-config-uid');
   });
 
+  // Studying before the first sync writes the deck's `today` counters.
+  // Those counters never reach the wire, so the write must not journal
+  // at normal priority or bump rev: either would defeat the pristine
+  // suppression above and let the fresh device overwrite a renamed
+  // server Default or mint a second document beside a legacy-uid one.
+  for (const variant of [
+    { label: 'renamed builtin', deckUid: 'builtin-deck-1', configUid: 'builtin-config-1' },
+    { label: 'legacy random-uid', deckUid: 'legacy-deck-uid', configUid: 'legacy-config-uid' },
+  ]) {
+    it(`studying Default before first sync adopts the ${variant.label} server Default (#244)`, async () => {
+      const fake = new FakeFirestoreBackend();
+      fake.injectDoc(
+        'decks',
+        variant.deckUid,
+        { id: 1, uid: variant.deckUid, name: 'Server deck', configId: 1, rev: 2, v: 1, mod: NOW, updatedBy: 'old-device' },
+        NOW - 1000,
+      );
+      fake.injectDoc(
+        'configs',
+        variant.configUid,
+        { id: 1, uid: variant.configUid, name: 'Server preset', rev: 2, v: 1, mod: NOW, updatedBy: 'old-device' },
+        NOW - 1000,
+      );
+      const col = new Collection(new MemoryPersistence());
+      col.clock = () => NOW;
+      await col.load();
+      const note = col.addNote(NT_BASIC, ['question', 'answer'], [], 1);
+      const card = col.cardsOfNote(note.id)[0];
+      await col.answer(card.id, 4, 1000);
+      // Undoing an answer restores the deck row too; that restore is
+      // also a today-only write and must stay pristine.
+      const note2 = col.addNote(NT_BASIC, ['second', 'card'], [], 1);
+      await col.answer(col.cardsOfNote(note2.id)[0].id, 4, 1000);
+      col.undo();
+      col.extendLimits(1, 2, 3);
+      // The counter/extras writes left the Default record pristine.
+      expect(col.decks.get(1)?.today).toMatchObject({ newDone: 1, newExtra: 2, revExtra: 3 });
+      expect(col.decks.get(1)?.rev).toBe(1);
+      expect(col.syncJournal.get('decks:1')).toBe(1);
+      expect(col.syncJournal.get('configs:1')).toBe(1);
+
+      const client = new FirestoreSyncClient(col, 'user-1', {
+        backend: fake,
+        now: () => fake.clock.now,
+        random: () => 0.5,
+      });
+      await client.sync();
+      await client.sync();
+      const serverDecks = await fake.queryCollection('decks', { startAfter: null, lookbackMs: 0, limit: 500 });
+      const serverConfigs = await fake.queryCollection('configs', { startAfter: null, lookbackMs: 0, limit: 500 });
+      // No document created, server names preserved, server records adopted.
+      expect(serverDecks.map((d) => d.id)).toEqual([variant.deckUid]);
+      expect(serverDecks[0].data.name).toBe('Server deck');
+      expect(serverConfigs.map((d) => d.id)).toEqual([variant.configUid]);
+      expect(serverConfigs[0].data.name).toBe('Server preset');
+      expect(col.decks.get(1)?.uid).toBe(variant.deckUid);
+      expect(col.decks.get(1)?.name).toBe('Server deck');
+      expect(col.decks.get(1)?.rev).toBe(2);
+      expect(col.configs.get(1)?.uid).toBe(variant.configUid);
+      expect(col.configs.get(1)?.name).toBe('Server preset');
+      // What was studied on this device still counts after adoption.
+      expect(col.decks.get(1)?.today).toMatchObject({ newDone: 1, newExtra: 2, revExtra: 3 });
+    });
+
+    it(`a genuinely edited Default wins over the ${variant.label} server Default (#244)`, async () => {
+      const fake = new FakeFirestoreBackend();
+      fake.injectDoc(
+        'decks',
+        variant.deckUid,
+        { id: 1, uid: variant.deckUid, name: 'Server deck', configId: 1, rev: 2, v: 1, mod: NOW, updatedBy: 'old-device' },
+        NOW - 1000,
+      );
+      fake.injectDoc(
+        'configs',
+        variant.configUid,
+        { id: 1, uid: variant.configUid, name: 'Server preset', rev: 2, v: 1, mod: NOW, updatedBy: 'old-device' },
+        NOW - 1000,
+      );
+      const col = new Collection(new MemoryPersistence());
+      col.clock = () => NOW;
+      await col.load();
+      // A genuine edit before the first sync: local edits win and push
+      // before the pull, per the policy in docs/firebase-sync.md. The
+      // untouched config still adopts the server preset.
+      col.renameDeck(1, 'Mine');
+      expect(col.syncJournal.get('decks:1')).toBeGreaterThan(1);
+      const client = new FirestoreSyncClient(col, 'user-1', {
+        backend: fake,
+        now: () => fake.clock.now,
+        random: () => 0.5,
+      });
+      await client.sync();
+      await client.sync();
+      const serverDecks = await fake.queryCollection('decks', { startAfter: null, lookbackMs: 0, limit: 500 });
+      const serverConfigs = await fake.queryCollection('configs', { startAfter: null, lookbackMs: 0, limit: 500 });
+      expect(col.decks.get(1)?.name).toBe('Mine');
+      expect(col.configs.get(1)?.name).toBe('Server preset');
+      expect(serverConfigs.map((d) => d.id)).toEqual([variant.configUid]);
+      if (variant.deckUid === 'builtin-deck-1') {
+        // Same identity: the local edit upserts the one server document.
+        expect(serverDecks.map((d) => d.id)).toEqual(['builtin-deck-1']);
+        expect(serverDecks[0].data.name).toBe('Mine');
+      } else {
+        // Different identities: the local edit pushes under the builtin
+        // uid and the legacy document is left as it was. Neither side
+        // silently overwrites the other; the duplicate is the documented
+        // cost of a genuine pre-sync edit on a pre-deterministic account.
+        expect(serverDecks.map((d) => d.id).sort()).toEqual(['builtin-deck-1', 'legacy-deck-uid']);
+        expect(serverDecks.find((d) => d.id === 'builtin-deck-1')?.data.name).toBe('Mine');
+        expect(serverDecks.find((d) => d.id === 'legacy-deck-uid')?.data.name).toBe('Server deck');
+      }
+    });
+  }
+
   it('lost response after commit is acked already-applied with no duplicate (§2.1)', async () => {
     const fake = new FakeFirestoreBackend();
     const a = await makeDevice(fake);

@@ -218,6 +218,24 @@ type Listener = () => void;
 const CLONE = <T>(v: T): T => structuredClone(v);
 
 /**
+ * True when a deck write changes nothing but the local `today` counters.
+ * `today` never reaches the wire (recordToWire strips it; the counts are
+ * derived from the event log, and custom-study extras are this device's
+ * allowance for the day), so such a write is local bookkeeping, not a deck
+ * edit: it must neither bump `rev` nor journal at normal priority. Either
+ * would let merely studying a Default card before the first sync defeat
+ * the pristine-Default suppression and overwrite or duplicate the
+ * account's Default deck (#244). Detecting it here, at the one write
+ * path, covers every caller: answer(), reconcileTodayCounters(),
+ * extendLimits(), and the undo restore of any of those.
+ */
+function isTodayOnlyDeckWrite(prev: Deck, next: Deck): boolean {
+  const { today: _prevToday, ...prevRest } = prev;
+  const { today: _nextToday, ...nextRest } = next;
+  return JSON.stringify(prevRest) === JSON.stringify(nextRest);
+}
+
+/**
  * FNV-1a 64-bit over the little-endian bytes of each value, as Anki's
  * `FnvHasher` writes i64s (queue/builder/sorting.rs, storage fnvhash).
  * Returned as an unsigned BigInt; Anki's SQL `fnvhash` casts the same
@@ -700,15 +718,21 @@ export class Collection {
     }
     // Record the prior row before stampIdentity can mutate a passed-in object.
     this.record(store, value.id);
-    this.stampIdentity(store, value, opts.preserveRev);
     const map = this.mapFor(store) as Map<number, T>;
     const prev = map.get(value.id);
+    // A today-only deck write is local bookkeeping (see
+    // isTodayOnlyDeckWrite): keep the rev it carries and leave any
+    // journal entry exactly as it was — a pristine entry stays pristine,
+    // a pending genuine edit stays pending, and no entry is created.
+    const todayOnly =
+      store === 'decks' && prev !== undefined && isTodayOnlyDeckWrite(prev as unknown as Deck, value as unknown as Deck);
+    this.stampIdentity(store, value, opts.preserveRev || todayOnly);
     map.set(value.id, value);
     if (store === 'cards') this.onCardChanged(prev as Card | undefined, value as unknown as Card);
     if (store === 'decks' || store === 'configs') this.loadBalancerCache = null;
     if (store === 'revlog') this.onRevlogChanged(prev as Revlog | undefined, value as unknown as Revlog);
     this.queuePut(store, value.id, value);
-    this.journal(store, value.id);
+    if (!todayOnly) this.journal(store, value.id);
   }
 
   /**
@@ -1350,7 +1374,15 @@ export class Collection {
    * Ordering is by (rev, updatedBy), never by wall clock: a doc is applied
    * when no local row exists, when its rev is newer, or on an equal rev
    * when its writer sorts after the local row's last writer. A local row with an unpushed
-   * journal entry is never overwritten — the local edit wins until pushed.
+   * genuine journal entry is never overwritten — the local edit wins until pushed.
+   * A low-priority entry (changedAt 1: a pristine Default deck/config or
+   * built-in notetype this device minted, never edited) is not a local
+   * edit: the server copy wins outright, which is how a fresh device
+   * adopts the account's Default records on its first sync (#244). The
+   * same adoption applies when the server Default carries a legacy
+   * random uid and lands on the local id-1 row under a different uid —
+   * unless that local row was genuinely edited (rev past 1), in which
+   * case the local edit already pushed and is not overwritten either.
    * A deck doc for a deck inside its delete-Undo window is never applied:
    * the row is gone from the live maps but the delete is not final yet,
    * so the remote doc would resurrect it (#64).
@@ -1388,9 +1420,26 @@ export class Collection {
     const local = [...map.values()].find((r) => (r as { uid?: string }).uid === uid) as
       | { id: number; rev: number; uid: string }
       | undefined;
-    if (local && this.syncJournal.has(`${store}:${local.id}`)) return false;
+    const row = structuredClone(data) as unknown as { id: number };
+    if (typeof row.id !== 'number') return false;
+    // The row this doc would land on by numeric id. For the Default
+    // deck/config that is the adoption case: a legacy random-uid server
+    // record overwrites the pristine local id-1 row.
+    const localById = map.get(row.id) as { id: number; rev: number; uid: string } | undefined;
+    const pending = local ? this.syncJournal.get(`${store}:${local.id}`) : undefined;
+    if (pending !== undefined && pending !== 1) return false;
+    if (localById && localById.uid !== uid) {
+      const pendingById = this.syncJournal.get(`${store}:${localById.id}`);
+      // A genuinely edited local row (unpushed, or already pushed at a
+      // rev past the pristine 1) is never overwritten by a different-uid
+      // doc landing on its id; local edits win (#244).
+      if ((pendingById !== undefined && pendingById !== 1) || localById.rev > 1) return false;
+    }
     const incomingRev = typeof data.rev === 'number' ? data.rev : 0;
-    if (local) {
+    // A pristine local row (low-priority journal entry) adopts the
+    // server copy regardless of rev: it was never edited, so there is
+    // nothing local to order against.
+    if (local && pending !== 1) {
       const incomingBy = typeof data.updatedBy === 'string' ? data.updatedBy : '';
       if (incomingRev < local.rev) return false;
       // Equal rev: the writer ids decide, against the local row's last
@@ -1400,12 +1449,16 @@ export class Collection {
       const localBy = (local as { updatedBy?: string }).updatedBy ?? this.deviceId;
       if (incomingRev === local.rev && incomingBy <= localBy) return false;
     }
-    const row = structuredClone(data) as unknown as { id: number };
-    if (typeof row.id !== 'number') return false;
-    if (store === 'decks' && local) {
-      (row as unknown as Deck).today = (local as unknown as Deck).today;
+    if (store === 'decks') {
+      // Counters (and custom-study extras) are local state the wire
+      // never carries; adoption must not lose what was studied on this
+      // device before the first sync.
+      const prior = (local ?? localById) as unknown as Deck | undefined;
+      if (prior) (row as unknown as Deck).today = prior.today;
     }
-    this.put(store as StoreName, row);
+    // The incoming rev is authoritative; an equal-rev tiebreak winner
+    // must not come back at rev+1 or the two sides never converge.
+    this.put(store as StoreName, row, { preserveRev: true });
     return true;
   }
 
@@ -1732,9 +1785,26 @@ export class Collection {
     return updated;
   }
 
+  /**
+   * Deck uid -> numeric id for resolving review events. A review studied
+   * on a fresh device before its first sync carries the deterministic
+   * Default uid; if that sync then adopts a legacy random-uid Default
+   * record, the event's deckUid no longer matches any local deck. The
+   * deterministic uid can only ever mean deck id 1, so alias it there
+   * when no deck carries it — otherwise replay and today's counters
+   * would silently skip that review (#244).
+   */
+  private deckIdsByUid(): Map<string, number> {
+    const map = new Map([...this.decks.values()].map((deck) => [deck.uid, deck.id]));
+    if (!map.has(DEFAULT_DECK_UID) && this.decks.has(DEFAULT_DECK_ID)) {
+      map.set(DEFAULT_DECK_UID, DEFAULT_DECK_ID);
+    }
+    return map;
+  }
+
   private replayStoredEventsFor(cardUids: Set<string>): number {
     let updated = 0;
-    const deckIdsByUid = new Map([...this.decks.values()].map((deck) => [deck.uid, deck.id]));
+    const deckIdsByUid = this.deckIdsByUid();
     for (const uid of cardUids) {
       const events = [...this.events.values()].filter((event) => event.cardUid === uid);
       if (!events.length || events.some((event) => !deckIdsByUid.has(event.deckUid))) continue;
@@ -1823,7 +1893,7 @@ export class Collection {
    * the tag for the next successful replay instead of failing the undo.
    */
   private reconcileLeechTagForCard(card: Card) {
-    const deckIdsByUid = new Map([...this.decks.values()].map((deck) => [deck.uid, deck.id]));
+    const deckIdsByUid = this.deckIdsByUid();
     const events = [...this.events.values()].filter((event) => event.cardUid === card.uid);
     if (!events.length || events.some((event) => !deckIdsByUid.has(event.deckUid))) return;
     try {
@@ -1874,7 +1944,7 @@ export class Collection {
   } {
     const today = this.today;
     const rolloverHour = this.settings.rolloverHour;
-    const deckIdsByUid = new Map([...this.decks.values()].map((deck) => [deck.uid, deck.id]));
+    const deckIdsByUid = this.deckIdsByUid();
     const compensated = compensatedEventIds([...this.events.values()]);
     const counts = new Map<number, { newDone: number; revDone: number }>();
     const totals = { newDone: 0, revDone: 0 };

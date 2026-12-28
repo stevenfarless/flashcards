@@ -7,6 +7,9 @@ For a file-by-file comparison of retained upstream material and project addition
 ## Original application upstream
 
 This project originated as a fork of [`mlynchdev/anki-flashcards-web`](https://github.com/mlynchdev/anki-flashcards-web).
+It is now an independent product, developed on its own roadmap and
+released on its own schedule; the upstream notice below is retained for
+the portions that originated there.
 
 Copyright (c) 2026 Mark Lynch.
 

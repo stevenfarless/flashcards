@@ -345,6 +345,10 @@ describe('media limits and safety', () => {
     expect(unsafeMediaNameReason('pic.png')).toBeNull();
     expect(mediaMimeType('pic.png')).toBe('image/png');
     expect(mediaMimeType('song.MP3')).toBe('audio/mpeg');
+    expect(mediaMimeType('_Heebo-Bold.ttf')).toBe('font/ttf');
+    expect(mediaMimeType('font.OTF')).toBe('font/otf');
+    expect(mediaMimeType('font.woff')).toBe('font/woff');
+    expect(mediaMimeType('font.woff2')).toBe('font/woff2');
     expect(mediaMimeType('run.exe')).toBeUndefined();
     expect(mediaMimeType('clip.mp4')).toBeUndefined();
   });
@@ -408,5 +412,63 @@ describe('csv import limits', () => {
     expect(res.skippedTotal).toBe(1);
     expect(res.skipped[0].kind).toBe('note');
     expect(res.skipped[0].reason).toMatch(/no cards/);
+  });
+});
+
+describe('font media import (#281)', () => {
+  const fontModels = (css: string) =>
+    JSON.stringify({
+      [BASIC_ID]: {
+        id: BASIC_ID,
+        name: 'Hebrew Test',
+        type: 0,
+        flds: [
+          { name: 'Front', ord: 0 },
+          { name: 'Back', ord: 1 },
+        ],
+        tmpls: [{ name: 'Card 1', ord: 0, qfmt: '{{Front}}', afmt: '{{FrontSide}}' }],
+        css,
+        sortf: 0,
+      },
+    });
+  const css = `@font-face { font-family: Heebo; src: url("_Heebo-Regular.ttf"); }
+@font-face { font-family: Heebo; font-weight: 700; src: url("_Heebo-Bold.ttf"); }
+.card { font-family: Heebo; }`;
+
+  it('imports bundled .ttf fonts instead of skipping them', async () => {
+    const { col } = await freshCol();
+    const res = await importApkg(
+      col,
+      await buildApkg({
+        models: fontModels(css),
+        notes: [[1700000000001, 'g-good', BASIC_ID, 'Q', 'A']],
+        cards: [[1800000000001, 1700000000001, 0]],
+        revlog: [],
+        media: { '0': '_Heebo-Regular.ttf', '1': '_Heebo-Bold.ttf' },
+        mediaFiles: { '0': new Uint8Array([1, 2, 3]), '1': new Uint8Array([4, 5, 6]) },
+      }),
+    );
+    expect(res.media).toBe(2);
+    expect(res.partial).toBe(false);
+    expect(res.notices).toEqual([]);
+    expect(col.mediaNames.has('_Heebo-Bold.ttf')).toBe(true);
+    expect((await col.getMedia('_Heebo-Regular.ttf'))?.type).toBe('font/ttf');
+  });
+
+  it('warns when a referenced font is missing from the package', async () => {
+    const { col } = await freshCol();
+    const res = await importApkg(
+      col,
+      await buildApkg({
+        models: fontModels(css),
+        notes: [[1700000000001, 'g-good', BASIC_ID, 'Q', 'A']],
+        cards: [[1800000000001, 1700000000001, 0]],
+        revlog: [],
+        media: { '0': '_Heebo-Regular.ttf' },
+        mediaFiles: { '0': new Uint8Array([1, 2, 3]) },
+      }),
+    );
+    expect(res.media).toBe(1);
+    expect(res.notices.some((n) => n.reason.includes('"_Heebo-Bold.ttf"'))).toBe(true);
   });
 });

@@ -20,7 +20,7 @@ them:
 
 - Accounts are optional. Signed out, the app is fully usable from
   IndexedDB on the device.
-- Sync covers text and data only. Images and audio stay on the device
+- Sync covers text and data only. Images, audio and fonts stay on the device
   that imported them; there is no cloud media storage.
 - The Firebase project runs on the Spark (no-cost) plan with no billing
   attached, and Firebase Storage is unused. The free quota is shared

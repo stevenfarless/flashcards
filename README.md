@@ -45,7 +45,7 @@ media. Reviews run on FSRS-6, the same algorithm Anki uses by default, and
 SM-2 is there if you prefer the older one. Your cards live on your device in
 IndexedDB, and you can export a full backup any time. If you sign in, your
 decks and review history also sync through Firestore so a second device sees
-the same collection. Images and audio stay on the device that imported them.
+the same collection. Images, audio and fonts stay on the device that imported them.
 
 The interface follows the device. Large titles and grouped lists on the
 phone, a sidebar and deck grid on desktop, a study card you flip and swipe
@@ -188,7 +188,7 @@ for sign-in.
 
 Signed out, your collection stays in your browser on your device. Signing
 in syncs decks, notes, cards, review history, and settings through
-Firebase; images and audio never leave the device that imported them. The
+Firebase; images, audio and fonts never leave the device that imported them. The
 app has no ads, analytics, or tracking. See
 [docs/privacy.md](docs/privacy.md) for the full description, including
 export and account deletion.
@@ -273,7 +273,7 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 ## Not implemented
 
 - Sync with AnkiWeb is not implemented.
-- Syncing media files. Images and audio from `.apkg` imports stay in the browser that imported them.
+- Syncing media files. Images, audio and fonts from `.apkg` imports stay in the browser that imported them.
 - Card JavaScript (scripts are stripped for safety; image occlusion masks
   are drawn by the app instead).
 - Deck options from the new Anki package format (`.anki21b`). Those decks get the default

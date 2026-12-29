@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { useEffect, useRef } from 'preact/hooks';
 import { sanitizeCss } from './cardCss';
+import { cssMediaNames, fontFaceBlocks, rewriteFontFace } from '../core/cssMedia';
 import { guardCardContrast } from './cardContrast';
 import { hasMath, renderMath } from './math';
 import { col, isDark } from './state';
@@ -78,6 +79,38 @@ async function mediaUrl(name: string): Promise<string | undefined> {
   const url = URL.createObjectURL(blob);
   mediaUrls.set(name, url);
   return url;
+}
+
+const installedFontFaces = new Set<string>();
+
+/**
+ * Installs a deck's bundled fonts (#281). @font-face does not take
+ * effect inside the shadow root (the reason KaTeX faces are hoisted in
+ * math.ts), so each rule from the note-type CSS — or a template <style>
+ * block, which sanitize() strips from the card HTML — is rewritten to
+ * the stored media's blob URL and registered once on the document.
+ * rewriteFontFace drops remote/data sources and reserved family names,
+ * so a deck font can neither fetch anything nor restyle the app
+ * chrome. A font that is not on this device is simply not installed;
+ * the card falls back, and a later render retries.
+ */
+async function installFontFaces(texts: string[]): Promise<void> {
+  for (const block of texts.flatMap(fontFaceBlocks)) {
+    const resolved = new Map<string, string>();
+    await Promise.all(
+      cssMediaNames(block).map(async (name) => {
+        const url = await mediaUrl(name);
+        if (url) resolved.set(name, url);
+      }),
+    );
+    const rewritten = rewriteFontFace(block, (name) => resolved.get(name));
+    if (!rewritten || installedFontFaces.has(rewritten)) continue;
+    installedFontFaces.add(rewritten);
+    const style = document.createElement('style');
+    style.dataset.deckFont = '';
+    style.textContent = rewritten;
+    document.head.appendChild(style);
+  }
 }
 
 function soundTags(html: string, withControls: boolean): string {
@@ -519,6 +552,7 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
+    void installFontFaces([props.css, props.html]);
     let cancelled = false;
     // LaTeX (#41): typesets \(...\)/\[...\] in the sanitized DOM;
     // a no-op (and no KaTeX download) when the card has no math. The

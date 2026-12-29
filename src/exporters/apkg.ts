@@ -38,6 +38,7 @@ import {
 } from '../core/types';
 import { getSql } from '../importers/sqljs';
 import { isImageOcclusionNotetype, ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION } from '../core/imageOcclusion';
+import { cssMediaNames } from '../core/cssMedia';
 
 export interface ApkgMediaFile {
   name: string;
@@ -102,9 +103,9 @@ function zipPackage(built: BuiltApkg): Uint8Array {
   return zipSync(entries);
 }
 
-/** Media referenced by `notes`, loaded from the collection (same rule as the deck export). */
-async function loadReferencedMedia(col: Collection, notes: Note[]): Promise<ApkgMediaFile[]> {
-  const refs = referencedMediaNames(notes);
+/** Media referenced by `notes` and their note types, loaded from the collection (same rule as the deck export). */
+async function loadReferencedMedia(col: Collection, notes: Note[], notetypes: Notetype[]): Promise<ApkgMediaFile[]> {
+  const refs = referencedMediaNames(notes, notetypes);
   const media: ApkgMediaFile[] = [];
   for (const name of [...refs].sort()) {
     if (!col.mediaNames.has(name)) continue;
@@ -668,12 +669,12 @@ function dconfJson(c: DeckConfig): Record<string, unknown> {
 // ---------- media ----------
 
 /**
- * Media filenames referenced by note fields: `<img|audio|source|video
- * src=...>` and `[sound:...]`, the same scan the importer uses to warn
- * about broken references (`checkBrokenMediaRefs`). Remote URLs and
- * data/blob URLs are not local media.
+ * Media filenames referenced by note fields (`<img|audio|source|video
+ * src=...>`, `[sound:...]`) and by note-type CSS/templates (`url(...)`,
+ * which is where a bundled font's @font-face points, #281). Remote URLs
+ * and data/blob URLs are not local media.
  */
-export function referencedMediaNames(notes: Note[]): Set<string> {
+export function referencedMediaNames(notes: Note[], notetypes: Notetype[] = []): Set<string> {
   const names = new Set<string>();
   const add = (ref: string | undefined): void => {
     if (!ref) return;
@@ -689,6 +690,11 @@ export function referencedMediaNames(notes: Note[]): Set<string> {
         add(m[1] ?? m[2] ?? m[3]);
       }
       for (const m of value.matchAll(/\[sound:([^\]]+)\]/g)) add(m[1]);
+    }
+  }
+  for (const nt of notetypes) {
+    for (const text of [nt.css, ...nt.templates.flatMap((t) => [t.qfmt, t.afmt])]) {
+      for (const name of cssMediaNames(text)) names.add(name);
     }
   }
   return names;
@@ -871,7 +877,7 @@ export async function exportApkg(col: Collection, deckId: number): Promise<ApkgE
 
   // Only media the exported notes actually reference — not the backup's
   // substring heuristic, and not files that are stored but unreferenced.
-  const media = await loadReferencedMedia(col, notes);
+  const media = await loadReferencedMedia(col, notes, notetypes);
 
   const built = await buildAnki2(
     { notes, cards, revlog, decks, configs, notetypes, media },
@@ -919,7 +925,7 @@ export async function exportColpkg(col: Collection): Promise<ColpkgExportResult>
   const revlog = [...col.revlog.values()].filter((r) => cardIds.has(r.cardId));
   // Only media the notes actually reference — not files that are stored
   // but unreferenced (same rule as the deck export).
-  const media = await loadReferencedMedia(col, notes);
+  const media = await loadReferencedMedia(col, notes, notetypes);
 
   const built = await buildAnki2(
     { notes, cards, revlog, decks, configs, notetypes, media },

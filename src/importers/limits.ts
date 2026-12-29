@@ -181,8 +181,11 @@ export function inspectZip(data: Uint8Array, limits: ImportLimits = IMPORT_LIMIT
 // ---------- media ----------
 
 // Extensions the app can actually render: images via <img>, audio via
-// <audio>. Anything else (video, documents, executables) is skipped with a
-// reason instead of being stored, since it could never be shown.
+// <audio>, and fonts via the @font-face rules in note-type CSS (#281;
+// CardView rewrites those to blob URLs). Anything else (video,
+// documents, executables) is skipped with a reason instead of being
+// stored, since it could never be shown. Fonts share the same per-file
+// and total media caps as images and audio.
 const MEDIA_MIME_TYPES: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -200,6 +203,10 @@ const MEDIA_MIME_TYPES: Record<string, string> = {
   m4a: 'audio/mp4',
   flac: 'audio/flac',
   aac: 'audio/aac',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
 };
 
 /** The MIME type for a media filename, or undefined when the type is not renderable. */

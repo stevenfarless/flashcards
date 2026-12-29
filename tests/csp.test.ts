@@ -44,6 +44,9 @@ describe('Content-Security-Policy', () => {
     // imported decks (CardView leaves those srcs untouched).
     expect(directives.get('img-src')).toEqual(['\'self\'', 'blob:', 'data:', 'https:']);
     expect(directives.get('media-src')).toEqual(['\'self\'', 'blob:', 'data:', 'https:']);
+    // blob: for bundled deck fonts rewritten from IndexedDB media
+    // (#281); no data:/https: fonts, so a deck cannot fetch one.
+    expect(directives.get('font-src')).toEqual(['\'self\'', 'blob:']);
   });
 
   it('keeps network, plugins, and frames same-origin or off', () => {

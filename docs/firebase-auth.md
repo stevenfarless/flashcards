@@ -84,7 +84,10 @@ the config.
   neutral — the same whether or not an account exists for the address —
   so the flow does not reveal which addresses have accounts. Google
   sign-in users have no password to reset; the reset screen points them
-  back to Continue with Google.
+  back to Continue with Google. Switching between sign-in,
+  create-account, and reset modes moves keyboard focus to the email
+  field, since the button that triggered the switch unmounts and would
+  otherwise drop focus to the page body (issue #288).
 - **Password change:** Settings → Account → Change password (issue
   #277) changes the password while signed in. It asks for the current
   password first and re-authenticates with it
@@ -225,8 +228,9 @@ provider (two accounts keep separate collections, sign-out teardown,
 legacy migration, per-account wipe, failed-flush abort, local-only mode)
 and the mid-sync sign-out discard in `SyncClient`. `tests/device-meta.test.ts`
 covers the device-level store, and `tests/auth-screen.test.ts` covers the
-sign-in form's validation and the password-reset mode (#276: prefill,
-neutral confirmation, failure states); `tests/password-reset.test.ts`
+sign-in form's validation, the password-reset mode (#276: prefill,
+neutral confirmation, failure states), and focus moving to the email
+field on mode switches (#288); `tests/password-reset.test.ts`
 covers the provider's call into the Firebase SDK with the SDK mocked.
 `tests/password-change.test.ts` covers the signed-in password change
 (#277: re-authenticate then update, wrong-current abort, Google-only

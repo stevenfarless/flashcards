@@ -175,4 +175,40 @@ describe('AuthScreen', () => {
       root.remove();
     }
   });
+
+  it('moves focus to the email field on every mode switch instead of dropping it to the body (#288)', async () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    try {
+      render(h(AuthScreen, null), root);
+      await tick();
+      const byText = (text: string) =>
+        [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+      const email = () => root.querySelector('input[type="email"]') as HTMLInputElement;
+      // Mounting the screen does not steal focus.
+      expect(document.activeElement).not.toBe(email());
+
+      // Each switch is driven the way a keyboard user drives it: the
+      // button holds focus when it is activated, and in the reset
+      // switches that button unmounts, which used to drop focus to
+      // the body.
+      for (const [button, submitLabel] of [
+        ['Forgot password?', 'Send reset email'],
+        ['Back to sign in', 'Sign in'],
+        ['No account yet? Create one', 'Create account'],
+        ['Already have an account? Sign in', 'Sign in'],
+      ] as const) {
+        const trigger = byText(button)!;
+        trigger.focus();
+        expect(document.activeElement).toBe(trigger);
+        trigger.click();
+        await tick();
+        expect(byText(submitLabel)).toBeTruthy();
+        expect(document.activeElement).toBe(email());
+      }
+    } finally {
+      render(null, root);
+      root.remove();
+    }
+  });
 });

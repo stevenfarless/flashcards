@@ -116,6 +116,20 @@ for (const [width, height] of [
 ]) {
   assertPngSize(`dist/apple-splash-${width}x${height}.png`, width, height);
 }
+// The translucent tab bar, navbar and sheet backdrop rely on
+// backdrop-filter blur. If the CSS minifier ever drops the standard
+// form again (it did when the source declared it before the -webkit-
+// form, issue #266), Chromium and Firefox get no blur and scrolling
+// text stays sharp and readable through the bar. Fail the build unless
+// both forms survive into the shipped CSS.
+const cssText = readdirSync('dist/assets')
+  .filter((name) => name.endsWith('.css'))
+  .map((name) => readFileSync(join('dist/assets', name), 'utf8'))
+  .join('\n');
+if (!/(?<!-webkit-)backdrop-filter:/.test(cssText) || !cssText.includes('-webkit-backdrop-filter:')) {
+  console.error('Refusing to ship CSS without both backdrop-filter forms (see issue #266).');
+  process.exit(1);
+}
 const sw = readFileSync('dist/sw.js', 'utf8');
 if (!sw.includes('index.html')) {
   console.error('Service worker does not contain the offline app-shell fallback.');

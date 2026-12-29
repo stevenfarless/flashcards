@@ -165,7 +165,10 @@ export function DeckDetail({ deckId }: { deckId: number }) {
     );
   }
 
-  const due = dueOfCounts(node.counts);
+  // The detail screen is about studying this deck on its own, so it
+  // shows studyCounts; the deck list shows the deck's share of the
+  // root-capped total instead (#282).
+  const due = dueOfCounts(node.studyCounts);
   const retention = retentionForDeck(deckId);
   const upNext = col.upNext(deckId, 4);
   const sub =
@@ -195,21 +198,21 @@ export function DeckDetail({ deckId }: { deckId: number }) {
           </div>
           <div class="stat-trio">
             <div class="stat-box">
-              <b>{node.counts.new}</b>
+              <b>{node.studyCounts.new}</b>
               <span>
                 <i class="dot-new" />
                 New
               </span>
             </div>
             <div class="stat-box">
-              <b>{node.counts.learn}</b>
+              <b>{node.studyCounts.learn}</b>
               <span>
                 <i class="dot-learn" />
                 Learning
               </span>
             </div>
             <div class="stat-box">
-              <b>{node.counts.review}</b>
+              <b>{node.studyCounts.review}</b>
               <span>
                 <i class="dot-review" />
                 Review

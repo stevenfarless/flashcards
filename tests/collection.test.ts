@@ -550,6 +550,26 @@ describe('gathering across subdecks', () => {
     col.saveConfig({ ...col.configFor(top.id), reviewSort: 'random' });
     expect(new Set(studyOrder(col, top.id, 10)).size).toBe(3);
   });
+
+  it('deck tree counts partition the root-capped queue by home deck (#282)', async () => {
+    const { col, top } = await sections();
+    // Every card is a due review and the shared review limit is 15, so
+    // studying SD yields 15; the tree shares must add up to that, not
+    // show 15 on the parent and on every subdeck.
+    col.bulk('setup', (api) => {
+      for (const c of [...col.cards.values()]) {
+        api.putCard({ ...c, state: CardState.Review, ivl: 5, ease: 2.5, due: col.today });
+      }
+    });
+    col.saveConfig({ ...col.configFor(top.id), revPerDay: 15 });
+    const node = col.deckTree().find((n) => n.deck.id === top.id)!;
+    expect(node.counts).toEqual({ new: 0, learn: 0, review: 15 });
+    expect(node.children.reduce((s, c) => s + c.counts.review, 0)).toBe(15);
+    expect(node.children.every((c) => c.counts.review < 15)).toBe(true);
+    // Studying a subdeck directly still applies its own limit.
+    expect(node.children.map((c) => c.studyCounts.review)).toEqual([10, 10, 10]);
+    expect(col.counts(node.children[0].deck.id).review).toBe(10);
+  });
 });
 
 describe('sibling burying (#178)', () => {

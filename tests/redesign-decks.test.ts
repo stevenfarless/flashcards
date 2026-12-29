@@ -258,6 +258,38 @@ describe('Decks screen (rendered)', () => {
     expect(root.querySelector('.due-num')?.textContent).toBe('3');
   });
 
+  it('subdeck rows share the parent daily limit instead of each claiming it (#282)', async () => {
+    const subs = ['A', 'B', 'C', 'D'].map((n) => seedDeck(`Hebrew::${n}`, 30));
+    const parent = col.deckByName('Hebrew')!;
+    col.saveConfig({ ...col.configFor(parent.id), newPerDay: 20 });
+    render(h(DeckList, {}), root);
+    await tick();
+    expect(root.querySelector('.due-num')?.textContent).toBe('20');
+    expect(rowNamed('Hebrew')?.querySelector('.due-pill')?.textContent).toBe('20 due');
+    // Shares of the root-capped queue add up to the parent, in gather
+    // order; no subdeck repeats the full 20 the parent already claims.
+    const pills = subs.map((_, i) => rowNamed('ABCD'[i])?.querySelector('.due-pill')?.textContent);
+    expect(pills).toEqual(['20 due', '0 due', '0 due', '0 due']);
+    expect(rowNamed('B')?.querySelector('.deck-sub')?.textContent).toBe("Beyond today's limit");
+    // Studying a subdeck on its own still yields its own limit, as in
+    // Anki by default: its Study button stays enabled where the share
+    // is zero, without repeating the full-limit count, and the detail
+    // screen shows the study-alone counts.
+    const studyBtn = rowNamed('B')?.querySelector('.deck-study') as HTMLButtonElement;
+    expect(studyBtn.textContent).toContain('Study');
+    expect(studyBtn.textContent).not.toContain('20');
+    expect(studyBtn.disabled).toBe(false);
+    const node = col.deckTree().find((n) => n.deck.id === parent.id)!;
+    expect(node.counts).toEqual({ new: 20, learn: 0, review: 0 });
+    expect(node.children.map((c) => c.counts.new)).toEqual([20, 0, 0, 0]);
+    expect(node.children.map((c) => c.studyCounts.new)).toEqual([20, 20, 20, 20]);
+    render(h(DeckDetail, { deckId: subs[1].id }), root);
+    await tick();
+    expect(root.querySelector('.stat-box b')?.textContent).toBe('20');
+    const detailStudy = root.querySelector('.detail-actions .primary-btn') as HTMLButtonElement;
+    expect(detailStudy.disabled).toBe(false);
+  });
+
   it('opens the deck detail when a row is tapped', async () => {
     const deck = seedDeck('Spanish', 2);
     render(h(DeckList, {}), root);

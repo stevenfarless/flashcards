@@ -33,7 +33,9 @@ function RowCounts({ node }: { node: DeckNode }) {
   if (c.new > 0) parts.push(<DotCount n={c.new} kind="new" label="new" />);
   if (c.learn > 0) parts.push(<DotCount n={c.learn} kind="learn" label="learning" />);
   if (c.review > 0) parts.push(<DotCount n={c.review} kind="review" label="review" />);
-  if (!parts.length) return <span>All caught up</span>;
+  // A zero share with cards still waiting means the shared daily limit
+  // was spent elsewhere in the tree, not that this deck is caught up.
+  if (!parts.length) return <span>{dueOfCounts(node.studyCounts) > 0 ? "Beyond today's limit" : 'All caught up'}</span>;
   return <>{parts}</>;
 }
 
@@ -42,10 +44,19 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
     <>
       {nodes.map((n) => {
         const due = dueOfCounts(n.counts);
+        // The pill shows this deck's share of the root-capped total
+        // (#282). The Study button studies this deck on its own, where
+        // a parent's limit does not apply, so it stays enabled while
+        // studyCounts has cards and only names a count when the share
+        // and the study-alone yield agree.
+        const studyDue = dueOfCounts(n.studyCounts);
         const hasKids = n.children.length > 0;
         const collapsed = n.deck.collapsed;
         const empty = n.total === 0;
-        const progress = deckProgress(n.deck.id, due);
+        // A deck waiting beyond the shared limit has made no progress
+        // on today's queue; deckProgress alone would read a full bar
+        // for a zero share with nothing studied yet.
+        const progress = due === 0 && studyDue > 0 ? 0 : deckProgress(n.deck.id, due);
         // Separator lines up with the start of the deck name: row padding +
         // tile + gap, plus the twisty and the nesting indent when present.
         const sep = 74 + depth * 18 + (hasKids ? 42 : 0);
@@ -55,7 +66,7 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
               class={`deck-row${hasKids ? ' has-twisty' : ''}`}
               role="button"
               tabIndex={0}
-              aria-label={`${n.label}, ${empty ? 'no cards yet' : `${due} due`}`}
+              aria-label={`${n.label}, ${empty ? 'no cards yet' : due === 0 && studyDue > 0 ? "beyond today's limit" : `${due} due`}`}
               style={`--sep:${sep}px;--pad:${16 + depth * 18}px`}
               onClick={(e) => {
                 // The twisty and the Study button are real buttons inside
@@ -105,7 +116,7 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
               </span>
               <button
                 class="deck-study"
-                disabled={empty ? !!n.deck.dyn : due === 0}
+                disabled={empty ? !!n.deck.dyn : studyDue === 0}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (empty) navigate(`add?deck=${n.deck.id}`);
@@ -121,7 +132,7 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
                 ) : (
                   <>
                     <Icon name="play" />
-                    Study {due} due
+                    {due > 0 && studyDue === due ? `Study ${due} due` : 'Study'}
                   </>
                 )}
               </button>

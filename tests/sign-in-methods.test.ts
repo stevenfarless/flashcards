@@ -25,6 +25,10 @@ const fakeSdkUser = {
   uid: 'uid-a',
   email: 'a@example.com',
   providerData: [{ providerId: 'password' }, { providerId: 'google.com' }],
+  getIdTokenResult: async () => ({
+    authTime: new Date(1_700_000_000_000).toISOString(),
+    claims: { firebase: { sign_in_provider: 'google.com' } },
+  }),
 };
 const fakeAuth: { currentUser: typeof fakeSdkUser | null } = { currentUser: fakeSdkUser };
 
@@ -111,6 +115,7 @@ class FakeAuthProvider implements AuthProvider {
   errors = new Map<string, unknown>();
   redirect: RedirectOutcome = NO_REDIRECT;
   authTimeMs: number | null = null;
+  signInProvider: string | null = null;
   private current: AuthUser | null = null;
   private listeners = new Set<(u: AuthUser | null) => void>();
 
@@ -197,6 +202,9 @@ class FakeAuthProvider implements AuthProvider {
   async lastAuthTime() {
     return this.authTimeMs;
   }
+  async lastAuthProof() {
+    return { authTimeMs: this.authTimeMs, signInProvider: this.signInProvider };
+  }
   async deleteUser() {
     this.current = null;
   }
@@ -215,6 +223,7 @@ interface Harness {
     user: AuthUser | null;
     redirect?: RedirectOutcome;
     authTimeMs?: number | null;
+    signInProvider?: string | null;
   }) => { auth: FakeAuthProvider; session: AccountSession };
 }
 
@@ -253,6 +262,7 @@ function makeHarness(): Harness {
       next.restore(opts.user);
       next.redirect = opts.redirect ?? NO_REDIRECT;
       next.authTimeMs = opts.authTimeMs ?? null;
+      next.signInProvider = opts.signInProvider ?? null;
       return { auth: next, session: build(next) };
     },
   };
@@ -592,6 +602,90 @@ describe('removing a sign-in method', () => {
     expect(next.session.user?.providers).toEqual(['google.com']);
   });
 
+  it('abandoned unlink redirect: a recent password sign-in does not resume it', async () => {
+    const h = makeHarness();
+    h.preferRedirect.value = true;
+    await bothSession(h);
+    // Signed in with the password just before starting, so the
+    // baseline auth time is recent — but it proves the password,
+    // not the Google method that would remain.
+    h.auth.authTimeMs = h.clock.now - 30_000;
+    h.auth.signInProvider = 'password';
+    const result = await h.session.unlinkSignInMethod('password');
+    expect(result.redirecting).toBe(true);
+    expect(h.linkStore.intent).toMatchObject({
+      action: 'unlink-password',
+      baselineAuthTimeMs: h.clock.now - 30_000,
+    });
+
+    // Abandoned at Google, back in the app with no redirect outcome,
+    // having signed in with the password again since: the auth time
+    // is fresh and after the intent, which used to be enough.
+    h.clock.now += 60_000;
+    const next = h.respawn({
+      user: { uid: 'uid-a', email: 'a@example.com', providers: ['password', 'google.com'] },
+      authTimeMs: h.clock.now,
+      signInProvider: 'password',
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingLink).toBeNull();
+    expect(next.session.snapshot.linkNotice).toMatch(/not changed/);
+    expect(next.session.snapshot.linkNotice).toMatch(/Google confirmation was not completed/);
+    expect(next.session.user?.providers).toEqual(['password', 'google.com']);
+    expect(next.auth.calls).toEqual([]);
+    expect(h.linkStore.intent).toBeNull();
+    await expect(next.session.resumePendingLink()).rejects.toThrow(/No sign-in method/);
+  });
+
+  it('abandoned unlink redirect: an unchanged Google auth time does not resume it', async () => {
+    const h = makeHarness();
+    h.preferRedirect.value = true;
+    await bothSession(h);
+    // Google was proven before the user started removing the
+    // password; that earlier proof is the baseline, not a fresh
+    // confirmation for this removal.
+    h.auth.authTimeMs = h.clock.now - 30_000;
+    h.auth.signInProvider = 'google.com';
+    await h.session.unlinkSignInMethod('password');
+
+    h.clock.now += 60_000;
+    const next = h.respawn({
+      user: { uid: 'uid-a', email: 'a@example.com', providers: ['password', 'google.com'] },
+      authTimeMs: h.clock.now - 90_000,
+      signInProvider: 'google.com',
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingLink).toBeNull();
+    expect(next.session.snapshot.linkNotice).toMatch(/Google confirmation was not completed/);
+    expect(next.session.user?.providers).toEqual(['password', 'google.com']);
+    expect(next.auth.calls).toEqual([]);
+    expect(h.linkStore.intent).toBeNull();
+  });
+
+  it('unlink redirect without a redirect report resumes on a moved Google auth time', async () => {
+    const h = makeHarness();
+    h.preferRedirect.value = true;
+    await bothSession(h);
+    h.auth.authTimeMs = h.clock.now - 30_000;
+    h.auth.signInProvider = 'password';
+    await h.session.unlinkSignInMethod('password');
+
+    // No operationType came back (the installed-iOS case the
+    // fallback exists for), but the token shows a Google sign-in
+    // newer than the baseline: Google was proven.
+    h.clock.now += 60_000;
+    const next = h.respawn({
+      user: { uid: 'uid-a', email: 'a@example.com', providers: ['password', 'google.com'] },
+      authTimeMs: h.clock.now,
+      signInProvider: 'google.com',
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingLink).toMatchObject({ action: 'unlink-password' });
+    await next.session.resumePendingLink();
+    expect(next.auth.calls).toEqual(['unlink:password']);
+    expect(next.session.user?.providers).toEqual(['google.com']);
+  });
+
   it('guest/local sessions cannot link or unlink', async () => {
     const h = makeHarness();
     await h.session.init();
@@ -602,6 +696,103 @@ describe('removing a sign-in method', () => {
     expect(h.session.status).toBe('local');
     await expect(h.session.linkGoogle('secret1')).rejects.toThrow(/No account is signed in/);
     expect(h.auth.calls).toEqual([]);
+  });
+});
+
+describe('finishing after a redirect: terminal vs correctable errors', () => {
+  async function armedAddPassword(h: Harness) {
+    h.preferRedirect.value = true;
+    h.auth.providers = ['google.com'];
+    await h.session.init();
+    await h.session.signInWithEmail('a@example.com', 'unused');
+    await h.session.addPassword('new-secret');
+    h.clock.now += 60_000;
+    const next = h.respawn({
+      user: { uid: 'uid-a', email: 'a@example.com', providers: ['google.com'] },
+      redirect: { error: null, errorCode: null, operationType: 'reauthenticate', uid: 'uid-a' },
+      authTimeMs: h.clock.now,
+      signInProvider: 'google.com',
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingLink).toMatchObject({ action: 'add-password' });
+    return next;
+  }
+
+  it('credential-already-in-use stays on screen after the pending change clears', async () => {
+    const h = makeHarness();
+    const next = await armedAddPassword(h);
+    next.auth.errors.set('linkPassword', err('auth/credential-already-in-use'));
+
+    await expect(next.session.resumePendingLink('new-secret')).rejects.toMatchObject({
+      code: 'auth/credential-already-in-use',
+    });
+
+    // The prompt is gone (pending cleared), so the reason must be
+    // in linkNotice, where the notice dialog shows it until
+    // dismissed — not only in the unmounted prompt's local error.
+    expect(next.session.snapshot.pendingLink).toBeNull();
+    expect(h.linkStore.intent).toBeNull();
+    expect(next.session.snapshot.linkNotice).toMatch(/different account/);
+    expect(next.session.snapshot.linkNotice).toMatch(/not merged/);
+    expect(next.session.user?.providers).toEqual(['google.com']);
+  });
+
+  it('a password Firebase rejects keeps the pending change for correction', async () => {
+    const h = makeHarness();
+    const next = await armedAddPassword(h);
+
+    // Local rule first, then Firebase's own rejection: both are
+    // fixable in the prompt, so neither clears the pending change
+    // nor leaves a notice behind.
+    await expect(next.session.resumePendingLink('12345')).rejects.toThrow(
+      /at least 6 characters/,
+    );
+    expect(next.session.snapshot.pendingLink).toMatchObject({ action: 'add-password' });
+    expect(next.session.snapshot.linkNotice).toBeNull();
+
+    next.auth.errors.set('linkPassword', err('auth/weak-password'));
+    await expect(next.session.resumePendingLink('new-secret')).rejects.toMatchObject({
+      code: 'auth/weak-password',
+    });
+    expect(next.session.snapshot.pendingLink).toMatchObject({ action: 'add-password' });
+    expect(next.session.snapshot.linkNotice).toBeNull();
+    expect(h.linkStore.intent).not.toBeNull();
+
+    next.auth.errors.delete('linkPassword');
+    await next.session.resumePendingLink('better-secret');
+    expect(next.session.user?.providers).toEqual(['google.com', 'password']);
+    expect(next.session.snapshot.pendingLink).toBeNull();
+    expect(next.session.snapshot.linkNotice).toBeNull();
+  });
+
+  it('requires-recent-login on unlink clears the pending change with its reason kept', async () => {
+    const h = makeHarness();
+    h.preferRedirect.value = true;
+    h.auth.providers = ['password', 'google.com'];
+    h.auth.authTimeMs = h.clock.now - 30_000;
+    h.auth.signInProvider = 'password';
+    await h.session.init();
+    await h.session.signInWithEmail('a@example.com', 'secret1');
+    await h.session.unlinkSignInMethod('password');
+    h.clock.now += 60_000;
+    const next = h.respawn({
+      user: { uid: 'uid-a', email: 'a@example.com', providers: ['password', 'google.com'] },
+      redirect: { error: null, errorCode: null, operationType: 'reauthenticate', uid: 'uid-a' },
+      authTimeMs: h.clock.now,
+      signInProvider: 'google.com',
+    });
+    await next.session.init();
+    expect(next.session.snapshot.pendingLink).toMatchObject({ action: 'unlink-password' });
+    next.auth.errors.set('unlink', err('auth/requires-recent-login'));
+
+    await expect(next.session.resumePendingLink()).rejects.toMatchObject({
+      code: 'auth/requires-recent-login',
+    });
+    expect(next.session.snapshot.pendingLink).toBeNull();
+    expect(h.linkStore.intent).toBeNull();
+    expect(next.session.snapshot.linkNotice).toMatch(/not changed/);
+    expect(next.session.snapshot.linkNotice).toMatch(/sign in again/);
+    expect(next.session.user?.providers).toEqual(['password', 'google.com']);
   });
 });
 
@@ -620,6 +811,62 @@ describe('pending link intent', () => {
     backing.set([...backing.keys()][0], '{"v":1,"uid":"uid-a","action":"delete-everything"}');
     expect(store.load()).toBeNull();
     expect(backing.size).toBe(0);
+  });
+
+  it('unlink-password needs Google proof; add-password needs only recent auth', () => {
+    const now = 1_700_000_000_000;
+    const unlink = createPendingLinkIntent('uid-a', 'unlink-password', now, now - 30_000);
+    const base = {
+      intent: unlink,
+      uid: 'uid-a',
+      providers: ['password', 'google.com'],
+      operationType: null,
+      redirectUid: null,
+      now: now + 60_000,
+    };
+    // Recent password auth after the intent: not Google proof.
+    expect(
+      evaluatePendingLink({ ...base, authTimeMs: now + 60_000, signInProvider: 'password' }).kind,
+    ).toBe('not-confirmed');
+    // Google auth that predates the baseline move: not fresh proof.
+    expect(
+      evaluatePendingLink({ ...base, authTimeMs: now - 30_000, signInProvider: 'google.com' }).kind,
+    ).toBe('not-confirmed');
+    // No baseline was readable: the token alone cannot prove it.
+    const noBaseline = createPendingLinkIntent('uid-a', 'unlink-password', now);
+    expect(
+      evaluatePendingLink({
+        ...base,
+        intent: noBaseline,
+        authTimeMs: now + 60_000,
+        signInProvider: 'google.com',
+      }).kind,
+    ).toBe('not-confirmed');
+    // Google auth newer than the baseline: proof, no redirect report needed.
+    expect(
+      evaluatePendingLink({ ...base, authTimeMs: now + 60_000, signInProvider: 'google.com' }).kind,
+    ).toBe('resume');
+    // Firebase's own redirect report is proof on its own.
+    expect(
+      evaluatePendingLink({
+        ...base,
+        operationType: 'reauthenticate',
+        redirectUid: 'uid-a',
+        authTimeMs: now + 60_000,
+        signInProvider: 'password',
+      }).kind,
+    ).toBe('resume');
+    // Add-password starts Google-only, so recent auth is Google auth.
+    const add = createPendingLinkIntent('uid-a', 'add-password', now);
+    expect(
+      evaluatePendingLink({
+        ...base,
+        intent: add,
+        providers: ['google.com'],
+        authTimeMs: now + 60_000,
+        signInProvider: null,
+      }).kind,
+    ).toBe('resume');
   });
 
   it('a completed Google link is reported even past the intent TTL', () => {
@@ -685,6 +932,20 @@ describe('FirebaseAuthProvider sign-in methods (SDK mocked)', () => {
     const failure = err('auth/credential-already-in-use');
     sdk.linkWithPopup.mockRejectedValueOnce(failure);
     await expect(provider.linkGoogleWithPopup()).rejects.toBe(failure);
+  });
+
+  it('lastAuthProof reads auth_time and sign_in_provider from the ID token', async () => {
+    const provider = new FirebaseAuthProvider();
+    await expect(provider.lastAuthProof()).resolves.toEqual({
+      authTimeMs: 1_700_000_000_000,
+      signInProvider: 'google.com',
+    });
+    await expect(provider.lastAuthTime()).resolves.toBe(1_700_000_000_000);
+    fakeAuth.currentUser = null;
+    await expect(provider.lastAuthProof()).resolves.toEqual({
+      authTimeMs: null,
+      signInProvider: null,
+    });
   });
 
   it('friendly messages: already-in-use, already-linked, account-exists points to Settings', () => {

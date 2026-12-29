@@ -108,6 +108,17 @@ export interface AuthProvider {
    */
   lastAuthTime(): Promise<number | null>;
   /**
+   * The signed-in account's last authentication proof from the ID
+   * token: when it authenticated (auth_time) and which provider it
+   * authenticated with (the firebase.sign_in_provider claim, e.g.
+   * 'google.com' or 'password'). Either field is null when signed
+   * out or the token cannot be read. Removing the password after a
+   * Google redirect (#280) needs the provider, not just the time:
+   * a recent password sign-in must not stand in for proving the
+   * Google method that remains.
+   */
+  lastAuthProof(): Promise<AuthProof>;
+  /**
    * Re-authenticates the signed-in account with Google through a
    * popup, whichever providers it has (#280). Used before adding a
    * password to a Google account and before removing the password
@@ -171,6 +182,12 @@ export interface AuthProvider {
    * re-authentication) and for which account.
    */
   checkRedirect(): Promise<RedirectOutcome>;
+}
+
+/** Last authentication proof from the ID token; see lastAuthProof. */
+export interface AuthProof {
+  authTimeMs: number | null;
+  signInProvider: string | null;
 }
 
 export interface RedirectOutcome {
@@ -354,15 +371,24 @@ export class FirebaseAuthProvider implements AuthProvider {
   }
 
   async lastAuthTime(): Promise<number | null> {
+    return (await this.lastAuthProof()).authTimeMs;
+  }
+
+  async lastAuthProof(): Promise<AuthProof> {
     try {
       const auth = await this.getAuth();
       const user = auth.currentUser;
-      if (!user) return null;
+      if (!user) return { authTimeMs: null, signInProvider: null };
       const result = await user.getIdTokenResult();
       const ms = Date.parse(result.authTime);
-      return Number.isFinite(ms) ? ms : null;
+      const firebase = result.claims.firebase as { sign_in_provider?: unknown } | undefined;
+      return {
+        authTimeMs: Number.isFinite(ms) ? ms : null,
+        signInProvider:
+          typeof firebase?.sign_in_provider === 'string' ? firebase.sign_in_provider : null,
+      };
     } catch {
-      return null;
+      return { authTimeMs: null, signInProvider: null };
     }
   }
 

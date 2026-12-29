@@ -20,11 +20,23 @@
  *   more before the password provider is removed.
  *
  * The intent carries no credentials and no email: only the account
- * uid it belongs to, the action, and when it was created and expires.
+ * uid it belongs to, the action, when it was created and expires,
+ * and (for 'unlink-password') the account's auth time before leaving.
  * On return it is honoured only for the same account, unexpired, with
  * the redirect outcome the action needs. Anything else — cancelled at
  * Google, a different account, an expired intent, a stale
  * authentication — clears the intent and changes nothing.
+ *
+ * Proving Google matters most for 'unlink-password', where both
+ * methods are on the account and a recent authentication could be a
+ * password sign-in that never went near Google. A bare recent auth
+ * time therefore does not resume that action: either Firebase
+ * reports this load's redirect re-authenticated the account, or the
+ * ID token shows a Google sign-in (sign_in_provider 'google.com')
+ * whose auth time moved past the baseline captured before leaving.
+ * 'add-password' starts from a Google-only account, so a recent
+ * authentication there can only be Google and the auth-time proof
+ * the deletion flow uses (#252) is enough.
  */
 import { isAuthTimeRecent } from './pendingDeletion';
 
@@ -43,14 +55,34 @@ export interface PendingLinkIntent {
   action: PendingLinkAction;
   createdAt: number;
   expiresAt: number;
+  /**
+   * The account's auth time (ms) before the redirect left, for
+   * 'unlink-password'; null when it could not be read or the action
+   * does not need it. On return, a Google auth time that has moved
+   * past this baseline is what proves the Google confirmation
+   * happened, as opposed to a Google sign-in from before the user
+   * started removing the password.
+   */
+  baselineAuthTimeMs: number | null;
 }
 
 export function createPendingLinkIntent(
   uid: string,
   action: PendingLinkAction,
   now: number,
+  baselineAuthTimeMs: number | null = null,
 ): PendingLinkIntent {
-  return { v: 1, uid, action, createdAt: now, expiresAt: now + PENDING_LINK_TTL_MS };
+  return {
+    v: 1,
+    uid,
+    action,
+    createdAt: now,
+    expiresAt: now + PENDING_LINK_TTL_MS,
+    baselineAuthTimeMs:
+      baselineAuthTimeMs !== null && Number.isFinite(baselineAuthTimeMs)
+        ? baselineAuthTimeMs
+        : null,
+  };
 }
 
 /** Minimal key-value storage seam (production: localStorage). */
@@ -77,7 +109,15 @@ function parseIntent(raw: string | null): PendingLinkIntent | null {
       !Number.isFinite(value.createdAt) ||
       typeof value.expiresAt !== 'number' ||
       !Number.isFinite(value.expiresAt) ||
-      value.expiresAt <= value.createdAt
+      value.expiresAt <= value.createdAt ||
+      // Absent on intents stored before the baseline existed: those
+      // read as no baseline, so only a reported redirect
+      // re-authentication can resume them. A present but malformed
+      // baseline drops the intent instead of guessing.
+      (value.baselineAuthTimeMs !== undefined &&
+        value.baselineAuthTimeMs !== null &&
+        (typeof value.baselineAuthTimeMs !== 'number' ||
+          !Number.isFinite(value.baselineAuthTimeMs)))
     ) {
       return null;
     }
@@ -87,6 +127,7 @@ function parseIntent(raw: string | null): PendingLinkIntent | null {
       action: value.action as PendingLinkAction,
       createdAt: value.createdAt,
       expiresAt: value.expiresAt,
+      baselineAuthTimeMs: value.baselineAuthTimeMs ?? null,
     };
   } catch {
     return null;
@@ -170,10 +211,35 @@ export interface PendingLinkCheck {
   redirectUid: string | null;
   /** When the signed-in account last authenticated (ms), if known. */
   authTimeMs: number | null;
+  /** Provider the last authentication used (sign_in_provider), if known. */
+  signInProvider?: string | null;
   /** Friendly message when the redirect that just returned failed. */
   redirectError?: string | null;
   redirectErrorCode?: string | null;
   now: number;
+}
+
+/**
+ * True when the ID token itself proves a Google confirmation for
+ * this intent: the last authentication used Google, its auth time
+ * moved past the baseline captured before the redirect, and it is
+ * not from before the intent was created (clock skew aside). A
+ * recent password sign-in, a Google sign-in from before the user
+ * started, and an unreadable baseline all fail this, on purpose.
+ */
+export function hasGoogleAuthProof(
+  intent: PendingLinkIntent,
+  authTimeMs: number | null,
+  signInProvider: string | null | undefined,
+): boolean {
+  return (
+    signInProvider === 'google.com' &&
+    intent.baselineAuthTimeMs !== null &&
+    authTimeMs !== null &&
+    Number.isFinite(authTimeMs) &&
+    authTimeMs > intent.baselineAuthTimeMs &&
+    authTimeMs >= intent.createdAt - CLOCK_SKEW_MS
+  );
 }
 
 /**
@@ -217,7 +283,18 @@ export function evaluatePendingLink(check: PendingLinkCheck): PendingLinkOutcome
     check.operationType === 'reauthenticate' && check.redirectUid === intent.uid;
   const authAfterIntent =
     check.authTimeMs !== null && check.authTimeMs >= intent.createdAt - CLOCK_SKEW_MS;
-  if (redirectReauthenticated || authAfterIntent) {
+  // 'unlink-password' must prove Google, the method that remains:
+  // both methods are on the account, so a recent auth time alone
+  // could be a password sign-in after abandoning the redirect, and
+  // resuming on it would remove the password without Google ever
+  // being confirmed. 'add-password' starts Google-only, where a
+  // recent authentication can only be Google.
+  const proven =
+    redirectReauthenticated ||
+    (intent.action === 'unlink-password'
+      ? hasGoogleAuthProof(intent, check.authTimeMs, check.signInProvider)
+      : authAfterIntent);
+  if (proven) {
     // A known auth time that is already too old blocks resuming:
     // linking and unlinking need a recent sign-in, and discovering
     // that mid-action helps nobody. With no readable auth time, the

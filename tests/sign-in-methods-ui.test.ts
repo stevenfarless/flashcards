@@ -283,6 +283,24 @@ describe('return-from-Google prompt (#280)', () => {
     expect(root.querySelector('.toast-probe')?.textContent).toBe('Password added');
   });
 
+  it('add-password: a password Firebase rejects stays in the prompt to correct', async () => {
+    vi.spyOn(session, 'resumePendingLink').mockRejectedValue(
+      Object.assign(new Error('weak'), { code: 'auth/weak-password' }),
+    );
+    render(h(PendingLinkPrompt, { action: 'add-password', email: 'a@example.com' }), root);
+    await tick();
+    const inputs = [...root.querySelectorAll('.sheet input')] as HTMLInputElement[];
+    setInput(inputs[0], 'new-secret');
+    setInput(inputs[1], 'new-secret');
+    await submitSheet();
+    // The prompt is still there with the error in place; terminal
+    // errors are the session's linkNotice instead (covered in
+    // tests/sign-in-methods.test.ts, where the pending change
+    // clears and the notice remains).
+    expect(root.querySelector('[role="alert"]')?.textContent).toMatch(/at least 6 characters/);
+    expect(buttonByText('Add password')).toBeTruthy();
+  });
+
   it('unlink-password: cancel abandons, confirm removes', async () => {
     const cancel = vi.spyOn(session, 'cancelPendingLink').mockImplementation(() => {});
     render(h(PendingLinkPrompt, { action: 'unlink-password', email: 'a@example.com' }), root);

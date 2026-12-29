@@ -156,7 +156,7 @@ things:
   you confirm, cancel, sign out, or after 15 minutes. Adding or
   removing a sign-in method in Settings (for example adding Google to
   a password account) uses the same kind of short-lived note — account
-  identifier, the action, and two timestamps, never a password — when
+  identifier, the action, and timestamps, never a password — when
   Google confirmation happens by redirect. Export a backup
   first if you want to keep your cards — deletion is final.
 

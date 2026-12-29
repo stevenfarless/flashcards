@@ -66,9 +66,16 @@ the config.
   (`auth/credential-already-in-use`) is refused with nothing changed:
   accounts are never merged automatically, because each has its own
   collection. Where Google confirmation crosses a redirect, a
-  short-lived pending intent (account uid, action, two timestamps, no
+  short-lived pending intent (account uid, action, timestamps, no
   credentials) bridges the round trip, as with deletion; adding a
   password asks for it again on return rather than storing it.
+  Removing the password must prove Google, the method that remains:
+  the intent also carries the account's auth time from before the
+  redirect, and the removal only resumes when Firebase reports the
+  redirect re-authenticated the account or the ID token shows a
+  Google sign-in (`sign_in_provider`) newer than that baseline. A
+  recent password sign-in after abandoning the redirect does not
+  resume it.
 - **Password reset:** "Forgot password?" on the sign-in screen sends
   Firebase's reset email (`sendPasswordResetEmail`, issue #276) for the
   entered address; the emailed link lands on Firebase's hosted reset

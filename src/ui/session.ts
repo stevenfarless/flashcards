@@ -60,6 +60,7 @@ import {
 import {
   createPendingLinkIntent,
   evaluatePendingLink,
+  hasGoogleAuthProof,
   localStoragePendingLinkStore,
   type PendingLinkAction,
   type PendingLinkIntent,
@@ -673,17 +674,24 @@ export class AccountSession {
    * password ('add-password') or removes the password
    * ('unlink-password'). Recency is re-checked at this moment; a
    * user who sat at the prompt past Firebase's recent-login window
-   * starts again with nothing changed. A transient failure keeps
-   * the pending action so it can be retried inside the window;
-   * failures that retrying cannot fix clear it.
+   * starts again with nothing changed. A failure the user can fix
+   * in the prompt (a password Firebase rejects) or retry (network)
+   * keeps the pending action; a failure retrying cannot fix clears
+   * it and leaves the reason in linkNotice, because clearing the
+   * pending action unmounts the prompt and an error held only
+   * there would disappear with it.
    */
   async resumePendingLink(newPassword?: string): Promise<{ user: AuthUser }> {
     const pending = this.pendingLinkResume;
     if (!pending) throw new Error('No sign-in method change is waiting to be finished');
     const user = this.current.user;
     const stored = this.pendingLinkStore.load();
+    // Terminal: the pending action is cleared, which unmounts the
+    // prompt, so the reason goes in linkNotice where it stays on
+    // screen until dismissed instead of vanishing with the prompt.
     const fail = (message: string): never => {
       this.clearPendingLink();
+      this.linkNoticeState = message;
       this.refreshSnapshot();
       throw new Error(message);
     };
@@ -694,16 +702,18 @@ export class AccountSession {
       !stored ||
       stored.uid !== pending.intent.uid ||
       stored.action !== pending.intent.action ||
-      stored.createdAt !== pending.intent.createdAt
+      stored.createdAt !== pending.intent.createdAt ||
+      (stored.baselineAuthTimeMs ?? null) !== (pending.intent.baselineAuthTimeMs ?? null)
     ) {
       fail('Your sign-in methods were not changed: the pending change is no longer saved. Start again from Settings.');
     }
     if (this.nowFn() > pending.intent.expiresAt) {
       fail('Your sign-in methods were not changed: the Google confirmation expired. Start again from Settings.');
     }
-    const authTimeMs = await this.requireProvider()
-      .lastAuthTime()
-      .catch(() => null);
+    const proof = await this.requireProvider()
+      .lastAuthProof()
+      .catch(() => ({ authTimeMs: null, signInProvider: null }));
+    const authTimeMs = proof.authTimeMs;
     const recent = pending.redirectReauthenticated
       ? isAuthTimeRecent(authTimeMs, this.nowFn())
       : isAuthRecentForIntent(pending.intent, authTimeMs, this.nowFn());
@@ -713,6 +723,19 @@ export class AccountSession {
     // recent-login window on the link/unlink itself.
     if (!recent && authTimeMs !== null) {
       fail('Your sign-in methods were not changed: the Google confirmation is no longer recent enough. Start again from Settings.');
+    }
+    // Removing the password on the token proof (no redirect report)
+    // re-checks that proof at the moment of removal: if the last
+    // authentication is no longer the Google one that armed the
+    // prompt — a password sign-in since, say — Google is not proven
+    // any more and nothing is removed.
+    if (
+      pending.intent.action === 'unlink-password' &&
+      !pending.redirectReauthenticated &&
+      authTimeMs !== null &&
+      !hasGoogleAuthProof(pending.intent, authTimeMs, proof.signInProvider)
+    ) {
+      fail('Your sign-in methods were not changed: Google confirmation was not completed. Start again from Settings.');
     }
     const providers = user!.providers ?? [];
     try {
@@ -733,19 +756,47 @@ export class AccountSession {
         fail('Your sign-in methods were not changed. Start again from Settings.');
       }
       this.clearPendingLink();
-      const applied = await this.applyProviderUpdate(updated!);
+      this.linkNoticeState = null;
+      let applied: AuthUser;
+      try {
+        applied = await this.applyProviderUpdate(updated!);
+      } catch (e) {
+        // The link/unlink itself already ran; publishing its result
+        // failed. The pending action is gone, so the reason must
+        // outlive the prompt in linkNotice, not vanish with it.
+        this.linkNoticeState = friendlyAuthError(e);
+        this.refreshSnapshot();
+        throw e;
+      }
       this.refreshSnapshot();
       return { user: applied };
     } catch (e) {
       const code = (e as { code?: string })?.code;
+      // Terminal: retrying from the prompt cannot fix these, so the
+      // pending action clears — and the reason moves to linkNotice,
+      // which stays on screen after the prompt unmounts. Everything
+      // else keeps the pending action and is reported in the prompt
+      // itself: a password Firebase rejects (auth/weak-password,
+      // or the local password rule above) can be corrected there,
+      // and a network failure can be retried inside the window.
       if (
         code === 'auth/requires-recent-login' ||
         code === 'auth/credential-already-in-use' ||
         code === 'auth/email-already-in-use' ||
+        code === 'auth/account-exists-with-different-credential' ||
         code === 'auth/provider-already-linked' ||
-        code === 'auth/no-such-provider'
+        code === 'auth/no-such-provider' ||
+        code === 'auth/user-mismatch' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/user-disabled' ||
+        code === 'auth/invalid-email' ||
+        code === 'auth/operation-not-allowed'
       ) {
+        const friendly = friendlyAuthError(e);
         this.clearPendingLink();
+        this.linkNoticeState = /nothing was changed/i.test(friendly)
+          ? friendly
+          : `Your sign-in methods were not changed: ${friendly.charAt(0).toLowerCase()}${friendly.slice(1)}`;
         this.refreshSnapshot();
       }
       throw e;
@@ -802,10 +853,28 @@ export class AccountSession {
     // One pending redirect at a time: a sign-in-method change
     // supersedes any pending deletion, and vice versa.
     this.clearPendingDeletion();
-    const intent = createPendingLinkIntent(user.uid, action, this.nowFn());
+    // Removing the password must prove Google on return, so capture
+    // the auth time before leaving: afterwards, only a Google
+    // authentication newer than this baseline (or Firebase's own
+    // redirect report) counts. An unreadable baseline stays null
+    // and the return then needs that report.
+    const baselineAuthTimeMs =
+      action === 'unlink-password'
+        ? await this.requireProvider()
+            .lastAuthProof()
+            .then((proof) => proof.authTimeMs)
+            .catch(() => null)
+        : null;
+    const intent = createPendingLinkIntent(user.uid, action, this.nowFn(), baselineAuthTimeMs);
     this.pendingLinkStore.save(intent);
     const saved = this.pendingLinkStore.load();
-    if (!saved || saved.uid !== intent.uid || saved.action !== action || saved.createdAt !== intent.createdAt) {
+    if (
+      !saved ||
+      saved.uid !== intent.uid ||
+      saved.action !== action ||
+      saved.createdAt !== intent.createdAt ||
+      (saved.baselineAuthTimeMs ?? null) !== intent.baselineAuthTimeMs
+    ) {
       this.pendingLinkStore.clear();
       throw new Error(
         'This browser would not save the pending change, so Google confirmation cannot continue here. Nothing was changed. Try again in a browser tab or on desktop.',
@@ -844,10 +913,13 @@ export class AccountSession {
       return;
     }
     let authTimeMs: number | null = null;
+    let signInProvider: string | null = null;
     if (user && user.uid === intent.uid) {
-      authTimeMs = await this.requireProvider()
-        .lastAuthTime()
-        .catch(() => null);
+      const proof = await this.requireProvider()
+        .lastAuthProof()
+        .catch(() => ({ authTimeMs: null, signInProvider: null }));
+      authTimeMs = proof.authTimeMs;
+      signInProvider = proof.signInProvider;
     }
     const outcome = evaluatePendingLink({
       intent,
@@ -856,6 +928,7 @@ export class AccountSession {
       operationType: redirect.operationType,
       redirectUid: redirect.uid,
       authTimeMs,
+      signInProvider,
       redirectError: redirect.error,
       redirectErrorCode: redirect.errorCode,
       now: this.nowFn(),

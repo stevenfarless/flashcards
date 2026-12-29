@@ -358,6 +358,9 @@ class FakeAuthProvider implements AuthProvider {
   async linkGoogleWithRedirect() {}
   async linkPassword(): Promise<AuthUser> { throw new Error('not used in this suite'); }
   async unlinkProvider(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async lastAuthProof() {
+    return { authTimeMs: this.authTimeMs, signInProvider: null };
+  }
   async lastAuthTime() {
     return this.authTimeMs;
   }

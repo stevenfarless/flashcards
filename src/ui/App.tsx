@@ -218,7 +218,10 @@ export function PendingLinkPrompt(props: { action: PendingLinkAction; email: str
       toast(adding ? 'Password added' : 'Password sign-in removed', undefined, { icon: 'check' });
     } catch (err) {
       // A correctable error (a password Firebase rejects) keeps the
-      // prompt; a finished or expired change clears it in the session.
+      // prompt and shows here. A terminal error clears the pending
+      // change in the session, which unmounts this prompt; the
+      // session leaves that reason in linkNotice, so it is shown by
+      // the notice dialog instead of disappearing with the prompt.
       setError(friendlyAuthError(err));
       setBusy(false);
     }

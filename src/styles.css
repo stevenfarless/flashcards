@@ -686,10 +686,17 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .content.settings { padding: 2px 20px calc(104px + var(--safe-bottom)); }
 .set-group-label { font-size: 12.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--label2); margin: 24px 6px 8px; }
 .set-group-label:first-of-type { margin-top: 6px; }
+/* Rows wrap instead of clipping (#267): the text column keeps a small
+   minimum basis, so when a wide control (the theme segmented control on
+   a narrow phone) cannot fit beside it, the control moves to its own
+   line rather than crushing the title/description to zero width or
+   running off the group's clipped right edge. At 390px and up every
+   row still fits on one line, so the usual layout is unchanged. */
 .set-row {
-  display: flex; align-items: center; gap: 13px; padding: 13px 16px; position: relative;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 13px; padding: 13px 16px; position: relative;
   width: 100%; text-align: left; min-height: 58px; color: inherit; text-decoration: none;
 }
+.set-row > .switch, .set-row > .stepper, .set-row > .segmented, .set-row > .set-value, .set-row > input.set-number { margin-left: auto; }
 button.set-row, a.set-row { background: none; border: 0; cursor: pointer; font: inherit; }
 button.set-row:active, a.set-row:active { background: var(--field); }
 .set-row + .set-row::before { content: ""; position: absolute; top: 0; left: 63px; right: 0; height: 1px; background: var(--sep); }
@@ -697,33 +704,54 @@ button.set-row:active, a.set-row:active { background: var(--field); }
 .set-row.static { cursor: default; }
 .set-icon { width: 34px; height: 34px; border-radius: 9px; flex: none; display: grid; place-content: center; color: #fff; }
 .set-icon svg { width: 20px; height: 20px; }
-.set-text { flex: 1; min-width: 0; }
-.set-text .t { font-size: 16px; font-weight: 560; letter-spacing: -.01em; display: block; }
-.set-text .d { font-size: 13px; color: var(--label2); line-height: 1.42; margin-top: 2px; display: block; }
-.set-value { color: var(--label2); font-size: 15.5px; display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.set-text { flex: 1 1 40px; min-width: 0; }
+/* A description needs a readable column: below ~110px it wraps into a
+   tall sliver beside the control (Scheduler/stepper rows at 320px), so
+   described rows wrap the control underneath sooner. Title-only rows
+   (Theme) keep the small basis and stay on one line at 390px. */
+.set-row:has(.set-text .d) .set-text { flex-basis: 110px; }
+/* overflow-wrap: anywhere lets an unbreakable value (a long signed-in
+   email in the title, the same email in the sync description) wrap
+   inside the column instead of overflowing under the group's
+   overflow: hidden, where it read as truncated text (#267). */
+.set-text .t { font-size: 16px; font-weight: 560; letter-spacing: -.01em; display: block; overflow-wrap: anywhere; }
+.set-text .d { font-size: 13px; color: var(--label2); line-height: 1.42; margin-top: 2px; display: block; overflow-wrap: anywhere; }
+/* A long right-side value wraps within 45% of the row instead of
+   squeezing the text column or clipping at the edge; the select
+   wrapper is exempt because the select sizes to its longest option. */
+.set-value { color: var(--label2); font-size: 15.5px; display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 45%; overflow-wrap: anywhere; text-align: right; }
+.set-value:has(select) { max-width: none; }
 .set-value svg { width: 18px; height: 18px; color: var(--label3); }
+/* Segmented, stepper, select and number controls are the only tap
+   target in their (static) row, so each is at least 44px tall; switch
+   rows toggle from anywhere in the row, so the switch keeps its
+   compact visual size. */
 .segmented { display: flex; background: var(--fill); border-radius: 13px; padding: 3px; gap: 3px; }
 .segmented button {
-  flex: 1; min-height: 34px; border: 0; background: none; border-radius: 10px;
+  flex: 1; min-height: 44px; border: 0; background: none; border-radius: 10px;
   font-size: 13.5px; font-weight: 600; color: var(--label2); cursor: pointer; padding: 0 12px; white-space: nowrap;
 }
 .segmented button[aria-pressed="true"] { background: var(--seg-active); color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.14); }
 .set-seg { flex: none; }
 .stepper { display: inline-flex; align-items: center; gap: 2px; background: var(--field); border-radius: 11px; padding: 3px; flex: none; }
 .stepper button {
-  width: 36px; height: 34px; border-radius: 8px; font-size: 19px; font-weight: 600; color: var(--accent);
+  width: 44px; height: 44px; border-radius: 8px; font-size: 19px; font-weight: 600; color: var(--accent);
   display: grid; place-content: center; border: 0; background: none; cursor: pointer; padding: 0;
 }
 .stepper button:active { background: var(--card); }
 .stepper output { min-width: 30px; text-align: center; font-size: 16px; font-weight: 700; }
-.set-select {
+/* Element-qualified selectors on purpose (#267): the global form rule
+   (input[type='number'], select) outranks a lone class, so .set-number
+   alone lost width: 90px to width: 100% and the input took the whole
+   row, crushing the label column to 0px at every width. */
+select.set-select {
   appearance: none; -webkit-appearance: none; border: 0; background: transparent;
-  font-size: 15.5px; color: var(--label); text-align: right; min-height: 36px; padding: 0;
+  font-size: 15.5px; color: var(--label); text-align: right; min-height: 44px; padding: 0;
   width: auto; max-width: 220px; cursor: pointer; box-shadow: none !important;
 }
-.set-number {
-  width: 90px; border: 0; background: transparent; font-size: 16px; font-weight: 700;
-  text-align: right; min-height: 36px; padding: 0; box-shadow: none !important;
+input.set-number {
+  width: 90px; flex: none; border: 0; background: transparent; font-size: 16px; font-weight: 700;
+  text-align: right; min-height: 44px; padding: 0; box-shadow: none !important;
 }
 .set-foot { font-size: 13px; line-height: 1.55; color: var(--label2); margin: 10px 6px 0; }
 .version-line { text-align: center; font-size: 12.5px; color: var(--label3); margin: 30px 0 0; line-height: 1.6; }

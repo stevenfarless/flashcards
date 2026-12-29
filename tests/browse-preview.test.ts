@@ -14,6 +14,9 @@ import { DeckDetail } from '../src/ui/DeckDetail';
 // #268: Browse previews showed raw [sound:file.mp3] markup. Preview
 // extraction is display-only (previewText); search keeps matching the
 // stored field text, media filenames included, exactly as before.
+// #269: adjacent template fragments ran together with no separator
+// ("Show Españolcaballo"); block/structural boundaries now separate,
+// inline formatting does not split words.
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 50));
 let root: HTMLElement;
@@ -92,6 +95,37 @@ describe('previewText (#268)', () => {
     expect(previewText('  hola\n\n  mundo  ')).toBe('hola mundo');
     expect(previewText('')).toBe('');
   });
+
+  it('separates block and structural fragments instead of running them together (#269)', () => {
+    // The reported case: a hint's summary label beside the hinted word.
+    expect(
+      previewText('<details class="hint"><summary>Show Español</summary>caballo</details>'),
+    ).toBe('Show Español caballo');
+    expect(previewText('<div>horse</div><div>caballo</div>')).toBe('horse caballo');
+    expect(previewText('<p>uno</p><p>dos</p>')).toBe('uno dos');
+    expect(previewText('<h2>Animals</h2>caballo')).toBe('Animals caballo');
+    expect(previewText('<ul><li>uno</li><li>dos</li></ul>')).toBe('uno dos');
+    expect(previewText('<table><tr><td>caballo</td><td>horse</td></tr></table>')).toBe('caballo horse');
+    expect(previewText('front<hr id="answer">back')).toBe('front back');
+    expect(previewText('<blockquote>hola</blockquote>mundo')).toBe('hola mundo');
+    expect(previewText('<ruby><rb>漢</rb><rt>kan</rt></ruby>字')).toBe('漢 kan 字');
+    expect(previewText('<DIV CLASS="front">hola</DIV><DIV>mundo</DIV>')).toBe('hola mundo');
+  });
+
+  it('keeps words split by inline formatting whole (#269)', () => {
+    expect(previewText('<b>ho</b>la')).toBe('hola');
+    expect(previewText('<span style="color:red">cab</span>allo')).toBe('caballo');
+    expect(previewText('H<sub>2</sub>O')).toBe('H2O');
+    expect(previewText('x<sup>2</sup>')).toBe('x2');
+    expect(previewText('<a href="https://example.com">ho</a>la <em>mundo</em>.')).toBe('hola mundo.');
+  });
+
+  it('does not strand punctuation after a separator (#269)', () => {
+    expect(previewText('<div>hola</div>.')).toBe('hola.');
+    expect(previewText('<p>hola</p>, mundo')).toBe('hola, mundo');
+    expect(previewText('(<div>hola</div>)')).toBe('(hola)');
+    expect(previewText('el <img src="horse.png" alt="caballo">.')).toBe('el (image: caballo).');
+  });
 });
 
 describe('Browse previews (#268)', () => {
@@ -144,6 +178,20 @@ describe('Browse previews (#268)', () => {
     expect(root.querySelectorAll('.card-row')).toHaveLength(1);
     expect(root.textContent).toContain('Paris (audio)');
     expect(root.textContent).not.toContain('[sound:');
+  });
+
+  it('hint template fragments are separated in card rows (#269)', async () => {
+    const deck = col.getOrCreateDeck('Spanish');
+    const nt = structuredClone(col.notetypes.get(NT_BASIC)!);
+    nt.templates[0].qfmt = '{{Front}}{{hint:Back}}';
+    col.notetypes.set(nt.id, nt);
+    col.addNote(NT_BASIC, ['horse', 'caballo'], [], deck.id);
+    render(h(Browse, null), root);
+    await tick();
+    const rows = root.querySelectorAll('.card-row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain('horse Show Back caballo');
+    expect(rows[0].textContent).not.toContain('Backcaballo');
   });
 
   it('deck "Up next" rows use the same clean preview', async () => {

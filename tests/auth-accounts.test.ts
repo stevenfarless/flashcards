@@ -78,6 +78,7 @@ class FakeAuthProvider implements AuthProvider {
     this.current = null;
     this.emit();
   }
+  async updatePassword() {}
   async reauthenticate() {}
   async reauthenticateWithGoogleRedirect() {}
   async lastAuthTime() {

@@ -10,7 +10,7 @@ import { importErrorMessage } from '../src/importers/importError';
 import { ImportLimitError } from '../src/importers/limits';
 import { getSql } from '../src/importers/sqljs';
 import type { FirestoreBackend, FirestoreDocSnapshot } from '../src/sync/firestoreBackend';
-import { FirestoreSyncClient } from '../src/sync/firestoreTransport';
+import { FirestoreSyncClient, eventToWire } from '../src/sync/firestoreTransport';
 
 /**
  * Issue #272: an import whose save aborted left a partially created deck
@@ -345,6 +345,73 @@ describe('concurrent imports cannot defeat atomicity (#272)', () => {
     expect(col.notes.has(replacement.id)).toBe(true);
   });
 
+  it('holds the exclusion across backup replace staging, not just commit', async () => {
+    const source = new Collection(new MemoryPersistence());
+    source.clock = () => 1_700_000_100_000;
+    await source.load();
+    const replacement = source.addNote(NT_BASIC, ['replacement', 'data'], [], DEFAULT_DECK_ID);
+    await source.putMedia('pic.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+    await source.flush();
+    const backup = await makeBackup(source);
+    expect(backup.media).toHaveLength(1);
+
+    const persistence = new AbortWritePersistence();
+    const col = await loadedCol(persistence);
+    col.addNote(NT_BASIC, ['existing', 'gone'], [], DEFAULT_DECK_ID);
+    await col.flush();
+
+    // Hold the replace open inside staging: the staged collection's
+    // media write waits on the gate. The exclusion must already be
+    // held here — checking only at entry and at commit let an import
+    // start and succeed during staging, and the commit then silently
+    // wiped it.
+    const held = gate();
+    let entered!: () => void;
+    const enteredStaging = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const originalPutMedia = Collection.prototype.putMedia;
+    Collection.prototype.putMedia = async function (this: Collection, name: string, data: Blob) {
+      if (this !== col) {
+        entered();
+        await held.promise;
+      }
+      return originalPutMedia.call(this, name, data);
+    };
+    try {
+      const restore = restoreBackup(col, backup, true);
+      await enteredStaging;
+      expect(col.isImporting).toBe(true);
+
+      let importRan = false;
+      await expect(
+        col.importAtomically(async () => {
+          importRan = true;
+          col.addNote(NT_BASIC, ['racing', 'import'], [], DEFAULT_DECK_ID);
+        }),
+      ).rejects.toBeInstanceOf(ImportInProgressError);
+      expect(importRan).toBe(false);
+      // A second replace staging at the same time is refused too.
+      await expect(restoreBackup(col, backup, true)).rejects.toBeInstanceOf(ImportInProgressError);
+      await expect(restoreBackup(col, backup, false)).rejects.toBeInstanceOf(ImportInProgressError);
+
+      held.release();
+      await restore;
+    } finally {
+      Collection.prototype.putMedia = originalPutMedia;
+    }
+    expect(col.isImporting).toBe(false);
+    expect(col.notes.size).toBe(1);
+    expect(col.notes.has(replacement.id)).toBe(true);
+    expect(col.mediaNames.has('pic.png')).toBe(true);
+
+    // The lock is released: a later import runs normally.
+    await col.importAtomically(async () => {
+      col.addNote(NT_BASIC, ['after', 'replace'], [], DEFAULT_DECK_ID);
+    });
+    expect(col.notes.size).toBe(2);
+  });
+
   it('rejects an import started inside a transaction instead of dropping atomicity', async () => {
     const persistence = new AbortWritePersistence();
     const col = await loadedCol(persistence);
@@ -361,7 +428,7 @@ describe('concurrent imports cannot defeat atomicity (#272)', () => {
   });
 });
 
-describe('in-flight sync stops at phase boundaries when an import starts (#272)', () => {
+describe('in-flight sync stops at phase boundaries when an import interrupts it (#272)', () => {
   /**
    * Recording backend stub. Hooks run inside a phase so a test can
    * start a held import mid-run and observe which later phases the
@@ -371,9 +438,13 @@ describe('in-flight sync stops at phase boundaries when an import starts (#272)'
     writeEventCalls = 0;
     writeRecordCalls: string[] = [];
     queryCalls: string[] = [];
+    queryByDeviceCalls = 0;
     onWriteEvents: (() => void) | null = null;
     onWriteRecords: (() => void) | null = null;
-    onQuery: ((collection: string) => FirestoreDocSnapshot[] | null) | null = null;
+    onQuery:
+      | ((collection: string) => Promise<FirestoreDocSnapshot[] | null> | FirestoreDocSnapshot[] | null)
+      | null = null;
+    onQueryEventsByDevice: (() => FirestoreDocSnapshot[]) | null = null;
 
     async writeEvents(): Promise<void> {
       this.writeEventCalls++;
@@ -392,10 +463,11 @@ describe('in-flight sync stops at phase boundaries when an import starts (#272)'
     async deleteDocs(): Promise<void> {}
     async queryCollection(collection: string): Promise<FirestoreDocSnapshot[]> {
       this.queryCalls.push(collection);
-      return this.onQuery?.(collection) ?? [];
+      return (await this.onQuery?.(collection)) ?? [];
     }
     async queryEventsByDevice(): Promise<FirestoreDocSnapshot[]> {
-      return [];
+      this.queryByDeviceCalls++;
+      return this.onQueryEventsByDevice?.() ?? [];
     }
   }
 
@@ -516,6 +588,201 @@ describe('in-flight sync stops at phase boundaries when an import starts (#272)'
     await client.sync();
     expect(col.settings.learnAheadMins).toBe(99);
     expect(client.getState().cursors.settings).not.toBeNull();
+  });
+
+  // The bail is sticky: an import that starts AND finishes during a
+  // phase still stops the run. A point-in-time isImporting check saw
+  // no import at the boundary and acted on state gathered across it.
+  // These tests stop the client inside the hook so the automatic
+  // follow-up run cannot mask what the interrupted run itself did.
+
+  it('applies no snapshot-guard deletions when an import completes during the guard pull', async () => {
+    const persistence = new AbortWritePersistence();
+    const col = await loadedCol(persistence);
+    const existing = col.addNote(NT_BASIC, ['existing', 'keep'], [], DEFAULT_DECK_ID);
+    await col.flush();
+    // Offline past tombstone retention, so the run opens with the
+    // snapshot guard. The stub server holds nothing live, so an
+    // applied guard would delete every local record.
+    const now = 1_700_000_000_000;
+    col.firestoreSyncState = {
+      ...col.firestoreSyncState,
+      lastSyncAt: now - 91 * 24 * 60 * 60_000,
+      lastFullSweep: now,
+    };
+    const backend = new StubBackend();
+    const client = new FirestoreSyncClient(col, 'user-1', { backend, now: () => now });
+    let importedId = 0;
+    backend.onQuery = async (collection) => {
+      if (collection !== 'tombstones') return null;
+      backend.onQuery = null;
+      // The import starts and commits while the guard pull is in
+      // flight; its records are absent from the guard's live set.
+      await col.importAtomically(async () => {
+        importedId = col.addNote(NT_BASIC, ['imported', 'mid-guard'], [], DEFAULT_DECK_ID).id;
+      });
+      client.stop();
+      return null;
+    };
+
+    await client.sync();
+    // No guard deletions, no push, and the run did not record a
+    // completed sync over the interrupted guard.
+    expect(col.notes.has(existing.id)).toBe(true);
+    expect(col.notes.has(importedId)).toBe(true);
+    expect(col.notes.size).toBe(2);
+    expect(backend.writeRecordCalls).toEqual([]);
+    expect(client.getState().lastSyncAt).toBe(now - 91 * 24 * 60 * 60_000);
+  });
+
+  it('does not apply a pull page or end idle when an import completes during the fetch', async () => {
+    const persistence = new AbortWritePersistence();
+    const col = await loadedCol(persistence);
+    col.addNote(NT_BASIC, ['question', 'answer'], [], DEFAULT_DECK_ID);
+    await col.flush();
+    const settingsBefore = { ...col.settings };
+    const now = 1_700_000_000_000;
+    col.firestoreSyncState = { ...col.firestoreSyncState, lastSyncAt: now - 1000, lastFullSweep: now };
+
+    const backend = new StubBackend();
+    const client = new FirestoreSyncClient(col, 'user-1', { backend, now: () => now });
+    backend.onQuery = async (collection) => {
+      if (collection !== 'settings') return null;
+      backend.onQuery = null;
+      await col.importAtomically(async () => {
+        col.addNote(NT_BASIC, ['imported', 'mid-pull'], [], DEFAULT_DECK_ID);
+      });
+      client.stop();
+      return [
+        {
+          id: 'settings',
+          data: { ...settingsBefore, learnAheadMins: 99 },
+          receivedAtMs: 1_700_000_500_000,
+        },
+      ];
+    };
+
+    await client.sync();
+    // The page was skipped, not applied, and the cursor did not
+    // advance past it; the run stopped instead of ending idle over
+    // a pull that never happened.
+    expect(col.settings.learnAheadMins).toBe(settingsBefore.learnAheadMins);
+    expect(client.getState().cursors.settings).toBeNull();
+    expect(client.getState().lastSyncAt).toBe(now - 1000);
+    expect(client.status.state).not.toBe('idle');
+  });
+
+  it('does not mark a sweep done when an import completes during it', async () => {
+    const persistence = new AbortWritePersistence();
+    const col = await loadedCol(persistence);
+    col.addNote(NT_BASIC, ['question', 'answer'], [], DEFAULT_DECK_ID);
+    await col.flush();
+    const now = 1_700_000_000_000;
+    // Sweep due (lastFullSweep 0), guard not (synced a second ago).
+    col.firestoreSyncState = { ...col.firestoreSyncState, lastSyncAt: now - 1000, lastFullSweep: 0 };
+
+    const backend = new StubBackend();
+    const client = new FirestoreSyncClient(col, 'user-1', { backend, now: () => now });
+    let eventsQueries = 0;
+    backend.onQuery = async (collection) => {
+      // The pull queries events first; the sweep queries it again.
+      if (collection !== 'events' || ++eventsQueries !== 2) return null;
+      await col.importAtomically(async () => {
+        col.addNote(NT_BASIC, ['imported', 'mid-sweep'], [], DEFAULT_DECK_ID);
+      });
+      client.stop();
+      return null;
+    };
+
+    await client.sync();
+    // The interrupted sweep is partial and must not be marked done;
+    // the follow-up run re-sweeps.
+    expect(eventsQueries).toBe(2);
+    expect(client.getState().lastFullSweep).toBe(0);
+    expect(client.getState().lastSyncAt).toBe(now - 1000);
+  });
+
+  it('re-records a gap whose fill a rollback discarded, and fills it on the next run', async () => {
+    const persistence = new AbortWritePersistence();
+    const col = await loadedCol(persistence);
+    const note = col.addNote(NT_BASIC, ['question', 'answer'], [], DEFAULT_DECK_ID);
+    await col.flush();
+    const cardId = col.cardsOfNote(note.id)[0].id;
+    await col.answer(cardId, 3, 0);
+    await col.answer(cardId, 3, 0);
+    await col.answer(cardId, 3, 0);
+    await col.flush();
+    const seq3 = [...col.events.values()].find((e) => e.deviceSequence === 3)!;
+    // Sequence 3 never arrived on this device; the vector records
+    // the gap below the max seen.
+    col.events.delete(seq3.eventId);
+    const now = 1_700_000_000_000;
+    col.firestoreSyncState = {
+      ...col.firestoreSyncState,
+      lastSyncAt: now - 1000,
+      lastFullSweep: now,
+      devices: {
+        [col.deviceId]: {
+          contiguousThrough: 2,
+          maxSeen: 3,
+          gaps: [{ seq: 3, firstSeenAt: now - 1000 }],
+          lost: [],
+        },
+      },
+    };
+
+    const backend = new StubBackend();
+    const client = new FirestoreSyncClient(col, 'user-1', { backend, now: () => now });
+    // The fill returns a corrupt doc ahead of the real event, so
+    // applyPage falls back to applying events one at a time. An
+    // import starting during that fallback (simulated at the first
+    // apply call, snapshot taken before any fill lands) means the
+    // real event applies over the running import, observeEvents
+    // clears the gap, and the import's rollback then discards the
+    // filled event. Gap fills have no cursor to re-deliver it.
+    backend.onQueryEventsByDevice = () => [
+      {
+        id: 'corrupt',
+        data: { eventId: 'corrupt', deviceId: 'other-device', deviceSequence: 1 },
+        receivedAtMs: now,
+      },
+      { id: seq3.eventId, data: eventToWire(seq3), receivedAtMs: now },
+    ];
+    const held = gate();
+    let entered!: () => void;
+    const importEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let importPromise: Promise<void> | null = null;
+    const originalApply = col.applyReviewEvents.bind(col);
+    col.applyReviewEvents = async (events) => {
+      if (!importPromise && events.length === 2) {
+        importPromise = col.importAtomically(async () => {
+          col.addNote(NT_BASIC, ['doomed', 'import'], [], DEFAULT_DECK_ID);
+          entered();
+          await held.promise;
+          throw new DOMException('AbortError', 'AbortError');
+        });
+        await importEntered;
+      }
+      return originalApply(events);
+    };
+
+    await client.sync();
+    expect(client.status.state).toBe('pending');
+    held.release();
+    await expect(importPromise).rejects.toMatchObject({ name: 'AbortError' });
+    // The rollback discarded the filled event and the imported note.
+    expect(col.events.has(seq3.eventId)).toBe(false);
+    expect(col.notes.size).toBe(1);
+
+    // The next run recomputes the vector from the settled log, so
+    // the gap is recorded again and the fill is retried — not
+    // forgotten with the cleared vector the rollback left behind.
+    await client.sync();
+    expect(backend.queryByDeviceCalls).toBe(2);
+    expect(col.events.has(seq3.eventId)).toBe(true);
+    expect(client.getState().devices[col.deviceId].gaps).toEqual([]);
   });
 });
 

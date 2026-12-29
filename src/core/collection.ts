@@ -362,8 +362,9 @@ export class Collection {
   private flushing: Promise<void> = Promise.resolve();
   /**
    * Depth of importAtomically() calls in progress (#272); a backup
-   * replace (replaceWith) holds it too, so an import and a replace can
-   * never interleave in either direction. While it is held, scheduled
+   * replace holds it across staging and commit (replaceAtomically),
+   * so an import and a replace can never interleave in either
+   * direction. While it is held, scheduled
    * and external flushes are held and listener emits are deferred, so
    * no partial import can persist, sync, or render before the import
    * commits as one write — or rolls back entirely. A second import or
@@ -373,6 +374,17 @@ export class Collection {
    * survive navigating away and back.
    */
   private importDepth = 0;
+  /**
+   * Bumped every time an import or backup replace starts (#272). Sync
+   * captures it at the start of a run and compares at phase boundaries:
+   * a point-in-time isImporting check misses an import that starts and
+   * finishes during one phase (a snapshot-guard pull, a sweep page),
+   * and the run would then act on state gathered across the import —
+   * guard deletions over a live set that predates the imported
+   * records, a partial sweep marked done, an idle status over a
+   * skipped pull page. The counter makes the interruption sticky.
+   */
+  private importGenerationCount = 0;
   /** True only for importAtomically's own commit flush (and replaceWith's flushes). */
   private importCommitting = false;
   private emitDeferred = false;
@@ -622,6 +634,15 @@ export class Collection {
   /** True while an atomic import or backup replace is in progress (#272); sync must not run. */
   get isImporting(): boolean {
     return this.importDepth > 0;
+  }
+
+  /**
+   * How many imports/replaces have started on this collection (#272).
+   * Sync compares it across a run so an import that started and
+   * finished mid-run still stops the run at its next boundary.
+   */
+  get importGeneration(): number {
+    return this.importGenerationCount;
   }
 
   emit() {
@@ -5019,14 +5040,35 @@ export class Collection {
    * commit. No importer nests inside another, so nothing legitimate
    * is refused.
    */
-  async importAtomically<T>(fn: () => Promise<T>): Promise<T> {
+  /**
+   * Takes the import/replace exclusion (#272) or throws
+   * ImportInProgressError. Every acquisition bumps importGeneration,
+   * so a sync run already in flight notices the interruption even if
+   * the import finishes before the run's next phase boundary.
+   */
+  private acquireImportLock(opMessage: string) {
     if (this.importDepth > 0) throw new ImportInProgressError();
-    if (this.op) {
-      throw new ImportInProgressError(
-        'Another change is already in progress. Wait for it to finish, then try the import again.',
-      );
-    }
+    if (this.op) throw new ImportInProgressError(opMessage);
     this.importDepth++;
+    this.importGenerationCount++;
+  }
+
+  /** Releases the exclusion and resumes held flushes and emits. */
+  private releaseImportLock() {
+    this.importDepth--;
+    // Unsaved work from before a failed import (or held during a
+    // replace staging that failed) still needs its flush.
+    if (this.puts.size || this.dels.size || this.journalDirty) this.scheduleFlush();
+    if (this.emitDeferred) {
+      this.emitDeferred = false;
+      this.emit();
+    }
+  }
+
+  async importAtomically<T>(fn: () => Promise<T>): Promise<T> {
+    this.acquireImportLock(
+      'Another change is already in progress. Wait for it to finish, then try the import again.',
+    );
     try {
       // Let a flush already in flight settle first, so its batch is
       // either persisted or re-queued before the snapshot is taken and
@@ -5108,13 +5150,7 @@ export class Collection {
         throw error;
       }
     } finally {
-      this.importDepth--;
-      // Unsaved work from before a failed import still needs its flush.
-      if (this.puts.size || this.dels.size || this.journalDirty) this.scheduleFlush();
-      if (this.emitDeferred) {
-        this.emitDeferred = false;
-        this.emit();
-      }
+      this.releaseImportLock();
     }
   }
 
@@ -5137,6 +5173,49 @@ export class Collection {
   }
 
   /**
+   * Runs a backup replace as one excluded unit (#272): the import lock
+   * is held across staging AND the commit, and `fn` receives the
+   * commit callback to call with the staged collection once staging
+   * finishes. Holding the lock only at commit (the earlier shape) let
+   * an import start and succeed while the replacement was still being
+   * staged, and the commit then silently wiped the imported records;
+   * a second replace staging at the same time raced the same way.
+   * While the lock is held, imports and replaces are rejected,
+   * scheduled flushes and emits are held, and sync does not start
+   * (isImporting) — the live collection is about to be replaced, so
+   * nothing may persist, sync, or render against it in the meantime.
+   * If staging or the commit throws, the live collection is untouched
+   * and the held flushes/emits resume on release.
+   */
+  async replaceAtomically<T>(
+    fn: (commit: (source: Collection) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    this.acquireImportLock(
+      'Another change is already in progress. Wait for it to finish, then try again.',
+    );
+    let active = true;
+    let committed = false;
+    try {
+      return await fn(async (source) => {
+        if (!active) throw new Error('Replace commit called after staging finished');
+        if (committed) throw new Error('Replace already committed');
+        if (source === this) throw new Error('Cannot replace a collection with itself');
+        committed = true;
+        // Only the commit's own flushes go through; staging held them.
+        this.importCommitting = true;
+        try {
+          await this.replaceWithLocked(source);
+        } finally {
+          this.importCommitting = false;
+        }
+      });
+    } finally {
+      active = false;
+      this.releaseImportLock();
+    }
+  }
+
+  /**
    * Atomically replaces this collection with a fully prepared collection.
    * The source must be staged and flushed before this is called. The live
    * in-memory state is reloaded only after the persistence transaction commits.
@@ -5147,31 +5226,12 @@ export class Collection {
    * holds the import lock for its duration so an import starting
    * mid-replace is rejected the same way, instead of snapshotting the
    * pre-replace state and flushing it back over the replacement.
-   * Holding the lock also holds scheduled flushes and defers emits
-   * until the reload, and keeps sync from starting (isImporting);
-   * importCommitting lets this method's own flushes through.
+   * Callers that stage the source first (backup restore) use
+   * replaceAtomically so the exclusion spans the staging too.
    */
   async replaceWith(source: Collection) {
     if (source === this) throw new Error('Cannot replace a collection with itself');
-    if (this.importDepth > 0) throw new ImportInProgressError();
-    if (this.op) {
-      throw new ImportInProgressError(
-        'Another change is already in progress. Wait for it to finish, then try again.',
-      );
-    }
-    this.importDepth++;
-    this.importCommitting = true;
-    try {
-      await this.replaceWithLocked(source);
-    } finally {
-      this.importCommitting = false;
-      this.importDepth--;
-      if (this.puts.size || this.dels.size || this.journalDirty) this.scheduleFlush();
-      if (this.emitDeferred) {
-        this.emitDeferred = false;
-        this.emit();
-      }
-    }
+    await this.replaceAtomically((commit) => commit(source));
   }
 
   private async replaceWithLocked(source: Collection) {

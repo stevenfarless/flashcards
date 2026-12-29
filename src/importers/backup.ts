@@ -1,5 +1,5 @@
 // Full-collection backup as JSON (notes, cards, review history, decks, presets, note types, settings).
-import { Collection, ImportInProgressError } from '../core/collection';
+import { Collection } from '../core/collection';
 import { MemoryPersistence } from '../core/db';
 import type { Card, Deck, DeckConfig, Note, Notetype, Revlog, ReviewEvent, Settings } from '../core/types';
 import { formatBytes } from '../core/storage';
@@ -80,14 +80,25 @@ export async function restoreBackup(
   replace: boolean,
   limits: Partial<ImportLimits> = {},
 ): Promise<ImportResult> {
-  // A replace must not start while an import is running (#272): the
-  // staging below is separate, but the commit would land under the
-  // import's snapshot/flush hold, and the import's commit or rollback
-  // would then write over the replaced collection. Reject up front,
-  // before staging, so the outcome does not depend on which finishes
-  // first; replaceWith enforces the same guard at commit time, and a
-  // merge is refused by importAtomically.
-  if (replace && col.isImporting) throw new ImportInProgressError();
+  // A replace holds the collection's import exclusion from here
+  // through staging and commit (#272, replaceAtomically): checking
+  // only at entry and again at commit let an import start and succeed
+  // during staging, and the commit then silently wiped it. A merge
+  // needs no such span — importAtomically refuses it while any import
+  // or replace is running, and holds the exclusion itself.
+  if (replace) {
+    return col.replaceAtomically((commit) => restoreBackupInner(col, b, true, limits, commit));
+  }
+  return restoreBackupInner(col, b, false, limits);
+}
+
+async function restoreBackupInner(
+  col: Collection,
+  b: Backup,
+  replace: boolean,
+  limits: Partial<ImportLimits>,
+  commit?: (source: Collection) => Promise<void>,
+): Promise<ImportResult> {
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...limits };
   if (b.version !== 1) throw new Error(`Unsupported backup version: ${String(b.version)}`);
   for (const [label, value] of [
@@ -179,7 +190,7 @@ export async function restoreBackup(
   }
 
   // A replacement is built away from the live collection. Its records and
-  // media are committed to the live database together in replaceWith().
+  // media are committed to the live database together at the commit below.
   // A merge writes into the live collection, so it runs as one atomic
   // import instead (#272): a failed save leaves no partial merge behind.
   const target = replace ? new Collection(new MemoryPersistence(false)) : col;
@@ -210,7 +221,10 @@ export async function restoreBackup(
     return count;
   };
   const media = replace ? await apply() : await col.importAtomically(apply);
-  if (replace) await col.replaceWith(target);
+  // Commit through the callback replaceAtomically handed us: the
+  // exclusion has been held since before staging, so this cannot
+  // land over an import that started in the meantime (#272).
+  if (replace) await commit!(target);
 
   return {
     format: 'Backup (.json)',

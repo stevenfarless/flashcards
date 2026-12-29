@@ -597,6 +597,13 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === ' ' || k === 'Enter') {
+        // Space/Enter on a focused interactive element (the Listen
+        // button, Show answer, a grade button, a link or hint summary
+        // in the card) must activate that element natively, not flip
+        // the card (#307). Other shortcuts still apply while a button
+        // holds focus: grading with 1-4 after tabbing to Listen is
+        // the keyboard flow, not an accident.
+        if (eventInInteractive(e)) return;
         e.preventDefault();
         if (!card) return;
         // Space / Enter only flips; grading after the reveal is 1-4.
@@ -770,7 +777,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // without scrolling the answer and can never slide under the grade
   // buttons (#264). listen() already plays the visible face's audio.
   // The hidden face's copy leaves the tab order and the accessibility
-  // tree; backface-visibility alone does neither.
+  // tree; backface-visibility alone does neither. The face itself is
+  // also inert while hidden (below), which covers interactive card
+  // content in the shadow DOM; these attributes stay as the fallback
+  // for browsers without inert.
   const listenButton = (face: 'front' | 'back') => {
     if (!showListen) return null;
     const hidden = face === 'front' ? showAnswer : !showAnswer;
@@ -855,9 +865,13 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                 setDrag(null);
               }}
               onKeyDown={(e: KeyboardEvent) => {
-                // Space/Enter typed into the answer box are text (Enter
-                // submits from the input itself), not a flip.
-                if (eventInInteractive(e, 'input, textarea, select, [contenteditable]')) return;
+                // Space/Enter on an interactive element inside the card
+                // (the Listen button, a link, a hint summary, the
+                // type-answer box) belong to that element, not to the
+                // flip: the keydown bubbles here from the focused
+                // control, and intercepting it would make Listen
+                // unreachable by keyboard (#307).
+                if (eventInInteractive(e)) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   e.stopPropagation();
@@ -878,7 +892,13 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
               {card.flag > 0 && <div class="flag-strip" style={{ background: FLAG_COLORS[card.flag] }} />}
               {col.hasTag(card.noteId, 'marked') && <div class="mark-star">★</div>}
               <div class="card-inner">
-                <div class="card-face card-front">
+                {/* The hidden face is inert, not just backface-hidden:
+                    links, hint summaries, and template speaker buttons
+                    inside its shadow DOM would otherwise stay in the
+                    tab order and the accessibility tree while invisible
+                    (#307). Inert does not stop audio playback, so the
+                    answer-side autoplay on reveal is unaffected. */}
+                <div class="card-face card-front" inert={showAnswer} aria-hidden={showAnswer || undefined}>
                   <CardView
                     html={rendered.question}
                     tts={rendered.tts}
@@ -906,7 +926,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                   {listenButton('front')}
                   {!showAnswer && <div class="flip-hint">Tap card to flip</div>}
                 </div>
-                <div class="card-face back-face">
+                <div class="card-face back-face" inert={!showAnswer} aria-hidden={!showAnswer || undefined}>
                   <CardView
                     html={answerHtml}
                     tts={rendered.tts}

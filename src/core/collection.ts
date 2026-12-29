@@ -225,6 +225,25 @@ type Listener = () => void;
 const CLONE = <T>(v: T): T => structuredClone(v);
 
 /**
+ * An import (or a backup replace) was started while another import,
+ * replace, or transaction already owns the collection (#272). The
+ * message is plain language: the Import screen shows it as the cause,
+ * with the nothing-imported outcome added there. Rejecting is what
+ * keeps atomicity honest — a second import running inside the first
+ * one's snapshot/flush hold could report success for writes the first
+ * import's rollback then discards, or have its partial state persisted
+ * by the first import's commit.
+ */
+export class ImportInProgressError extends Error {
+  constructor(
+    message = 'Another import is already in progress. Wait for it to finish, then try again.',
+  ) {
+    super(message);
+    this.name = 'ImportInProgressError';
+  }
+}
+
+/**
  * True when a deck write changes nothing but the local `today` counters.
  * `today` never reaches the wire (recordToWire strips it; the counts are
  * derived from the event log, and custom-study extras are this device's
@@ -342,13 +361,19 @@ export class Collection {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> = Promise.resolve();
   /**
-   * Depth of importAtomically() calls in progress (#272). While an import
-   * runs, scheduled and external flushes are held and listener emits are
-   * deferred, so no partial import can persist, sync, or render before
-   * the import commits as one write — or rolls back entirely.
+   * Depth of importAtomically() calls in progress (#272); a backup
+   * replace (replaceWith) holds it too, so an import and a replace can
+   * never interleave in either direction. While it is held, scheduled
+   * and external flushes are held and listener emits are deferred, so
+   * no partial import can persist, sync, or render before the import
+   * commits as one write — or rolls back entirely. A second import or
+   * replace starting while it is held is rejected outright
+   * (ImportInProgressError), never run inside the first one's unit:
+   * the Import screen's busy flag is component state and does not
+   * survive navigating away and back.
    */
   private importDepth = 0;
-  /** True only for importAtomically's own commit flush. */
+  /** True only for importAtomically's own commit flush (and replaceWith's flushes). */
   private importCommitting = false;
   private emitDeferred = false;
   /** Last flush failure, if any; cleared by the next successful flush. The UI reads this to explain a failed save. */
@@ -594,7 +619,7 @@ export class Collection {
     return this.applyingRemote;
   }
 
-  /** True while an atomic import is in progress (#272); sync must not run. */
+  /** True while an atomic import or backup replace is in progress (#272); sync must not run. */
   get isImporting(): boolean {
     return this.importDepth > 0;
   }
@@ -4977,15 +5002,30 @@ export class Collection {
    * including unsaved work queued before the import started, which is
    * then scheduled to flush as it would have without the import.
    *
-   * The snapshot is shallow: importers replace records rather than
-   * mutating stored ones in place, so copying the maps is enough.
+   * The snapshot copies the record maps (importers replace records
+   * rather than mutating stored ones in place) and deep-clones the
+   * settings and sync state, which other code mutates in place — an
+   * in-flight sync run advancing its cursors during the import must
+   * not leak that advance past a rollback through a shared object.
    * Concurrent edits made by hand during a long import are not
    * protected — the import screen is busy for the duration, and a
    * rollback restores the pre-import queue over theirs.
+   *
+   * A second import (or a backup replace) started while one is
+   * running is rejected, as is an import started inside a transaction:
+   * running it inside the outer unit would silently drop its own
+   * atomicity — it could report success for writes the outer rollback
+   * then discards, or have its partial state persisted by the outer
+   * commit. No importer nests inside another, so nothing legitimate
+   * is refused.
    */
   async importAtomically<T>(fn: () => Promise<T>): Promise<T> {
-    // Nested (or inside a transaction): the outer unit owns atomicity.
-    if (this.importDepth > 0 || this.op) return fn();
+    if (this.importDepth > 0) throw new ImportInProgressError();
+    if (this.op) {
+      throw new ImportInProgressError(
+        'Another change is already in progress. Wait for it to finish, then try the import again.',
+      );
+    }
     this.importDepth++;
     try {
       // Let a flush already in flight settle first, so its batch is
@@ -5002,14 +5042,14 @@ export class Collection {
         configs: new Map(this.configs),
         revlog: new Map(this.revlog),
         events: new Map(this.events),
-        settings: this.settings,
+        settings: CLONE(this.settings),
         mediaNames: new Set(this.mediaNames),
         syncJournal: new Map(this.syncJournal),
         journalDirty: this.journalDirty,
         noteBases: new Map(this.noteBases),
         deletedUids: new Map(this.deletedUids),
-        firestoreSyncState: this.firestoreSyncState,
-        syncConflicts: this.syncConflicts,
+        firestoreSyncState: CLONE(this.firestoreSyncState),
+        syncConflicts: CLONE(this.syncConflicts),
         schedVersionBlockedCards: new Set(this.schedVersionBlockedCards),
         answeredIntents: new Map(this.answeredIntents),
         pendingDeckDeletes: new Map(this.pendingDeckDeletes),
@@ -5100,9 +5140,41 @@ export class Collection {
    * Atomically replaces this collection with a fully prepared collection.
    * The source must be staged and flushed before this is called. The live
    * in-memory state is reloaded only after the persistence transaction commits.
+   *
+   * A replace and an import exclude each other (#272): starting a
+   * replace while an import runs is rejected (the import's commit or
+   * rollback would land over the replaced collection), and the replace
+   * holds the import lock for its duration so an import starting
+   * mid-replace is rejected the same way, instead of snapshotting the
+   * pre-replace state and flushing it back over the replacement.
+   * Holding the lock also holds scheduled flushes and defers emits
+   * until the reload, and keeps sync from starting (isImporting);
+   * importCommitting lets this method's own flushes through.
    */
   async replaceWith(source: Collection) {
     if (source === this) throw new Error('Cannot replace a collection with itself');
+    if (this.importDepth > 0) throw new ImportInProgressError();
+    if (this.op) {
+      throw new ImportInProgressError(
+        'Another change is already in progress. Wait for it to finish, then try again.',
+      );
+    }
+    this.importDepth++;
+    this.importCommitting = true;
+    try {
+      await this.replaceWithLocked(source);
+    } finally {
+      this.importCommitting = false;
+      this.importDepth--;
+      if (this.puts.size || this.dels.size || this.journalDirty) this.scheduleFlush();
+      if (this.emitDeferred) {
+        this.emitDeferred = false;
+        this.emit();
+      }
+    }
+  }
+
+  private async replaceWithLocked(source: Collection) {
     await this.flush();
     await source.flush();
 

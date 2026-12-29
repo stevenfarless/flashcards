@@ -1,5 +1,5 @@
 // Full-collection backup as JSON (notes, cards, review history, decks, presets, note types, settings).
-import { Collection } from '../core/collection';
+import { Collection, ImportInProgressError } from '../core/collection';
 import { MemoryPersistence } from '../core/db';
 import type { Card, Deck, DeckConfig, Note, Notetype, Revlog, ReviewEvent, Settings } from '../core/types';
 import { formatBytes } from '../core/storage';
@@ -80,6 +80,14 @@ export async function restoreBackup(
   replace: boolean,
   limits: Partial<ImportLimits> = {},
 ): Promise<ImportResult> {
+  // A replace must not start while an import is running (#272): the
+  // staging below is separate, but the commit would land under the
+  // import's snapshot/flush hold, and the import's commit or rollback
+  // would then write over the replaced collection. Reject up front,
+  // before staging, so the outcome does not depend on which finishes
+  // first; replaceWith enforces the same guard at commit time, and a
+  // merge is refused by importAtomically.
+  if (replace && col.isImporting) throw new ImportInProgressError();
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...limits };
   if (b.version !== 1) throw new Error(`Unsupported backup version: ${String(b.version)}`);
   for (const [label, value] of [

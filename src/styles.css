@@ -109,15 +109,20 @@ a { color: var(--accent); }
 /* ---------- layout ---------- */
 /* overflow-x: clip keeps the deck-detail push-in transform (translateX)
    from expanding the scrollable overflow area: without it the shifted
-   screen widens the document by 56px for the length of the animation,
+   screen widens the document by 32px for the length of the animation,
    showing a horizontal scrollbar and letting the page scroll sideways
    (#265). clip, unlike hidden, creates no scroll container, so the
    sticky navbar and sidebar keep working. */
 .app { display: flex; min-height: 100dvh; container-type: inline-size; overflow-x: clip; background: var(--bg); color: var(--fg); }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sidebar { display: none; }
-@keyframes screen-in { from { opacity: 0; transform: translateY(10px); } }
-.screen { display: flex; flex-direction: column; flex: 1; min-height: 100dvh; width: 100%; max-width: 860px; margin: 0 auto; animation: screen-in .38s ease; }
+/* Navigation entrances animate transform only, never opacity (#273):
+   a heavy first render (a large imported deck in Browse or Stats) can
+   hold the early animation frames, and a fade held near its start
+   leaves the whole screen dimmed for seconds, like a stuck overlay.
+   A held slide is a few pixels of offset at full brightness. */
+@keyframes screen-in { from { transform: translateY(8px); } }
+.screen { display: flex; flex-direction: column; flex: 1; min-height: 100dvh; width: 100%; max-width: 860px; margin: 0 auto; animation: screen-in .25s ease-out; }
 .navbar {
   position: sticky; top: 0; z-index: 10;
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px;
@@ -322,8 +327,8 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .no-cards { margin: 4px 0 18px; }
 
 /* deck detail */
-.screen.push-in { animation: push-in .42s cubic-bezier(.32,.72,0,1); }
-@keyframes push-in { from { opacity: .4; transform: translateX(56px); } to { opacity: 1; transform: none; } }
+.screen.push-in { animation: push-in .3s cubic-bezier(.32,.72,0,1); }
+@keyframes push-in { from { transform: translateX(32px); } to { transform: none; } }
 .detail-hero { text-align: center; padding: 14px 0 4px; }
 .detail-hero .deck-tile { width: 72px; height: 72px; border-radius: 22px; font-size: 30px; margin: 0 auto 14px; }
 .detail-hero h2 { font-size: 28px; font-weight: 800; letter-spacing: -.02em; margin: 0; overflow-wrap: anywhere; }
@@ -389,11 +394,11 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .empty-state p { margin: 0 0 18px; line-height: 1.5; }
 
 /* ---------- study (redesign PR 3) ---------- */
-@keyframes study-in { from { opacity: 0; transform: translateY(26px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes study-in { from { transform: translateY(16px) scale(.99); } to { transform: none; } }
 .study {
   position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column;
   background: var(--bg); padding: calc(14px + var(--safe-top)) 20px calc(30px + var(--safe-bottom));
-  animation: study-in .45s cubic-bezier(.32,.72,0,1);
+  animation: study-in .3s cubic-bezier(.32,.72,0,1);
 }
 .study-top { display: flex; flex-direction: column; flex: none; }
 .study-top-row {
@@ -493,7 +498,7 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .study-card .mark-star { position: absolute; top: 10px; right: 12px; z-index: 4; color: #eab308; font-size: 20px; pointer-events: none; }
 .study-bottom { max-width: 560px; width: 100%; margin: 0 auto; flex: none; }
 .show-answer { width: 100%; min-height: 54px; }
-.grade-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; animation: screen-in .4s cubic-bezier(.32,.72,0,1); }
+.grade-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; animation: screen-in .25s cubic-bezier(.32,.72,0,1); }
 .grade-row.two { grid-template-columns: repeat(2, 1fr); }
 .grade-btn {
   min-height: 68px; border-radius: 19px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;

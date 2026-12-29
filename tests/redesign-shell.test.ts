@@ -79,6 +79,36 @@ describe('redesign shell tab bar', () => {
     expect(css).toContain('padding: 6px 14px calc(21px + var(--safe-bottom));');
     expect(css).toContain('@keyframes tab-pop');
   });
+
+  it('declares every backdrop-filter prefixed-first so the minifier keeps both forms (#266)', () => {
+    // With the standard form first, the CSS minifier kept only the
+    // -webkit- declaration in the production build. Chromium and Firefox
+    // ignore that form, so the tab bar (and navbar, and sheet backdrop)
+    // had no blur there and scrolling text stayed sharp and readable
+    // through the translucent bar. scripts/check-dist.mjs asserts both
+    // forms survive into dist/ as well.
+    const standardFirst = /(?<!-webkit-)backdrop-filter:[^;]+;\s*-webkit-backdrop-filter:/g;
+    expect(css.match(standardFirst)).toBeNull();
+    const pairs = css.match(/-webkit-backdrop-filter:[^;]+;\s*(?<!-webkit-)backdrop-filter:/g) ?? [];
+    expect(pairs.length).toBe(4);
+  });
+
+  it('lets the last row of every screen scroll clear of the tab bar (#266)', () => {
+    // The tab bar is 80px + safe-area tall; 104px of bottom padding
+    // leaves the last content 24px above it at maximum scroll, on the
+    // secondary screens (plain .content) as well as the four tabs.
+    expect(css).toContain('.content { flex: 1; padding: 12px 16px calc(104px + var(--safe-bottom)); }');
+    for (const variant of ['decks', 'browse', 'stats', 'settings']) {
+      expect(css).toContain(`.content.${variant} { padding: 2px 20px calc(104px + var(--safe-bottom)); }`);
+    }
+    // The Browse bulk bar floats above the tab bar, not under it, and
+    // keeps its old offset on desktop where the tab bar is hidden.
+    expect(css).toContain('.bulk-bar { position: fixed; left: 0; right: 0; bottom: calc(80px + var(--safe-bottom));');
+    expect(css).toContain('.bulk-bar { bottom: 56px; }');
+    // Study replaces the tab bar with its grading bar; both safe areas
+    // are honoured so the grades clear the home indicator.
+    expect(css).toContain('padding: calc(14px + var(--safe-top)) 20px calc(30px + var(--safe-bottom));');
+  });
 });
 
 describe('redesign shell navbar', () => {
@@ -98,6 +128,11 @@ describe('redesign shell navbar', () => {
     expect(components).toContain('aria-label="Add card"');
     expect(components).toContain('New card');
     expect(css).toContain('.nav-add {');
+    // No UA button chrome behind the + (#266): Chromium otherwise paints
+    // its grey outset disc, hard against the screen edge.
+    const rule = css.match(/\.nav-add \{[^}]*\}/)?.[0] ?? '';
+    expect(rule).toContain('background: none;');
+    expect(rule).toContain('border: 0;');
   });
 });
 

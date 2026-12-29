@@ -260,10 +260,17 @@ const PREVIEW_ENTITIES: Record<string, string> = Object.fromEntries(
  * decode in a single pass, so `&amp;eacute;` stays the literal
  * `&eacute;` the card displays. Whitespace collapses to one line.
  *
+ * Block-level and structural elements (divs, paragraphs, headings,
+ * list items, table cells, a hint's `<summary>` beside the hinted
+ * content, ruby readings, …) leave a separator behind, so adjacent
+ * template fragments do not run together: a hint preview reads
+ * "Show Español caballo", not "Show Españolcaballo". Inline
+ * formatting leaves none, so a word split by `<b>`/`<span>`/`<sub>`
+ * markup stays one word.
+ *
  * This is display-only. Search and sorting keep using `stripHtml`,
  * so searching a media filename still finds its card exactly as
- * before. Element boundaries add no separators here; run-together
- * preview text is #269, not this.
+ * before.
  */
 export function previewText(html: string): string {
   const media = html
@@ -295,8 +302,14 @@ export function previewText(html: string): string {
   })();
   const text = unclozed
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    // Separators at block/structural boundaries (opening and closing
+    // alike; the collapse below merges runs). Inline tags fall
+    // through to the plain strip, keeping split words whole.
+    .replace(
+      /<\/?(?:address|article|aside|blockquote|br|button|caption|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|label|legend|li|main|nav|ol|option|p|pre|rp|rt|section|select|summary|table|tbody|td|textarea|tfoot|th|thead|tr|ul)\b[^>]*>/gi,
+      ' ',
+    )
     .replace(/<[^>]+>/g, '')
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (m, name: string) => {
       if (name.startsWith('#')) {
@@ -307,9 +320,12 @@ export function previewText(html: string): string {
     })
     .replace(/\s+/g, ' ')
     .trim();
-  // The spaces padded around a media indicator should not strand the
-  // punctuation that followed the reference: "caballo (audio) ."
-  return text.replace(/\((audio|video|image)\) ([.,;:!?])/g, '($1)$2');
+  // The separator spaces should not strand punctuation that followed
+  // the element or media reference: "caballo (audio) .", "( hola )".
+  return text
+    .replace(/ ([.,;:!?%…])/g, '$1')
+    .replace(/([(\[{]) /g, '$1')
+    .replace(/ ([)\]}])/g, '$1');
 }
 
 export function escapeHtml(s: string): string {

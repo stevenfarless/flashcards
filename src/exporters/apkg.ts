@@ -1,8 +1,8 @@
 // .apkg deck export: the writer side of src/importers/apkg.ts.
 //
 // Format (verified against ankitects/anki @ c0067b0c):
-// - a schema-11 SQLite database (`collection.anki2`): tables and indexes
-//   exactly as rslib/src/storage/schema11.sql, col row ver=11;
+// - a schema-11 SQLite database (`collection.anki2`): the tables and
+//   indexes Anki's importer expects (see SCHEMA_11_SQL), col row ver=11;
 // - a legacy JSON media manifest (`media`): {"0": "pic.png", ...};
 // - the media files as numbered zip entries ("0", "1", ...);
 // - all three zipped with fflate (rslib/src/import_export/package/
@@ -115,81 +115,46 @@ async function loadReferencedMedia(col: Collection, notes: Note[]): Promise<Apkg
   return media;
 }
 
-// Tables and indexes verbatim from rslib/src/storage/schema11.sql
-// (the INSERT INTO col default row is omitted; buildAnki2 writes its own).
-const SCHEMA_11_SQL = `
-CREATE TABLE col (
-  id integer PRIMARY KEY,
-  crt integer NOT NULL,
-  mod integer NOT NULL,
-  scm integer NOT NULL,
-  ver integer NOT NULL,
-  dty integer NOT NULL,
-  usn integer NOT NULL,
-  ls integer NOT NULL,
-  conf text NOT NULL,
-  models text NOT NULL,
-  decks text NOT NULL,
-  dconf text NOT NULL,
-  tags text NOT NULL
-);
-CREATE TABLE notes (
-  id integer primary key,
-  guid text,
-  mid integer,
-  mod integer,
-  usn integer,
-  tags text,
-  flds text,
-  sfld integer,
-  csum integer,
-  flags integer,
-  data text
-);
-CREATE TABLE cards (
-  id integer primary key,
-  nid integer,
-  did integer,
-  ord integer,
-  mod integer,
-  usn integer,
-  type integer,
-  queue integer,
-  due integer,
-  ivl integer,
-  factor integer,
-  reps integer,
-  lapses integer,
-  left integer,
-  odue integer,
-  odid integer,
-  flags integer,
-  data text
-);
-CREATE TABLE revlog (
-  id integer primary key,
-  cid integer,
-  usn integer,
-  ease integer,
-  ivl integer,
-  lastIvl integer,
-  factor integer,
-  time integer,
-  type integer
-);
-CREATE TABLE graves (
-  usn integer,
-  oid integer,
-  type integer
-);
-CREATE INDEX ix_notes_usn ON notes (usn);
-CREATE INDEX ix_cards_usn ON cards (usn);
-CREATE INDEX ix_revlog_usn ON revlog (usn);
-CREATE INDEX ix_cards_nid ON cards (nid);
-CREATE INDEX ix_cards_sched ON cards (did, queue, due);
-CREATE INDEX ix_revlog_cid ON revlog (cid);
-CREATE INDEX ix_notes_csum ON notes (csum);
-`;
+// Schema-11 database layout, written for this exporter. The table,
+// column, and index names, the column order, and each column's type
+// and nullability are the format contract Anki's importer reads, so
+// those necessarily match any schema-11 database; the statement
+// order, grouping, quoting, and formatting are this app's own. The
+// single `col` row (ver=11) is written by buildAnki2 below, not here.
+// Column notes, from what the writer and importer use each column
+// for: `notes.flds` joins fields with 0x1f, `sfld` is the stripped
+// sort field, `csum` its first-field checksum; `cards.due`/`odue`
+// carry the converted dues (see convertDue), `left` the remaining
+// learning steps; `graves` records deletions for sync and is empty
+// in an export, but the table must exist for the importer.
+const SCHEMA_11_SQL = [
+  'CREATE TABLE IF NOT EXISTS "notes" (' +
+    '"id" INTEGER PRIMARY KEY, "guid" TEXT, "mid" INTEGER, "mod" INTEGER, ' +
+    '"usn" INTEGER, "tags" TEXT, "flds" TEXT, "sfld" INTEGER, ' +
+    '"csum" INTEGER, "flags" INTEGER, "data" TEXT)',
+  'CREATE TABLE IF NOT EXISTS "cards" (' +
+    '"id" INTEGER PRIMARY KEY, "nid" INTEGER, "did" INTEGER, "ord" INTEGER, ' +
+    '"mod" INTEGER, "usn" INTEGER, "type" INTEGER, "queue" INTEGER, ' +
+    '"due" INTEGER, "ivl" INTEGER, "factor" INTEGER, "reps" INTEGER, ' +
+    '"lapses" INTEGER, "left" INTEGER, "odue" INTEGER, "odid" INTEGER, ' +
+    '"flags" INTEGER, "data" TEXT)',
+  'CREATE TABLE IF NOT EXISTS "revlog" (' +
+    '"id" INTEGER PRIMARY KEY, "cid" INTEGER, "usn" INTEGER, "ease" INTEGER, ' +
+    '"ivl" INTEGER, "lastIvl" INTEGER, "factor" INTEGER, "time" INTEGER, "type" INTEGER)',
+  'CREATE TABLE IF NOT EXISTS "graves" ("usn" INTEGER, "oid" INTEGER, "type" INTEGER)',
+  'CREATE TABLE IF NOT EXISTS "col" (' +
+    '"id" INTEGER PRIMARY KEY, "crt" INTEGER NOT NULL, "mod" INTEGER NOT NULL, ' +
+    '"scm" INTEGER NOT NULL, "ver" INTEGER NOT NULL, "dty" INTEGER NOT NULL, ' +
+    '"usn" INTEGER NOT NULL, "ls" INTEGER NOT NULL, "conf" TEXT NOT NULL, ' +
+    '"models" TEXT NOT NULL, "decks" TEXT NOT NULL, "dconf" TEXT NOT NULL, "tags" TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS "ix_notes_csum" ON "notes" ("csum")',
+  'CREATE INDEX IF NOT EXISTS "ix_cards_nid" ON "cards" ("nid")',
+  'CREATE INDEX IF NOT EXISTS "ix_cards_sched" ON "cards" ("did", "queue", "due")',
+  'CREATE INDEX IF NOT EXISTS "ix_revlog_cid" ON "revlog" ("cid")',
+  'CREATE INDEX IF NOT EXISTS "ix_notes_usn" ON "notes" ("usn")',
+  'CREATE INDEX IF NOT EXISTS "ix_cards_usn" ON "cards" ("usn")',
+  'CREATE INDEX IF NOT EXISTS "ix_revlog_usn" ON "revlog" ("usn")',
+].join(';\n') + ';';
 
 // ---------- SHA-1 (sync, for notes.csum) ----------
 

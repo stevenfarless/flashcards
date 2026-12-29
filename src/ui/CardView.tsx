@@ -21,13 +21,17 @@ const BASE_CSS = `
 .card table { border-collapse: collapse; margin: 0 auto; }
 .card td, .card th { border: 1px solid #8886; padding: 4px 8px; }
 /* Type-in-the-answer ({{type:Field}}): input on the question side,
-   comparison on the answer side. Note-type CSS comes after this and
-   can override, as in Anki (code#typeans, .typeGood/.typeBad/.typeMissed). */
+   comparison on the answer side. The selectors here (code#typeans,
+   .typeGood/.typeBad/.typeMissed, hr#answer above, the occlusion ids
+   below) are names card templates and generated card HTML rely on,
+   so they are retained as a compatibility surface; the rules and
+   values are this app's own, and note-type CSS comes after this and
+   can override them. */
 .card input#typeans { display: block; width: 100%; max-width: 32em; box-sizing: border-box; margin: .6em auto; padding: .5em .7em; font: inherit; text-align: center; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 10px; }
 .card code#typeans { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.card .typeGood { background: rgba(46, 160, 67, .35); }
-.card .typeBad { background: rgba(248, 81, 73, .45); }
-.card .typeMissed { background: rgba(128, 128, 128, .4); }
+.card .typeGood { background-color: rgba(46, 125, 50, .3); }
+.card .typeBad { background-color: rgba(198, 40, 40, .38); }
+.card .typeMissed { background-color: rgba(120, 120, 120, .35); }
 /* Text-to-speech ({{tts …:Field}}): a round speaker button where the tag
    sits, matching the study screen's Listen button. 44px keeps it a
    comfortable touch target on phones; note-type CSS can override. */
@@ -37,16 +41,21 @@ const BASE_CSS = `
 .card button.tts-btn.speaking { animation: ttsPulse 1s ease-in-out infinite; }
 @keyframes ttsPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
 .card .tts-voices { text-align: left; font-size: .85em; white-space: pre-line; }
-/* Image occlusion (Anki's stock template): the container is sized to
-   the image by setupImageOcclusion below, the image fills it, and the
-   canvas overlays the masks. Mirrors Anki's review.scss; the height
-   cap there is only a fallback, since setupImageOcclusion also caps
-   the image to the study card's height so Toggle Masks and Back
-   Extra stay in view (#214). */
-.card #image-occlusion-container { position: relative; margin: 0 auto; max-height: calc(95vh - 40px); }
-.card #image-occlusion-container img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; max-width: unset; max-height: unset; }
-.card #image-occlusion-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
-/* min-height keeps Toggle Masks a comfortable touch target. */
+/* Image occlusion: setupImageOcclusion below sizes the container to
+   the image as displayed; the image and the mask canvas then fill
+   that box exactly, stacked. The container and canvas ids and the
+   toggle button id are the names occlusion templates (this app's
+   built-in and imported ones alike) use, so those selectors are
+   retained for template compatibility; the layout rules are written
+   for this app. The max-height is only a pre-script fallback:
+   setupImageOcclusion caps the image to the study card's height so
+   the mask toggle and Back Extra stay in view (#214), and that cap
+   is the tighter of the two. */
+.card #image-occlusion-container { position: relative; margin-inline: auto; max-height: calc(100dvh - 24px); }
+.card #image-occlusion-container img,
+.card #image-occlusion-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.card #image-occlusion-container img { max-width: none; max-height: none; }
+/* min-height keeps the mask toggle a comfortable touch target. */
 .card button#toggle { margin: .6em auto; padding: .5em 1.1em; min-height: 44px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
 .card .math-display { display: block; overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
 .card .math-error { color: #c00; white-space: pre-wrap; }
@@ -205,7 +214,7 @@ function drawMask(ctx: CanvasRenderingContext2D, shape: MaskShape, w: number, h:
 
 /**
  * Space kept below the occlusion image inside a height-constrained
- * card (the study screen), in card layout units: the Toggle Masks
+ * card (the study screen), in card layout units: the mask-toggle
  * block (44px button plus its .6em margins at the stock 20px card
  * font, about 68px) and one line of Back Extra (about 30px), so both
  * are visible without scrolling inside the card and a longer Back
@@ -220,14 +229,14 @@ export const OCCLUSION_ANSWER_RESERVE = 98;
 /**
  * Height cap for the occlusion image. Anki caps it at 95vh, which is
  * taller than this app's fixed-height study card, so a typical
- * diagram pushed Toggle Masks and Back Extra below the card's fold.
+ * diagram pushed the mask toggle and Back Extra below the card's fold.
  * When the card sits in a height-constrained scroller (`hostHeight`
  * given, in card layout units), the image also fits the host minus
  * what sits above it (`above`: card top padding plus the Header)
  * and the answer-controls reserve. Without a constrained host (the
  * editor preview, which scrolls with the page) only the viewport
  * cap applies. The 80px floor keeps a very short window's image
- * recognisable; Toggle Masks may then need a scroll, which no cap
+ * recognisable; the mask toggle may then need a scroll, which no cap
  * can avoid once the card itself is that short.
  */
 export function occlusionMaxHeight(viewportHeight: number, hostHeight: number | undefined, above: number): number {
@@ -237,10 +246,36 @@ export function occlusionMaxHeight(viewportHeight: number, hostHeight: number | 
 }
 
 /**
+ * Height taken up above the occlusion image inside the card: the
+ * card's top padding plus every preceding sibling of the container
+ * and of each ancestor up to the card. The built-in template puts
+ * the Header outside the stage section that wraps the container, so
+ * counting only the container's own siblings would miss it and the
+ * image cap would push the answer controls below the fold (#214).
+ * Imported templates that place the Header beside the container are
+ * counted the same way. Hidden siblings (the cloze shape divs) and
+ * empty ones (the error slot) contribute nothing.
+ */
+export function occlusionAboveHeight(card: HTMLElement, container: HTMLElement): number {
+  let above = parseFloat(getComputedStyle(card).paddingTop) || 0;
+  for (let node: HTMLElement | null = container; node && node !== card; node = node.parentElement) {
+    for (let el = node.previousElementSibling; el; el = el.previousElementSibling) {
+      const siblingStyle = getComputedStyle(el);
+      if (siblingStyle.display === 'none') continue;
+      above +=
+        (el as HTMLElement).offsetHeight +
+        (parseFloat(siblingStyle.marginTop) || 0) +
+        (parseFloat(siblingStyle.marginBottom) || 0);
+    }
+  }
+  return above;
+}
+
+/**
  * Draws image-occlusion masks over the card image, as Anki's reviewer
  * does (anki.imageOcclusion.setup): active masks in the active colour,
  * inactive masks covered only in Hide All mode, the answer side's
- * active mask revealed with a highlight outline, and a Toggle Masks
+ * active mask revealed with a highlight outline, and a mask-toggle
  * button on the answer side when inactive masks are covered. Card
  * scripts are stripped, so this runs here instead. Returns a cleanup
  * function, or undefined when the card has no occlusion container.
@@ -327,18 +362,7 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
       (hostOverflow === 'auto' || hostOverflow === 'scroll') && host.clientHeight > 0
         ? host.clientHeight / zoom
         : undefined;
-    // What sits above the image: card top padding plus preceding
-    // siblings (the Header; the hidden cloze div and empty error div
-    // contribute nothing).
-    let above = parseFloat(cardStyle.paddingTop) || 0;
-    for (let el = container.previousElementSibling; el; el = el.previousElementSibling) {
-      const siblingStyle = getComputedStyle(el);
-      if (siblingStyle.display === 'none') continue;
-      above +=
-        (el as HTMLElement).offsetHeight +
-        (parseFloat(siblingStyle.marginTop) || 0) +
-        (parseFloat(siblingStyle.marginBottom) || 0);
-    }
+    const above = occlusionAboveHeight(card, container);
     const maxHeight = occlusionMaxHeight(window.innerHeight, hostHeight, above);
     const ratio = Math.min(available / img.naturalWidth, maxHeight / img.naturalHeight);
     const width = Math.floor(img.naturalWidth * ratio);
@@ -358,9 +382,9 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
       const parsed = parseFloat(parts[0]);
       return { width: Number.isFinite(parsed) ? parsed : fallbackWidth, colour: parts[1] ?? fallbackColour };
     };
-    const activeBorder = border('--active-shape-border', 1, '#212121');
-    const inactiveBorder = border('--inactive-shape-border', 1, '#212121');
-    const highlightBorder = border('--highlight-shape-border', 1, '#ff8e8e');
+    const activeBorder = border('--active-shape-border', 1, '#3a3a3a');
+    const inactiveBorder = border('--inactive-shape-border', 1, '#3a3a3a');
+    const highlightBorder = border('--highlight-shape-border', 2, '#c0392b');
     // Anki's draw order: active, then inactive, then highlight, so
     // the answer outline is never covered by an overlapping mask.
     const ordered = [
@@ -371,11 +395,11 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
     for (const shape of ordered) {
       if (masksHidden && shape.type !== 'text') continue;
       if (shape.role === 'active') {
-        drawMask(ctx, shape, width, height, colour('--active-shape-color', '#ff8e8e'), activeBorder.colour, activeBorder.width);
+        drawMask(ctx, shape, width, height, colour('--active-shape-color', '#ef7d7d'), activeBorder.colour, activeBorder.width);
       } else if (shape.role === 'inactive' && shape.occludeInactive) {
-        drawMask(ctx, shape, width, height, shape.fill ?? colour('--inactive-shape-color', '#ffeba2'), inactiveBorder.colour, inactiveBorder.width);
+        drawMask(ctx, shape, width, height, shape.fill ?? colour('--inactive-shape-color', '#f9d976'), inactiveBorder.colour, inactiveBorder.width);
       } else if (shape.role === 'highlight') {
-        drawMask(ctx, shape, width, height, colour('--highlight-shape-color', '#ff8e8e00'), highlightBorder.colour, highlightBorder.width);
+        drawMask(ctx, shape, width, height, colour('--highlight-shape-color', 'rgba(192, 57, 43, 0)'), highlightBorder.colour, highlightBorder.width);
       }
     }
     lastWidth = available;

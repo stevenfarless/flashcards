@@ -107,7 +107,7 @@ links starter decks if you're starting from scratch, including a free
 - Image occlusion (Anki's built-in note type): draw rectangle, ellipse, and
   polygon masks on an image, add text annotations, rotate rectangle, ellipse, and text shapes, group masks
   onto one card, Hide All or Hide One mode, Header and Back Extra fields,
-  and a Toggle Masks button on the answer side. Imported Anki
+  and a Show/hide masks button on the answer side. Imported Anki
   image-occlusion notes study the same way, and notes created here open in
   Anki's mask editor. Images stay on the device, like other media.
 - LaTeX math in fields, rendered like Anki's MathJax: `\(...\)` inline and

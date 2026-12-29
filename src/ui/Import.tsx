@@ -2,6 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { col, downloadFile, navigate, toast, useCol } from './state';
 import { flushErrorMessage, isQuotaError } from '../core/storage';
 import { checkFileSize } from '../importers/limits';
+import { importErrorMessage } from '../importers/importError';
 import { NavBar, SelectRow, SwitchRow, confirm } from './components';
 import type { ImportResult } from '../importers/sqljs';
 import { DEFAULT_DECK_ID } from '../core/collection';
@@ -58,26 +59,32 @@ async function detectAndImport(file: File, onProgress: (m: string) => void): Pro
 export function ImportScreen() {
   useCol();
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   const handle = async (file: File | undefined) => {
-    if (!file) return;
+    // One import at a time: a second file chosen mid-import would
+    // interleave with the first import's atomic unit (#272).
+    if (!file || busy) return;
     setResult(null);
+    setError(null);
     setBusy(`Reading ${file.name}…`);
     try {
       const r = await detectAndImport(file, setBusy);
       if ('kind' in r) setPending(r);
       else {
-        await col.flush();
         setResult(r);
         toast('Import complete');
       }
     } catch (e) {
       console.error(e);
-      toast(isQuotaError(e) ? flushErrorMessage(e) : `Import failed: ${(e as Error).message}`);
+      // In flow, not a toast (#272): the message carries a cause and a
+      // next step, so it must stay readable and must not overlay the
+      // Export card below.
+      setError(importErrorMessage(e));
     } finally {
       setBusy(null);
       if (input.current) input.current.value = '';
@@ -131,6 +138,11 @@ export function ImportScreen() {
               file again updates existing notes instead of duplicating them. Size limits: packages and databases up to
               500 MB, text files and JSON backups up to 100 MB.
             </p>
+            {error && (
+              <p class="import-error" role="alert">
+                {error}
+              </p>
+            )}
           </>
         )}
 
@@ -303,6 +315,8 @@ function CsvOptions(props: { pending: Pending; onDone: (r: ImportResult | null) 
   const [html, setHtml] = useState(false);
   const [header, setHeader] = useState(false);
   const [tagsCol, setTagsCol] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const preview = props.pending.text.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).slice(0, 4);
   return (
     <>
@@ -326,24 +340,35 @@ function CsvOptions(props: { pending: Pending; onDone: (r: ImportResult | null) 
         />
       </div>
       <p class="hint-text">Columns map to the note type's fields in order. Anki “#separator / #tags column” headers are honoured.</p>
+      {error && (
+        <p class="import-error" role="alert">
+          {error}
+        </p>
+      )}
       <div class="dialog-actions">
         <button class="btn" onClick={() => props.onDone(null)}>
           Cancel
         </button>
         <button
           class="btn primary"
+          disabled={busy}
           onClick={async () => {
+            if (busy) return;
+            setBusy(true);
             const { importCsv } = await import('../importers/csv');
+            setError(null);
             try {
-              const r = importCsv(col, props.pending.text, { deckId, notetypeId: ntId, html, hasHeader: header, tagsColumn: tagsCol, extraTags: [] });
-              await col.flush();
+              const r = await importCsv(col, props.pending.text, { deckId, notetypeId: ntId, html, hasHeader: header, tagsColumn: tagsCol, extraTags: [] });
               props.onDone(r);
             } catch (e) {
-              toast(isQuotaError(e) ? flushErrorMessage(e) : (e as Error).message);
+              console.error(e);
+              setError(importErrorMessage(e));
+            } finally {
+              setBusy(false);
             }
           }}
         >
-          Import
+          {busy ? 'Importing…' : 'Import'}
         </button>
       </div>
     </>

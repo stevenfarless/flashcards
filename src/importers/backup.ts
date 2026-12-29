@@ -80,6 +80,25 @@ export async function restoreBackup(
   replace: boolean,
   limits: Partial<ImportLimits> = {},
 ): Promise<ImportResult> {
+  // A replace holds the collection's import exclusion from here
+  // through staging and commit (#272, replaceAtomically): checking
+  // only at entry and again at commit let an import start and succeed
+  // during staging, and the commit then silently wiped it. A merge
+  // needs no such span — importAtomically refuses it while any import
+  // or replace is running, and holds the exclusion itself.
+  if (replace) {
+    return col.replaceAtomically((commit) => restoreBackupInner(col, b, true, limits, commit));
+  }
+  return restoreBackupInner(col, b, false, limits);
+}
+
+async function restoreBackupInner(
+  col: Collection,
+  b: Backup,
+  replace: boolean,
+  limits: Partial<ImportLimits>,
+  commit?: (source: Collection) => Promise<void>,
+): Promise<ImportResult> {
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...limits };
   if (b.version !== 1) throw new Error(`Unsupported backup version: ${String(b.version)}`);
   for (const [label, value] of [
@@ -171,32 +190,41 @@ export async function restoreBackup(
   }
 
   // A replacement is built away from the live collection. Its records and
-  // media are committed to the live database together in replaceWith().
+  // media are committed to the live database together at the commit below.
+  // A merge writes into the live collection, so it runs as one atomic
+  // import instead (#272): a failed save leaves no partial merge behind.
   const target = replace ? new Collection(new MemoryPersistence(false)) : col;
   if (replace) await target.load();
 
-  target.bulk('Restore', (api) => {
-    for (const n of b.notetypes) api.putNotetype(n);
-    for (const c of b.configs) api.putConfig(c);
-    for (const d of b.decks) api.putDeck(d);
-    for (const n of b.notes) api.putNote(n);
-    for (const c of b.cards) api.putCard(c);
-    for (const r of b.revlog) api.putRevlog(r);
-    for (const e of b.events ?? []) api.putEvent(e);
-  });
-  if (replace) target.saveSettings(b.settings);
+  const apply = async (): Promise<number> => {
+    target.bulk('Restore', (api) => {
+      for (const n of b.notetypes) api.putNotetype(n);
+      for (const c of b.configs) api.putConfig(c);
+      for (const d of b.decks) api.putDeck(d);
+      for (const n of b.notes) api.putNote(n);
+      for (const c of b.cards) api.putCard(c);
+      for (const r of b.revlog) api.putRevlog(r);
+      for (const e of b.events ?? []) api.putEvent(e);
+    });
+    if (replace) target.saveSettings(b.settings);
 
-  let media = 0;
-  for (const item of mediaPlan) {
-    const bin = atob(item.base64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    await target.putMedia(item.name, new Blob([bytes], { type: item.mime }));
-    media++;
-  }
+    let count = 0;
+    for (const item of mediaPlan) {
+      const bin = atob(item.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      await target.putMedia(item.name, new Blob([bytes], { type: item.mime }));
+      count++;
+    }
 
-  await target.flush();
-  if (replace) await col.replaceWith(target);
+    await target.flush();
+    return count;
+  };
+  const media = replace ? await apply() : await col.importAtomically(apply);
+  // Commit through the callback replaceAtomically handed us: the
+  // exclusion has been held since before staging, so this cannot
+  // land over an import that started in the meantime (#272).
+  if (replace) await commit!(target);
 
   return {
     format: 'Backup (.json)',

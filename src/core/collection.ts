@@ -225,6 +225,25 @@ type Listener = () => void;
 const CLONE = <T>(v: T): T => structuredClone(v);
 
 /**
+ * An import (or a backup replace) was started while another import,
+ * replace, or transaction already owns the collection (#272). The
+ * message is plain language: the Import screen shows it as the cause,
+ * with the nothing-imported outcome added there. Rejecting is what
+ * keeps atomicity honest — a second import running inside the first
+ * one's snapshot/flush hold could report success for writes the first
+ * import's rollback then discards, or have its partial state persisted
+ * by the first import's commit.
+ */
+export class ImportInProgressError extends Error {
+  constructor(
+    message = 'Another import is already in progress. Wait for it to finish, then try again.',
+  ) {
+    super(message);
+    this.name = 'ImportInProgressError';
+  }
+}
+
+/**
  * True when a deck write changes nothing but the local `today` counters.
  * `today` never reaches the wire (recordToWire strips it; the counts are
  * derived from the event log, and custom-study extras are this device's
@@ -341,6 +360,34 @@ export class Collection {
   private dels = new Map<StoreName, Set<IDBValidKey>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> = Promise.resolve();
+  /**
+   * Depth of importAtomically() calls in progress (#272); a backup
+   * replace holds it across staging and commit (replaceAtomically),
+   * so an import and a replace can never interleave in either
+   * direction. While it is held, scheduled
+   * and external flushes are held and listener emits are deferred, so
+   * no partial import can persist, sync, or render before the import
+   * commits as one write — or rolls back entirely. A second import or
+   * replace starting while it is held is rejected outright
+   * (ImportInProgressError), never run inside the first one's unit:
+   * the Import screen's busy flag is component state and does not
+   * survive navigating away and back.
+   */
+  private importDepth = 0;
+  /**
+   * Bumped every time an import or backup replace starts (#272). Sync
+   * captures it at the start of a run and compares at phase boundaries:
+   * a point-in-time isImporting check misses an import that starts and
+   * finishes during one phase (a snapshot-guard pull, a sweep page),
+   * and the run would then act on state gathered across the import —
+   * guard deletions over a live set that predates the imported
+   * records, a partial sweep marked done, an idle status over a
+   * skipped pull page. The counter makes the interruption sticky.
+   */
+  private importGenerationCount = 0;
+  /** True only for importAtomically's own commit flush (and replaceWith's flushes). */
+  private importCommitting = false;
+  private emitDeferred = false;
   /** Last flush failure, if any; cleared by the next successful flush. The UI reads this to explain a failed save. */
   lastFlushError: Error | null = null;
   private flushErrorListeners = new Set<(err: Error) => void>();
@@ -584,8 +631,29 @@ export class Collection {
     return this.applyingRemote;
   }
 
+  /** True while an atomic import or backup replace is in progress (#272); sync must not run. */
+  get isImporting(): boolean {
+    return this.importDepth > 0;
+  }
+
+  /**
+   * How many imports/replaces have started on this collection (#272).
+   * Sync compares it across a run so an import that started and
+   * finished mid-run still stops the run at its next boundary.
+   */
+  get importGeneration(): number {
+    return this.importGenerationCount;
+  }
+
   emit() {
     this.version++;
+    // During an import, listeners (the UI, the sync push scheduler) hear
+    // about the change once, after commit or rollback — never mid-import,
+    // when the collection holds a partial deck (#272).
+    if (this.importDepth > 0) {
+      this.emitDeferred = true;
+      return;
+    }
     for (const l of this.listeners) l();
   }
 
@@ -991,6 +1059,10 @@ export class Collection {
   }
 
   private scheduleFlush() {
+    // Held during an import (#272): the import's commit flush writes
+    // everything in one transaction, so a timer flush mid-import can
+    // never persist a partial deck.
+    if (this.importDepth > 0) return;
     if (this.flushTimer) return;
     // A failure here is already recorded (lastFlushError) and reported to
     // onFlushError listeners; swallow the rejection so the timer path never
@@ -1017,6 +1089,17 @@ export class Collection {
    * propagates to this call's awaiter so the UI can explain it.
    */
   async flush(): Promise<void> {
+    if (this.importDepth > 0 && !this.importCommitting) {
+      // Held during an import (#272), including the page-hide flush and
+      // the importers' own end-of-import flush: only importAtomically's
+      // commit flush writes, once, so a failure cannot leave a partial
+      // import persisted. Queued writes (the import's and any unsaved
+      // work from before it) are written by that commit, or restored to
+      // the queue by the rollback.
+      if (this.flushTimer) clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+      return;
+    }
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     if (this.journalDirty) {
@@ -1037,7 +1120,11 @@ export class Collection {
         const err = e instanceof Error ? e : new Error(String(e));
         this.requeue(puts, dels);
         this.lastFlushError = err;
-        this.notifyFlushError(err);
+        // During an import the caller reports the failure itself, with
+        // the rollback outcome; the generic "changes are kept and will
+        // be retried" toast would be wrong for a rolled-back import and
+        // would double-report (#272).
+        if (this.importDepth === 0) this.notifyFlushError(err);
         throw err;
       }
     };
@@ -4919,6 +5006,154 @@ export class Collection {
     }
   }
 
+  /**
+   * Runs an import as one atomic unit (#272). Importers mutate the live
+   * collection across many steps — decks created before the bulk write,
+   * notes/cards inside it, media queued one file at a time — and only
+   * flush at the end, so a save failure (the reported case: the browser
+   * aborted the IndexedDB transaction) used to leave the partial deck,
+   * its journal entries, and the re-queued writes behind until reload,
+   * and a later flush could persist the failed import silently.
+   *
+   * Here the pre-import state is snapshotted, flushes and emits are held
+   * for the duration (so nothing persists, syncs, or renders mid-import),
+   * and the whole import commits in the single flush at the end — one
+   * IndexedDB transaction across every store it touched. Any failure,
+   * in the importer or in that commit, restores the snapshot exactly,
+   * including unsaved work queued before the import started, which is
+   * then scheduled to flush as it would have without the import.
+   *
+   * The snapshot copies the record maps (importers replace records
+   * rather than mutating stored ones in place) and deep-clones the
+   * settings and sync state, which other code mutates in place — an
+   * in-flight sync run advancing its cursors during the import must
+   * not leak that advance past a rollback through a shared object.
+   * Concurrent edits made by hand during a long import are not
+   * protected — the import screen is busy for the duration, and a
+   * rollback restores the pre-import queue over theirs.
+   *
+   * A second import (or a backup replace) started while one is
+   * running is rejected, as is an import started inside a transaction:
+   * running it inside the outer unit would silently drop its own
+   * atomicity — it could report success for writes the outer rollback
+   * then discards, or have its partial state persisted by the outer
+   * commit. No importer nests inside another, so nothing legitimate
+   * is refused.
+   */
+  /**
+   * Takes the import/replace exclusion (#272) or throws
+   * ImportInProgressError. Every acquisition bumps importGeneration,
+   * so a sync run already in flight notices the interruption even if
+   * the import finishes before the run's next phase boundary.
+   */
+  private acquireImportLock(opMessage: string) {
+    if (this.importDepth > 0) throw new ImportInProgressError();
+    if (this.op) throw new ImportInProgressError(opMessage);
+    this.importDepth++;
+    this.importGenerationCount++;
+  }
+
+  /** Releases the exclusion and resumes held flushes and emits. */
+  private releaseImportLock() {
+    this.importDepth--;
+    // Unsaved work from before a failed import (or held during a
+    // replace staging that failed) still needs its flush.
+    if (this.puts.size || this.dels.size || this.journalDirty) this.scheduleFlush();
+    if (this.emitDeferred) {
+      this.emitDeferred = false;
+      this.emit();
+    }
+  }
+
+  async importAtomically<T>(fn: () => Promise<T>): Promise<T> {
+    this.acquireImportLock(
+      'Another change is already in progress. Wait for it to finish, then try the import again.',
+    );
+    try {
+      // Let a flush already in flight settle first, so its batch is
+      // either persisted or re-queued before the snapshot is taken and
+      // the rollback can never discard it. Its failure is not reported
+      // here: the commit flush retries those writes, and a rollback
+      // re-schedules them, when a failure notifies as usual.
+      await this.flushing.catch(() => {});
+      const snapshot = {
+        cards: new Map(this.cards),
+        notes: new Map(this.notes),
+        notetypes: new Map(this.notetypes),
+        decks: new Map(this.decks),
+        configs: new Map(this.configs),
+        revlog: new Map(this.revlog),
+        events: new Map(this.events),
+        settings: CLONE(this.settings),
+        mediaNames: new Set(this.mediaNames),
+        syncJournal: new Map(this.syncJournal),
+        journalDirty: this.journalDirty,
+        noteBases: new Map(this.noteBases),
+        deletedUids: new Map(this.deletedUids),
+        firestoreSyncState: CLONE(this.firestoreSyncState),
+        syncConflicts: CLONE(this.syncConflicts),
+        schedVersionBlockedCards: new Set(this.schedVersionBlockedCards),
+        answeredIntents: new Map(this.answeredIntents),
+        pendingDeckDeletes: new Map(this.pendingDeckDeletes),
+        undoStack: [...this.undoStack],
+        lastId: this.lastId,
+        deviceId: this.deviceId,
+        deviceSequence: this.deviceSequence,
+        lamport: this.lamport,
+        lastFlushError: this.lastFlushError,
+        puts: new Map(
+          [...this.puts].map(([store, values]) => [
+            store,
+            new Map([...values].map(([key, value]) => [key, CLONE(value)])),
+          ]),
+        ),
+        dels: new Map([...this.dels].map(([store, keys]) => [store, new Set(keys)])),
+      };
+      try {
+        const result = await fn();
+        this.importCommitting = true;
+        try {
+          await this.flush();
+        } finally {
+          this.importCommitting = false;
+        }
+        return result;
+      } catch (error) {
+        this.cards = snapshot.cards;
+        this.notes = snapshot.notes;
+        this.notetypes = snapshot.notetypes;
+        this.decks = snapshot.decks;
+        this.configs = snapshot.configs;
+        this.revlog = snapshot.revlog;
+        this.events = snapshot.events;
+        this.settings = snapshot.settings;
+        this.mediaNames = snapshot.mediaNames;
+        this.syncJournal = snapshot.syncJournal;
+        this.journalDirty = snapshot.journalDirty;
+        this.noteBases = snapshot.noteBases;
+        this.deletedUids = snapshot.deletedUids;
+        this.firestoreSyncState = snapshot.firestoreSyncState;
+        this.syncConflicts = snapshot.syncConflicts;
+        this.schedVersionBlockedCards = snapshot.schedVersionBlockedCards;
+        this.answeredIntents = snapshot.answeredIntents;
+        this.pendingDeckDeletes = snapshot.pendingDeckDeletes;
+        this.undoStack = snapshot.undoStack;
+        this.lastId = snapshot.lastId;
+        this.deviceId = snapshot.deviceId;
+        this.deviceSequence = snapshot.deviceSequence;
+        this.lamport = snapshot.lamport;
+        this.lastFlushError = snapshot.lastFlushError;
+        this.puts = snapshot.puts;
+        this.dels = snapshot.dels;
+        this.queueGeneration++;
+        this.reindex();
+        throw error;
+      }
+    } finally {
+      this.releaseImportLock();
+    }
+  }
+
   noteByGuid(guid: string): Note | undefined {
     for (const n of this.notes.values()) if (n.guid === guid) return n;
     return undefined;
@@ -4938,12 +5173,68 @@ export class Collection {
   }
 
   /**
+   * Runs a backup replace as one excluded unit (#272): the import lock
+   * is held across staging AND the commit, and `fn` receives the
+   * commit callback to call with the staged collection once staging
+   * finishes. Holding the lock only at commit (the earlier shape) let
+   * an import start and succeed while the replacement was still being
+   * staged, and the commit then silently wiped the imported records;
+   * a second replace staging at the same time raced the same way.
+   * While the lock is held, imports and replaces are rejected,
+   * scheduled flushes and emits are held, and sync does not start
+   * (isImporting) — the live collection is about to be replaced, so
+   * nothing may persist, sync, or render against it in the meantime.
+   * If staging or the commit throws, the live collection is untouched
+   * and the held flushes/emits resume on release.
+   */
+  async replaceAtomically<T>(
+    fn: (commit: (source: Collection) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    this.acquireImportLock(
+      'Another change is already in progress. Wait for it to finish, then try again.',
+    );
+    let active = true;
+    let committed = false;
+    try {
+      return await fn(async (source) => {
+        if (!active) throw new Error('Replace commit called after staging finished');
+        if (committed) throw new Error('Replace already committed');
+        if (source === this) throw new Error('Cannot replace a collection with itself');
+        committed = true;
+        // Only the commit's own flushes go through; staging held them.
+        this.importCommitting = true;
+        try {
+          await this.replaceWithLocked(source);
+        } finally {
+          this.importCommitting = false;
+        }
+      });
+    } finally {
+      active = false;
+      this.releaseImportLock();
+    }
+  }
+
+  /**
    * Atomically replaces this collection with a fully prepared collection.
    * The source must be staged and flushed before this is called. The live
    * in-memory state is reloaded only after the persistence transaction commits.
+   *
+   * A replace and an import exclude each other (#272): starting a
+   * replace while an import runs is rejected (the import's commit or
+   * rollback would land over the replaced collection), and the replace
+   * holds the import lock for its duration so an import starting
+   * mid-replace is rejected the same way, instead of snapshotting the
+   * pre-replace state and flushing it back over the replacement.
+   * Callers that stage the source first (backup restore) use
+   * replaceAtomically so the exclusion spans the staging too.
    */
   async replaceWith(source: Collection) {
     if (source === this) throw new Error('Cannot replace a collection with itself');
+    await this.replaceAtomically((commit) => commit(source));
+  }
+
+  private async replaceWithLocked(source: Collection) {
     await this.flush();
     await source.flush();
 

@@ -194,6 +194,16 @@ export class FirestoreSyncClient implements SyncClientLike {
   private backoffUntil = 0;
   private quotaUntil = 0;
   private state: FirestoreSyncState;
+  /** Collection importGeneration captured when the current run started (#272). */
+  private runImportGeneration = 0;
+  /**
+   * Collection importGeneration the completeness vector was last
+   * reconciled against the event log (#272). When an import has
+   * started since, the vector may have been cleared by events a
+   * rollback then discarded, so it is recomputed from the log before
+   * it is next saved or used to decide gap fills.
+   */
+  private vectorImportGeneration: number;
 
   constructor(
     private col: Collection,
@@ -204,6 +214,7 @@ export class FirestoreSyncClient implements SyncClientLike {
     // `firestoreSyncState`), so a fresh client over a reloaded collection
     // resumes its cursors, vector, and tombstones.
     this.state = loadFirestoreSyncState(col.firestoreSyncState);
+    this.vectorImportGeneration = col.importGeneration;
   }
 
   /** A copy of the persisted sync state (cursors, vector, gaps, tombstones). */
@@ -314,9 +325,54 @@ export class FirestoreSyncClient implements SyncClientLike {
     return this.opts.random ? this.opts.random() : Math.random();
   }
 
+  /**
+   * True when an import (or backup replace) has started since this run
+   * began — including one that already finished (#272). The check is
+   * sticky, via the collection's import generation, not a
+   * point-in-time isImporting: an import that starts and finishes
+   * during one phase leaves the run holding state gathered across it
+   * (a snapshot-guard live set that predates the imported records, a
+   * sweep that skipped pages a rollback discarded, a pull page never
+   * applied), and acting on that state deletes local records or
+   * reports idle over work never done. Every phase boundary and
+   * every within-phase unit boundary checks this instead.
+   */
+  private importInterrupted(): boolean {
+    return this.col.isImporting || this.col.importGeneration !== this.runImportGeneration;
+  }
+
+  /**
+   * Stops the run before its next phase when an import interrupted it
+   * (#272, importInterrupted). The entry gate in sync() only stops
+   * runs starting mid-import; a run already in flight when the import
+   * starts would otherwise push the partial journal (which a rollback
+   * cannot un-push) or pull records the rollback then discards while
+   * the transport cursors have already advanced past them. Bailing
+   * sets `again`, so a follow-up run is attempted as soon as this one
+   * unwinds — it no-ops while the import still runs, and the emit
+   * after commit or rollback (or the interval) schedules the real
+   * one. When the import already finished, the follow-up runs at once
+   * against the settled collection.
+   */
+  private importBail(): boolean {
+    if (!this.importInterrupted()) return false;
+    if (!this.stopped) {
+      this.again = true;
+      this.set({ state: 'pending' });
+    }
+    return true;
+  }
+
   /** Runs a sync; concurrent calls coalesce into one follow-up run. */
   sync(): Promise<void> {
     if (this.stopped) return Promise.resolve();
+    // Never sync mid-import (#272): the journal holds a partial deck
+    // until the import commits, and a pull applying over it would be
+    // clobbered by a rollback. The emit after commit or rollback
+    // schedules the next push, and the interval rescues the pull. A run
+    // already in flight re-checks at every phase boundary instead
+    // (importBail).
+    if (this.col.isImporting) return Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;
@@ -345,11 +401,27 @@ export class FirestoreSyncClient implements SyncClientLike {
   }
 
   private saveState() {
+    // Never persist a vector an import interruption may have cleared
+    // with events its rollback discarded (#272): recompute it from
+    // the settled log first. While an import still runs the log is
+    // not settled, so the repair waits — the queued save is discarded
+    // with the rollback's queue restore, or persisted by the commit
+    // flush together with the events it describes, and the next save
+    // or run repairs against the settled log either way.
+    this.repairVectorIfImportInterrupted();
     this.col.saveFirestoreSyncState(this.state);
   }
 
   private async run() {
     const generation = this.generation;
+    // Capture before the first await (#272): any import starting from
+    // here on interrupts this run stickily, even if it finishes
+    // before the next phase boundary. Repair the gap vector against
+    // the settled log too, so a previous run's rollback-discarded
+    // gap fill is re-recorded before this run's gap sweep decides
+    // there is nothing to fill.
+    this.runImportGeneration = this.col.importGeneration;
+    this.repairVectorIfImportInterrupted();
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.set({ state: 'offline' });
       return;
@@ -366,23 +438,34 @@ export class FirestoreSyncClient implements SyncClientLike {
     try {
       const backend = await this.resolveBackend();
       if (generation !== this.generation) return;
+      // An import may have started while the backend resolved, or
+      // during any phase below: re-check before each phase that
+      // pushes or pulls (#272, importBail).
+      if (this.importBail()) return;
       // Devices offline longer than tombstone retention must snapshot
       // before pushing, or a stale local copy could resurrect a delete
       // whose tombstone has since been compacted (§7 guard).
       if (this.state.lastSyncAt > 0 && now - this.state.lastSyncAt > TOMBSTONE_RETENTION_MS) {
         await this.runSnapshotGuard(backend);
         if (generation !== this.generation) return;
+        if (this.importBail()) return;
       }
       await this.pushEvents(backend);
       if (generation !== this.generation) return;
+      if (this.importBail()) return;
       await this.pushRecords(backend);
       if (generation !== this.generation) return;
+      if (this.importBail()) return;
       await this.pullAll(backend);
       if (generation !== this.generation) return;
+      if (this.importBail()) return;
       await this.writeCounter(backend);
+      if (this.importBail()) return;
       await this.gapSweep(backend);
+      if (this.importBail()) return;
       await this.maybeFullSweep(backend);
       if (generation !== this.generation) return;
+      if (this.importBail()) return;
       this.consecutiveFailures = 0;
       this.backoffUntil = 0;
       this.quotaUntil = 0;
@@ -408,16 +491,20 @@ export class FirestoreSyncClient implements SyncClientLike {
       // makes no progress (quarantined events stay pending by design
       // and must not spin the loop).
       for (let pass = 0; pass < 3 && this.pendingCount() > 0; pass++) {
+        if (this.importBail()) return;
         const before = this.pendingCount();
         await this.pushEvents(backend);
         if (generation !== this.generation) return;
+        if (this.importBail()) return;
         await this.pushRecords(backend, { releasePristine: true });
         if (generation !== this.generation) return;
         if (this.pendingCount() >= before) break;
       }
+      if (this.importBail()) return;
       this.saveState();
       await this.col.flush();
       if (generation !== this.generation) return;
+      if (this.importBail()) return;
       // Never 'idle' over a non-empty outbox (#245): quarantined
       // events and edits made during the final flush stay pending,
       // and the status says so.
@@ -461,6 +548,11 @@ export class FirestoreSyncClient implements SyncClientLike {
     const acks: SyncAck[] = [];
     const quarantined = new Set(this.state.quarantinedEventIds);
     for (;;) {
+      // Between batches (#272): a batch taken after an import starts
+      // could carry the import's own events, which a rollback cannot
+      // un-push. The batch already in flight was taken before the
+      // import, so it holds only pre-import events.
+      if (this.importInterrupted()) break;
       const batch = this.col
         .pendingEvents(PUSH_BATCH_SIZE)
         .filter((event) => !quarantined.has(event.eventId));
@@ -487,7 +579,9 @@ export class FirestoreSyncClient implements SyncClientLike {
           // the fault is per-event; if every event fails the same way
           // the failure may be environmental, so rethrow instead.
           const isolated = await this.isolateInvalidEvents(backend, batch, wire);
-          if (!isolated.acked.length && !isolated.quarantined.size) throw error;
+          // Empty because an import started mid-isolation (#272) is a
+          // bail, not the environmental failure the rethrow guards.
+          if (!isolated.acked.length && !isolated.quarantined.size && !this.importInterrupted()) throw error;
           acked.push(...isolated.acked);
           acks.push(...isolated.acks);
           for (const eventId of isolated.quarantined) quarantined.add(eventId);
@@ -556,6 +650,9 @@ export class FirestoreSyncClient implements SyncClientLike {
     const quarantined = new Set<string>();
     let succeeded = 0;
     for (const event of batch) {
+      // Stop starting new writes once an import begins (#272); the
+      // un-attempted events stay pending for the follow-up run.
+      if (this.importInterrupted()) break;
       try {
         await backend.writeEvents([{ id: event.eventId, data: wireById.get(event.eventId)! }]);
         succeeded++;
@@ -636,6 +733,12 @@ export class FirestoreSyncClient implements SyncClientLike {
     }
     const ackedEntries: { key: string; changedAt: number }[] = [];
     for (const [store, entries] of byStore) {
+      // Between stores (#272): stop starting writes once an import
+      // begins. Stores already written hold the pre-import snapshot
+      // taken above; their journal entries are dropped below only for
+      // stores that actually landed, and the rest retry on the
+      // follow-up run (record writes are idempotent upserts).
+      if (this.importInterrupted()) break;
       const writes: { id: string; data: Record<string, unknown> }[] = [];
       const deletes: string[] = [];
       const tombstones: { id: string; data: Record<string, unknown> }[] = [];
@@ -644,7 +747,10 @@ export class FirestoreSyncClient implements SyncClientLike {
         if (store === 'settings') {
           writes.push({
             id: 'settings',
-            data: { ...this.col.settings, v: SCHEMA_VERSION, updatedBy: this.col.deviceId },
+            // The snapshot pendingChanges captured, not the live
+            // settings: an import starting mid-push must not have its
+            // settings pushed before it commits (#272).
+            data: { ...(entry.data as Record<string, unknown>), v: SCHEMA_VERSION, updatedBy: this.col.deviceId },
           });
           continue;
         }
@@ -736,8 +842,12 @@ export class FirestoreSyncClient implements SyncClientLike {
 
   private async pullAll(backend: FirestoreBackend): Promise<void> {
     for (const name of SYNC_COLLECTIONS) {
+      // Between collections (#272): a pull applying over a running
+      // import would be discarded by its rollback.
+      if (this.importInterrupted()) return;
       await this.pullCollection(backend, name, this.state.cursors[name]);
     }
+    if (this.importInterrupted()) return;
     // Cards whose decks arrived in a later page than their events replay now.
     await this.col.replayStoredEvents();
     await this.col.flush();
@@ -757,6 +867,10 @@ export class FirestoreSyncClient implements SyncClientLike {
     // share one lookback window.
     let lookbackMs = PULL_LOOKBACK_MS;
     for (;;) {
+      // Between pages (#272): once an import has interrupted the run,
+      // stop fetching; the pages gathered so far may be incomplete,
+      // which the snapshot guard's own check accounts for.
+      if (this.importInterrupted()) break;
       const page = await backend.queryCollection(name, {
         startAfter: cursor,
         lookbackMs,
@@ -764,9 +878,20 @@ export class FirestoreSyncClient implements SyncClientLike {
       });
       lookbackMs = 0;
       if (!page.length) break;
+      // An import that started while the page was in flight — even
+      // one that already finished (#272): do not apply the page over
+      // the import's outcome, and do not advance the cursor past
+      // records a rollback would discard. The page re-delivers on
+      // the follow-up run.
+      if (this.importInterrupted()) break;
       all.push(...page);
       await this.applyPage(name, page);
       await this.col.flush();
+      // Same guard at the cursor: an import that started during the
+      // apply holds the flush, so the page is not durably applied yet
+      // and the cursor must not advance past it (§9, #272). One that
+      // finished during the apply may have rolled the page back.
+      if (this.importInterrupted()) break;
       // Cursor advances only after the page is applied AND flushed (§9).
       // A null receivedAt on the last doc leaves no cursor to advance to:
       // break out instead of re-fetching the same page forever.
@@ -855,7 +980,6 @@ export class FirestoreSyncClient implements SyncClientLike {
     }
   }
 
-  /** Records pulled events in the per-device completeness vector (§9). */
   /**
    * Records newly observed events in the per-device completeness vector
    * (§4.2). The vector is recomputed from the local event log (the source
@@ -867,31 +991,70 @@ export class FirestoreSyncClient implements SyncClientLike {
    */
   private observeEvents(events: ReviewEvent[]): void {
     const deviceIds = new Set(events.map((event) => event.deviceId));
+    const sequencesByDevice = this.logSequencesByDevice(deviceIds);
     for (const deviceId of deviceIds) {
-      const entry = this.state.devices[deviceId] ?? { contiguousThrough: 0, maxSeen: 0, gaps: [], lost: [] };
-      const sequences = new Set(
-        [...this.col.events.values()]
-          .filter((event) => event.deviceId === deviceId)
-          .map((event) => event.deviceSequence),
-      );
-      if (sequences.size) entry.maxSeen = Math.max(entry.maxSeen, ...sequences);
-      // A lost sequence that finally arrives leaves the lost set: it is
-      // in the log now, so contiguity no longer needs the exemption.
-      entry.lost = (entry.lost ?? []).filter((seq) => !sequences.has(seq));
-      // Lost sequences count toward contiguity (replay proceeds without
-      // them) and are never re-recorded as gaps by a later pull or sweep.
-      const effective = new Set([...sequences, ...entry.lost]);
-      const previousGaps = new Map(entry.gaps.map((gap) => [gap.seq, gap.firstSeenAt]));
-      let contiguous = 0;
-      while (effective.has(contiguous + 1)) contiguous++;
-      entry.contiguousThrough = contiguous;
-      entry.gaps = [];
-      for (let seq = contiguous + 1; seq <= entry.maxSeen; seq++) {
-        if (!effective.has(seq)) entry.gaps.push({ seq, firstSeenAt: previousGaps.get(seq) ?? this.now() });
-      }
-      this.state.devices[deviceId] = entry;
+      this.recomputeDeviceVector(deviceId, sequencesByDevice.get(deviceId) ?? new Set());
     }
     this.recomputeSyncPendingFlags();
+    // Observed against a settled log only when no import is running
+    // (#272): mid-import the log holds events a rollback may discard,
+    // so the vector stays marked stale and is recomputed from the
+    // settled log before it is next saved or used.
+    if (!this.col.isImporting) this.vectorImportGeneration = this.col.importGeneration;
+  }
+
+  /**
+   * Recomputes the whole vector from the settled event log when an
+   * import has started since it was last reconciled (#272). A gap
+   * fill applied over a running import clears its gap in
+   * observeEvents, but the import's rollback discards the filled
+   * events — and gap fills have no pull cursor to re-deliver them,
+   * so without this the gap would be forgotten and the events lost.
+   * maxSeen stays a high-water mark: a sequence once seen may exist
+   * on the server even if this log no longer holds it, and recording
+   * it as a gap again lets the fill fetch it back.
+   */
+  private repairVectorIfImportInterrupted(): void {
+    if (this.col.isImporting) return;
+    if (this.vectorImportGeneration === this.col.importGeneration) return;
+    const sequencesByDevice = this.logSequencesByDevice(new Set(Object.keys(this.state.devices)));
+    for (const deviceId of Object.keys(this.state.devices)) {
+      this.recomputeDeviceVector(deviceId, sequencesByDevice.get(deviceId) ?? new Set());
+    }
+    this.recomputeSyncPendingFlags();
+    this.vectorImportGeneration = this.col.importGeneration;
+  }
+
+  /** Device sequences present in the local log, grouped for the given devices. */
+  private logSequencesByDevice(deviceIds: Set<string>): Map<string, Set<number>> {
+    const byDevice = new Map<string, Set<number>>();
+    for (const event of this.col.events.values()) {
+      if (!deviceIds.has(event.deviceId)) continue;
+      let sequences = byDevice.get(event.deviceId);
+      if (!sequences) byDevice.set(event.deviceId, (sequences = new Set()));
+      sequences.add(event.deviceSequence);
+    }
+    return byDevice;
+  }
+
+  private recomputeDeviceVector(deviceId: string, sequences: Set<number>): void {
+    const entry = this.state.devices[deviceId] ?? { contiguousThrough: 0, maxSeen: 0, gaps: [], lost: [] };
+    if (sequences.size) entry.maxSeen = Math.max(entry.maxSeen, ...sequences);
+    // A lost sequence that finally arrives leaves the lost set: it is
+    // in the log now, so contiguity no longer needs the exemption.
+    entry.lost = (entry.lost ?? []).filter((seq) => !sequences.has(seq));
+    // Lost sequences count toward contiguity (replay proceeds without
+    // them) and are never re-recorded as gaps by a later pull or sweep.
+    const effective = new Set([...sequences, ...entry.lost]);
+    const previousGaps = new Map(entry.gaps.map((gap) => [gap.seq, gap.firstSeenAt]));
+    let contiguous = 0;
+    while (effective.has(contiguous + 1)) contiguous++;
+    entry.contiguousThrough = contiguous;
+    entry.gaps = [];
+    for (let seq = contiguous + 1; seq <= entry.maxSeen; seq++) {
+      if (!effective.has(seq)) entry.gaps.push({ seq, firstSeenAt: previousGaps.get(seq) ?? this.now() });
+    }
+    this.state.devices[deviceId] = entry;
   }
 
   private recomputeSyncPendingFlags(): void {
@@ -929,10 +1092,20 @@ export class FirestoreSyncClient implements SyncClientLike {
         deviceId,
         entry.gaps.map((g) => g.seq),
       );
+      // Do not apply over an import interruption (#272); the gap
+      // stays recorded and the follow-up run retries the fill.
+      if (this.importInterrupted()) return;
       if (docs.length) {
         // applyPage reuses the corrupt-event fallback and the vector update.
         await this.applyPage('events', docs);
         await this.col.flush();
+        // An import that started during the apply may have rolled
+        // the filled events back while observeEvents already cleared
+        // the gap (#272). Stop without saving: the persisted gap
+        // stands, and the vector is recomputed from the settled log
+        // before the next save or run (repairVectorIfImportInterrupted),
+        // so the fill is retried instead of forgotten.
+        if (this.importInterrupted()) return;
       }
     }
     this.recomputeSyncPendingFlags();
@@ -955,6 +1128,10 @@ export class FirestoreSyncClient implements SyncClientLike {
       let cursor = this.state.cursors[name];
       let lookbackMs = FULL_SWEEP_INTERVAL_MS;
       for (;;) {
+        // Between pages (#272): a sweep interrupted by an import is
+        // partial however it was interrupted, so stop and leave
+        // lastFullSweep standing for the follow-up run to re-sweep.
+        if (this.importInterrupted()) return;
         const page = await backend.queryCollection(name, {
           startAfter: cursor,
           lookbackMs,
@@ -962,6 +1139,9 @@ export class FirestoreSyncClient implements SyncClientLike {
         });
         lookbackMs = 0;
         if (!page.length) break;
+        // Do not apply over an import interruption, and do not mark
+        // the sweep done (#272): the follow-up run re-sweeps.
+        if (this.importInterrupted()) return;
         await this.applyPage(name, page);
         await this.col.flush();
         const last = page[page.length - 1];
@@ -970,8 +1150,12 @@ export class FirestoreSyncClient implements SyncClientLike {
         if (page.length < PULL_PAGE_SIZE) break;
       }
     }
+    if (this.importInterrupted()) return;
     await this.col.replayStoredEvents();
     await this.col.flush();
+    // An import during the replay may have rolled swept records
+    // back; only a sweep that ran uninterrupted end to end is done.
+    if (this.importInterrupted()) return;
     this.state.lastFullSweep = now;
     this.saveState();
   }
@@ -1011,9 +1195,18 @@ export class FirestoreSyncClient implements SyncClientLike {
     await this.pullCollection(backend, 'tombstones', null);
     const live = new Map<string, Set<string>>();
     for (const name of ['cards', 'notes', 'decks', 'configs', 'notetypes'] as const) {
+      if (this.importInterrupted()) return;
       const docs = await this.pullCollection(backend, name, null);
       live.set(name, new Set(docs.map((snap) => String(snap.data.uid ?? snap.id))));
     }
+    // An import that started during the guard pulls — even one that
+    // already finished (#272): the live set may be incomplete
+    // (pullCollection stopped early) and predates any records the
+    // import committed, so applying the guard would delete those
+    // records as if the server had. Bail; run() re-checks and stops,
+    // and the follow-up run re-runs the guard against the settled
+    // collection.
+    if (this.importInterrupted()) return;
     const tombstoned = new Set(Object.keys(this.state.tombstones));
     this.col.applySnapshotGuard(live, tombstoned);
     await this.col.flush();

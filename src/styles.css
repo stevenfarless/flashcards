@@ -107,7 +107,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); }
 
 /* ---------- layout ---------- */
-.app { display: flex; min-height: 100dvh; container-type: inline-size; background: var(--bg); color: var(--fg); }
+/* overflow-x: clip keeps the deck-detail push-in transform (translateX)
+   from expanding the scrollable overflow area: without it the shifted
+   screen widens the document by 56px for the length of the animation,
+   showing a horizontal scrollbar and letting the page scroll sideways
+   (#265). clip, unlike hidden, creates no scroll container, so the
+   sticky navbar and sidebar keep working. */
+.app { display: flex; min-height: 100dvh; container-type: inline-size; overflow-x: clip; background: var(--bg); color: var(--fg); }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sidebar { display: none; }
 @keyframes screen-in { from { opacity: 0; transform: translateY(10px); } }
@@ -306,25 +312,26 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .detail-hero .deck-tile { width: 72px; height: 72px; border-radius: 22px; font-size: 30px; margin: 0 auto 14px; }
 .detail-hero h2 { font-size: 28px; font-weight: 800; letter-spacing: -.02em; margin: 0; overflow-wrap: anywhere; }
 .detail-hero p { color: var(--label2); font-size: 15px; margin: 6px 0 0; }
-.stat-trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 22px 0 16px; }
-.stat-box { background: var(--card); border-radius: 20px; box-shadow: var(--shadow-card); padding: 16px 8px 13px; text-align: center; }
+.stat-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 22px 0 16px; }
+.stat-box { background: var(--card); border-radius: 20px; box-shadow: var(--shadow-card); padding: 16px 8px 13px; text-align: center; min-width: 0; }
 .stat-box b { font-size: 26px; font-weight: 800; letter-spacing: -.02em; display: block; }
 .stat-box span { font-size: 12.5px; font-weight: 650; color: var(--label2); display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; }
 .stat-box span i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.detail-actions { display: grid; gap: 11px; }
+.detail-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
 .study-row-flex { display: flex; gap: 11px; }
-.study-row-flex .primary-btn { flex: 1; }
+.study-row-flex .primary-btn { flex: 1; min-width: 0; }
 .menu-btn {
   width: 52px; min-height: 54px; border-radius: 17px; background: var(--field); color: var(--label);
   display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; cursor: pointer;
 }
 .menu-btn svg { width: 22px; height: 22px; }
-.detail-row-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+.detail-row-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 11px; }
+.detail-row-actions .secondary-btn { min-width: 0; }
 
 /* up next */
 .up-next-row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-bottom: 0.5px solid var(--line); }
 .up-next-row:last-child { border-bottom: 0; }
-.up-next-row .texts { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.up-next-row .texts { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .up-next-row .front { font-size: 16.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-next-row .back { font-size: 14px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status-pill { flex: none; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 4px 10px; }

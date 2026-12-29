@@ -161,6 +161,27 @@ describe('Decks screen CSS', () => {
     expect(rule).not.toContain('forwards');
     expect(rule).not.toContain('backwards');
   });
+
+  it('push-in cannot widen the document or scroll sideways (#265)', () => {
+    // The settled detail layout fits a phone, but the push-in
+    // translateX(56px) expanded the scrollable overflow area for the
+    // length of the animation: at a 512px viewport the document
+    // measured 568px wide, the right edge (Review stat, deck-options
+    // button, Add card, Up next pill) sat off-screen, and a horizontal
+    // scrollbar showed. Clipping x-overflow at the app shell keeps the
+    // transition inside the viewport; clip (not hidden) creates no
+    // scroll container, so the sticky navbar/sidebar still work.
+    const app = css.match(/\.app \{[^}]*\}/)?.[0] ?? '';
+    expect(app).toContain('overflow-x: clip');
+    expect(app).not.toContain('overflow-x: hidden');
+    // The detail rows named in #265 also size their tracks from zero,
+    // so a label's min-content can never force the column wider than
+    // the screen at narrow widths or large text sizes.
+    expect(css).toContain('.stat-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));');
+    expect(css).toContain('.detail-actions { display: grid; grid-template-columns: minmax(0, 1fr);');
+    expect(css).toContain('.detail-row-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);');
+    expect(css).toContain('.up-next-row .texts { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr);');
+  });
 });
 
 describe('Decks screen (rendered)', () => {

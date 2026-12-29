@@ -581,6 +581,15 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 }
 .toast .toast-check { color: #4ade80; display: inline-flex; flex: none; }
 .toast button { background: none; border: 0; color: #9db8ff; font-weight: 700; cursor: pointer; }
+/* Study screen (#285): the toast sits in flow between the card stage and
+   the grade buttons, so the stage (and the card in it) shrinks by the
+   toast's height instead of the pill covering the card's bottom edge
+   and flip hint. The card's 330px floor gives way while a toast is up,
+   so a short viewport shrinks the card rather than overflowing it onto
+   the toast. */
+.study-toast { flex: none; display: flex; justify-content: center; padding: 0 0 12px; }
+.toast-inflow { position: static; transform: none; max-width: 100%; justify-content: center; text-align: center; animation: fade .15s; }
+.study:has(.toast-inflow) .study-card { min-height: 0; }
 
 /* ---------- storage note ---------- */
 /* Said once, in flow below the deck list. Never an overlay banner (#107). */

@@ -83,7 +83,12 @@ export function back(fallback = '') {
 
 // Toasts auto-hide after 3.2s, or 5.2s when they carry an action (redesign
 // spec section 9). The toast sits at bottom 112px on phone, 34px on
-// desktop (see .toast in styles.css).
+// desktop (see .toast in styles.css), except on the study screen, where
+// Study renders it in flow above the grade buttons so it never covers
+// the card or its flip hint (#285); App suppresses its overlay copy
+// there. The current toast is kept so a screen mounting mid-toast (the
+// study screen entered while one is up) still shows it, and dismissing
+// broadcasts so the copy on the other screen cannot resurface.
 export interface ToastAction {
   label: string;
   run: () => void;
@@ -94,24 +99,41 @@ export interface ToastOptions {
   icon?: 'check';
 }
 
-type ToastListener = (msg: string | null, action?: ToastAction, opts?: ToastOptions) => void;
+export interface ToastState {
+  msg: string;
+  action?: ToastAction;
+  icon?: 'check';
+}
+
+type ToastListener = (state: ToastState | null) => void;
 const toastListeners = new Set<ToastListener>();
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let currentToast: ToastState | null = null;
 
 export function toast(msg: string, action?: ToastAction, opts?: ToastOptions) {
-  for (const l of toastListeners) l(msg, action, opts);
+  currentToast = { msg, action, icon: opts?.icon };
+  for (const l of toastListeners) l(currentToast);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastListeners.forEach((l) => l(null)), action ? 5200 : 3200);
+  toastTimer = setTimeout(dismissToast, action ? 5200 : 3200);
+}
+
+export function dismissToast() {
+  currentToast = null;
+  clearTimeout(toastTimer);
+  for (const l of toastListeners) l(null);
 }
 
 export function useToast() {
-  const [state, setState] = useState<{ msg: string; action?: ToastAction; icon?: 'check' } | null>(null);
+  const [state, setState] = useState<ToastState | null>(currentToast);
   useEffect(() => {
-    const l: ToastListener = (msg, action, opts) => setState(msg ? { msg, action, icon: opts?.icon } : null);
+    const l: ToastListener = (next) => setState(next);
     toastListeners.add(l);
+    // A toast may have been raised or dismissed between the first render
+    // and this effect; sync to the bus's current value.
+    setState(currentToast);
     return () => void toastListeners.delete(l);
   }, []);
-  return [state, () => setState(null)] as const;
+  return [state, dismissToast] as const;
 }
 
 // ---------- add-card sheet ----------

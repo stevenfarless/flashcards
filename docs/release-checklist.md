@@ -9,8 +9,8 @@ pointers to the evidence, and what is still blocked or owed, with what
 below is checked. Nothing in this document should be read as a claim
 that the public release is signed off.
 
-Last audited against the repository and issue history on 2026-12-28,
-at main `f0d0088` (PR #256 merged; CI and Pages green, live site
+Last audited against the repository and issue history on 2026-12-29,
+at main `a6a69f8` (v0.14.2; CI and Pages green, live site
 HTTP 200).
 
 ## Already verified
@@ -48,6 +48,15 @@ HTTP 200).
     and write denied; owner write outside the account tree denied.
   - Not covered by that run: Google sign-in and real-iPhone Safari
     (see Blocked or owed).
+  - Re-run 2026-12-29 against the live v0.14.2 deployment, headless
+    Chromium, throwaway account deleted after: register, import the
+    same 3-card `.apkg` (3 new notes, 3 cards, 1 deck), study and
+    grade online, offline app-shell reload with an offline grade,
+    reconnect to "Up to date", second fresh session at 390px seeing
+    the deck with both reviews reflected (67% daily goal,
+    `scrollWidth` 390), delete account, re-sign-in rejected with
+    "Wrong email or password." Evidence recorded on #47, which is
+    closed.
 - [x] **Sync and account live verification (#34, #35).** The
   two-session sync, offline reconnection, rules isolation, and
   in-app account deletion legs above are the live verification those
@@ -140,6 +149,13 @@ HTTP 200).
   #250 closed as wontfix, to reopen if a real user reports visible
   duplicate Default decks.
 
+- [x] **Licensing review (#80, #242).** The provenance and
+  dependency-license ambiguities were researched and recorded on
+  #242, the findings fixed in PRs #258, #260, and #261 (v0.14.2),
+  and the owner accepted the documented residual risks on
+  2026-12-29; #80 and #242 are closed. The research was not
+  qualified legal review, and the record on #242 says so.
+
 ## Blocked or owed
 
 Each item stays unchecked until its "done" condition is met and
@@ -154,22 +170,17 @@ recorded on the linked issue.
   20 kill trials specified in #17 completed on device with no lost
   answers, recorded on #17. Unblocked by: a real device and the
   trial pass.
-- [ ] **Licensing legal review (#80).** Done looks like: the
-  source-provenance and dependency-license ambiguities in #80
-  resolved with qualified legal review and recorded. Unblocked by:
-  qualified legal review; this is not closable from the repository
-  alone.
 - [ ] **Google sign-in live verification, and redirect-based
-  re-authentication for account deletion (#252).** Google sign-in
-  has not been tested live. Account deletion re-authenticates first
-  (PR #251), and Google confirmation now uses a redirect in the
+  re-authentication for account deletion.** Google sign-in has not
+  been tested live. Account deletion re-authenticates first
+  (PR #251), and Google confirmation uses a redirect in the
   installed iOS app and when a popup is blocked or unavailable,
   resuming only after an in-app confirmation on return (#252,
-  unit-tested). Done looks like: Google sign-in verified live, and a
-  Google account in the installed iOS app completing deletion end
-  to end via redirect re-authentication on a real iPhone, with the
-  half-deleted state still impossible. Unblocked by: a Google
-  account test pass on a real iPhone.
+  closed; unit-tested). Done looks like: Google sign-in verified
+  live, and a Google account in the installed iOS app completing
+  deletion end to end via redirect re-authentication on a real
+  iPhone, with the half-deleted state still impossible. Unblocked
+  by: a Google account test pass on a real iPhone.
 - [ ] **Audible sound confirmation (Anki Desktop).** Backend and GUI
   import are verified (Anki 26.11, 2026-12-25 and 2026-12-26; see
   [export-round-trip.md](export-round-trip.md)): both formats import

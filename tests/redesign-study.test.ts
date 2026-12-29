@@ -159,7 +159,7 @@ describe('Study screen structure', () => {
 
   it('styles the card, flip, grades and finished state to the mockup', () => {
     expect(css).toContain('.study-card {');
-    expect(css).toContain('max-width: 560px; height: min(460px, 100%); min-height: 330px;');
+    expect(css).toContain('max-width: 560px; height: min(560px, 100%); min-height: 330px;');
     expect(css).toContain('border-radius: 32px;');
     expect(css).toContain('.card-inner {');
     expect(css).toContain('transition: transform .62s cubic-bezier(.32,.72,0,1);');
@@ -175,7 +175,7 @@ describe('Study screen structure', () => {
     expect(css).toContain('.finished .done-ring {');
     expect(css).toContain('width: 92px; height: 92px;');
     expect(css).toContain('.finished h3 { font-size: 30px;');
-    expect(css).toContain('.study-card { max-width: 640px; height: min(480px, 100%);');
+    expect(css).toContain('.study-card { max-width: 640px; height: min(600px, 100%);');
     expect(css).toContain('.key-hints { display: flex;');
   });
 

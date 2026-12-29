@@ -35,15 +35,18 @@ describe('image occlusion sanitizer', () => {
 
 // #214: the image height cap must leave the mask toggle and a line of
 // Back Extra inside the fixed-height study card. Geometry from
-// src/styles.css: desktop study card is 480px tall with 34px face
-// padding top and bottom, so the scrolling host is 412px; the phone
-// card is 460px, host 392px. Above the image sit the card's 22px top
-// padding and a one-line Header (about 24px at the stock 20px font).
+// src/styles.css: the desktop study card caps at 600px tall with 34px
+// face padding top and bottom, so the scrolling host is 532px; on a
+// phone the stage usually limits the card first (a 460px card gives a
+// 392px host). Above the image sit the card's 22px top padding and a
+// one-line Header (about 24px at the stock 20px font). Short content
+// is centred in the card (#263), which only splits existing slack, so
+// the reserve arithmetic is unchanged.
 describe('image occlusion answer fold (#214)', () => {
   it('desktop: image plus header plus answer reserve exactly fills the host', () => {
-    const cap = occlusionMaxHeight(959, 412, 46);
-    expect(cap).toBe(268);
-    expect(46 + cap + OCCLUSION_ANSWER_RESERVE).toBe(412);
+    const cap = occlusionMaxHeight(959, 532, 46);
+    expect(cap).toBe(388);
+    expect(46 + cap + OCCLUSION_ANSWER_RESERVE).toBe(532);
     // The reserve covers the 44px mask-toggle button with its
     // margins (about 68px) and a line of Back Extra.
     expect(OCCLUSION_ANSWER_RESERVE).toBeGreaterThanOrEqual(68 + 24);
@@ -96,8 +99,8 @@ describe('occlusion above-height measurement (#214)', () => {
     // hidden cloze div and empty error slot contribute nothing.
     expect(occlusionAboveHeight(card, container)).toBe(22 + 24 + 10);
     // And the cap that follows from it leaves the answer reserve.
-    const cap = occlusionMaxHeight(959, 412, occlusionAboveHeight(card, container));
-    expect(occlusionAboveHeight(card, container) + cap + OCCLUSION_ANSWER_RESERVE).toBeLessThanOrEqual(412);
+    const cap = occlusionMaxHeight(959, 532, occlusionAboveHeight(card, container));
+    expect(occlusionAboveHeight(card, container) + cap + OCCLUSION_ANSWER_RESERVE).toBeLessThanOrEqual(532);
   });
 
   it('counts a Header beside the container in imported markup', () => {

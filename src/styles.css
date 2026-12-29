@@ -437,7 +437,12 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .study-deck-name { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--label3); margin: 16px 0 0; flex: none; }
 .card-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 14px 0; perspective: 1400px; }
 .study-card {
-  width: 100%; max-width: 560px; height: min(460px, 100%); min-height: 330px;
+  /* Taller cap than the old 460px (#263): on a tall phone the stage
+     is well over 460px, and the short card left a large empty area
+     of canvas below it before the grade buttons. Short content is
+     centred inside the card (CardView), so the extra height reads as
+     breathing room, not a bigger void. */
+  width: 100%; max-width: 560px; height: min(560px, 100%); min-height: 330px;
   position: relative; touch-action: pan-y; cursor: pointer;
   transition: transform .45s cubic-bezier(.32,.72,0,1), opacity .3s;
   -webkit-tap-highlight-color: transparent;
@@ -985,7 +990,7 @@ pre.code { white-space: pre-wrap; font-size: 12.5px; background: var(--bg-sunk);
 
   /* desktop Study (PR 3): wider card, key hints under the grades */
   .study { padding: 22px 40px 36px; }
-  .study-card { max-width: 640px; height: min(480px, 100%); }
+  .study-card { max-width: 640px; height: min(600px, 100%); }
   .study-bottom { max-width: 640px; }
   .key-hints { display: flex; gap: 14px; justify-content: center; margin-top: 14px; font-size: 12.5px; color: var(--label3); }
   .key-hints span { display: inline-flex; align-items: center; gap: 5px; }

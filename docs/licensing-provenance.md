@@ -28,8 +28,11 @@ under the root [LICENSE](../LICENSE).
 The comparison uses Git tree blob identifiers, which identify exact file contents.
 
 - **This repository:** `stevenfarless/flashcards`, branch `main` at
-  `9663d52`, compared 2026-12-29. (The previous comparison was against
-  `273155a` with the #38 Cloudflare-sync retirement applied; the
+  `9663d52` (180 tracked files) plus the two license texts added with
+  this refresh, `licenses/OFL-1.1.txt` and `licenses/PSF-2.0.txt`,
+  for the 182-file snapshot counted below; compared 2026-12-29. (The
+  previous comparison was against `273155a` with the #38
+  Cloudflare-sync retirement applied; the
   upstream reference is unchanged, and the exact-match files below are
   unchanged since that comparison.) The retirement removed the
   retained upstream files

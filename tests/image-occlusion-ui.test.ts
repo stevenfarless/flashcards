@@ -111,6 +111,19 @@ describe('occlusion above-height measurement (#214)', () => {
     stubHeight(card.querySelector('.imported-header')!, 24);
     expect(occlusionAboveHeight(card, container)).toBe(22 + 24);
   });
+
+  it('ignores SVG siblings, which have no offsetHeight', () => {
+    const card = document.createElement('div');
+    card.style.paddingTop = '22px';
+    document.body.appendChild(card);
+    card.innerHTML =
+      '<svg width="10" height="10"></svg>' +
+      '<div id="image-occlusion-container"><img src="heart.png"></div>';
+    const container = card.querySelector<HTMLElement>('#image-occlusion-container')!;
+    // Without the || 0 guard the SVG's undefined offsetHeight makes
+    // the whole measurement NaN and the height cap collapses.
+    expect(occlusionAboveHeight(card, container)).toBe(22);
+  });
 });
 
 describe('image occlusion UI', () => {

@@ -11,6 +11,7 @@ import { syncClient, useSyncStatus } from './sync';
 import { syncStatusLabel } from '../sync/client';
 import { applyUpdate, updateStatusText, useUpdateCheck } from './swUpdate';
 import { isStandaloneIos, promptInstall, useInstallState } from './install';
+import { BUILD_COMMIT, CORRESPONDING_SOURCE_URL } from '../buildInfo';
 
 // Redesign PR 4 — Settings (spec section 8).
 //
@@ -846,11 +847,22 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
           <p class="set-group-label">Legal</p>
           <div class="group">
             <SetRow
-              title="Copyright © 2026 Steven Farless"
-              sub="This application is provided without warranty. You may copy, modify, and convey GPL-licensed portions under the GNU GPL v3.0 terms. The license is linked below. Anki is a trademark of Ankitects Pty Ltd. This independent project is not affiliated with or endorsed by Ankitects."
+              title="Portions copyright © 2026 Steven Farless, Mark Lynch and other contributors"
+              sub="This application is provided without warranty. You may copy, modify, and convey GPL-licensed portions under GPL-3.0-only. Retained upstream portions remain under the MIT license; see the third-party notices below. Anki is a trademark of Ankitects Pty Ltd. This independent project is not affiliated with or endorsed by Ankitects."
             />
             <SetRow
-              title="GNU GPL v3.0 license"
+              title="Corresponding Source"
+              sub={
+                BUILD_COMMIT === 'main'
+                  ? 'Source code for this build (main branch; exact build commit unavailable), under GPL-3.0-only.'
+                  : `Source code for this build, commit ${BUILD_COMMIT.slice(0, 12)}, under GPL-3.0-only.`
+              }
+              href={CORRESPONDING_SOURCE_URL}
+              external
+              chevron
+            />
+            <SetRow
+              title="GPL-3.0-only license"
               href={`${import.meta.env.BASE_URL}LICENSE`}
               external
               chevron

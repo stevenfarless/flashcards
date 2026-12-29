@@ -263,7 +263,7 @@ export function occlusionAboveHeight(card: HTMLElement, container: HTMLElement):
       const siblingStyle = getComputedStyle(el);
       if (siblingStyle.display === 'none') continue;
       above +=
-        (el as HTMLElement).offsetHeight +
+        ((el as HTMLElement).offsetHeight || 0) +
         (parseFloat(siblingStyle.marginTop) || 0) +
         (parseFloat(siblingStyle.marginBottom) || 0);
     }

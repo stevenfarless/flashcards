@@ -281,7 +281,7 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 
 ## License
 
-This project's original contributions are licensed under the GNU General Public License v3.0 only.
+This project's original contributions are licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 See LICENSE for the full text. Portions retained from the original MIT-licensed upstream project
 remain under that license; see LICENSE-MIT. Third-party source attributions and applicable
 licenses are documented in THIRD_PARTY_NOTICES.md. The file-level upstream comparison is in

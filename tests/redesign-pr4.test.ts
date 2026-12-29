@@ -398,12 +398,31 @@ describe('Settings screen', () => {
       'Keyboard shortcuts',
       'Show tutorial',
       'Erase local data',
-      'GNU GPL v3.0 license',
+      'GPL-3.0-only license',
+      'Corresponding Source',
+      'Portions copyright © 2026 Steven Farless, Mark Lynch and other contributors',
     ]) {
       expect(text).toContain(row);
     }
     expect(root.querySelector('.version-line')).not.toBeNull();
     expect(root.querySelector('.version-line')?.textContent).toContain('GitHub');
+  });
+
+  it('links the Corresponding Source pinned to the build commit', async () => {
+    render(h(SettingsScreen, { onShowTutorial: () => {} }), root);
+    await tick();
+    await tick();
+    const link = [...root.querySelectorAll('a')].find((a) =>
+      a.textContent?.includes('Corresponding Source'),
+    ) as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+    // Vite injects the build commit (git HEAD locally, github.sha in
+    // CI); `main` is the no-git-metadata fallback.
+    expect(link.href).toMatch(
+      /^https:\/\/github\.com\/stevenfarless\/flashcards\/tree\/(?:[0-9a-f]{40}|main)$/,
+    );
+    expect(link.textContent).toContain('GPL-3.0-only');
+    expect(root.textContent).not.toContain('GNU GPL v3.0');
   });
 
   it('steps new cards per day by 5 within 0–60 from the real default of 10', async () => {

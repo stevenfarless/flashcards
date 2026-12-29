@@ -112,6 +112,13 @@ describe('Browse structure (#115)', () => {
     expect(css).toContain('.search-field {');
     expect(css).toContain('border-radius: 14px;');
     expect(css).toContain('min-height: 46px;');
+    // #270: the app's own clear button is the only x. The native WebKit
+    // cancel button on type="search" must stay suppressed, or two clear
+    // buttons render side by side (jsdom cannot paint the pseudo-element,
+    // so pin the rule at source level).
+    expect(css).toContain(".search-field input[type='search']::-webkit-search-cancel-button");
+    expect(css).toContain(".search-field input[type='search']::-webkit-search-decoration");
+    expect(browse).toContain('class="clear-search"');
   });
 
   it('shows every card by default, filters live, and counts shown vs matching', async () => {
@@ -129,6 +136,8 @@ describe('Browse structure (#115)', () => {
     expect(root.querySelectorAll('.card-row').length).toBe(1);
     expect(root.querySelector('.card-row .front')?.textContent).toBe('banana');
     expect(root.querySelector('.browse-count')?.textContent).toBe('1 card matching');
+    // Exactly one clear X is offered while text is present (#270).
+    expect(root.querySelectorAll('.clear-search').length).toBe(1);
     // The clear X empties the field and restores the list.
     (root.querySelector('.clear-search') as HTMLButtonElement).click();
     await tick();

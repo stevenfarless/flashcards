@@ -1,7 +1,8 @@
 import DOMPurify from 'dompurify';
 import { useEffect, useRef } from 'preact/hooks';
 import { sanitizeCss } from './cardCss';
-import { renderMath } from './math';
+import { guardCardContrast } from './cardContrast';
+import { hasMath, renderMath } from './math';
 import { col, isDark } from './state';
 import type { TtsSpec } from '../core/template';
 import { availableVoices, onVoicesReady, speakTts, ttsAvailable } from './tts';
@@ -518,9 +519,20 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
+    let cancelled = false;
     // LaTeX (#41): typesets \(...\)/\[...\] in the sanitized DOM;
-    // a no-op (and no KaTeX download) when the card has no math.
-    void renderMath(card, root).catch(() => undefined);
+    // a no-op (and no KaTeX download) when the card has no math. The
+    // dark-mode contrast guard below runs again afterwards only when
+    // the card actually has math, because typesetting replaces the
+    // math text with new elements a template could colour directly
+    // (e.g. a .katex rule); a non-math card's DOM does not change, so
+    // it does not pay for a second guard walk.
+    const mathPresent = hasMath(card.textContent ?? '');
+    void renderMath(card, root)
+      .then(() => {
+        if (dark && mathPresent && !cancelled) guardCardContrast(card, el);
+      })
+      .catch(() => undefined);
     const cleanupOcclusion = setupImageOcclusion(card, el);
     const slot = card.querySelector('.typeans-slot');
     if (slot && typeAnswerRef.current) {
@@ -598,7 +610,17 @@ export function CardView(props: {
       a.setAttribute('target', '_blank');
       a.setAttribute('rel', 'noopener noreferrer');
     });
-    let cancelled = false;
+    // Dark mode (#262): the dark overrides force the card root's colour
+    // light, but a colour set on a descendant by note-type CSS or an
+    // inline style beats inheritance, so an imported template designed
+    // for a white card rendered near-black text on the near-black
+    // surface. The guard adjusts only text that fails WCAG AA against
+    // its effective background; nightMode-aware templates and dark text
+    // on an ancestor's light panel already pass and are left exactly
+    // as made, as are spoilers a template hides on purpose.
+    // Light mode is the surface imported templates were designed for,
+    // so it is not guarded.
+    if (dark) guardCardContrast(card, el);
     const media = root.querySelectorAll<HTMLImageElement | HTMLAudioElement | HTMLSourceElement>('img[src], audio[src], source[src]');
     let firstAudio: HTMLAudioElement | null = null;
     media.forEach((m) => {

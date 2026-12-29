@@ -462,12 +462,18 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .card-face.back-face { transform: rotateY(180deg); }
 .card-face .card-host { display: block; flex: 1; min-height: 0; width: 100%; overflow-y: auto; scrollbar-width: none; }
 .card-face .card-host::-webkit-scrollbar { display: none; }
+/* Filled accent, like the primary button: the old accent icon on an
+   accent tint was hard to pick out on the dark card (#264). White on
+   --accent-bright holds up in both themes, and the filled disc reads
+   as the one tappable control on the face. */
 .listen-btn {
   margin: 18px auto 0; width: 58px; height: 58px; border-radius: 50%; flex: none;
-  background: var(--accent-tint); color: var(--accent); display: grid; place-content: center;
+  background: var(--accent-bright); color: var(--on-accent); display: grid; place-content: center;
   border: 0; cursor: pointer; transition: transform .2s, background .2s;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--accent-bright) 38%, transparent);
   -webkit-tap-highlight-color: transparent;
 }
+.listen-btn:hover { filter: brightness(1.08); }
 .listen-btn svg { width: 27px; height: 27px; }
 .listen-btn:active { transform: scale(.97); }
 .listen-btn.speaking { animation: speakPulse 1s ease-in-out infinite; }
@@ -595,6 +601,13 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .study-toast { flex: none; display: flex; justify-content: center; padding: 0 0 12px; }
 .toast-inflow { position: static; transform: none; max-width: 100%; justify-content: center; text-align: center; animation: fade .15s; }
 .study:has(.toast-inflow) .study-card { min-height: 0; }
+/* Short viewport (#264): the card's 330px floor would overflow the
+   stage and slide its bottom edge, pronunciation button included,
+   under the grade buttons. Let the card shrink to the stage instead;
+   the face content scrolls inside it. */
+@media (max-height: 700px) {
+  .study-card { min-height: 0; }
+}
 
 /* ---------- storage note ---------- */
 /* Said once, in flow below the deck list. Never an overlay banner (#107). */

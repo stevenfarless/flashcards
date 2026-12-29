@@ -7,7 +7,7 @@ code in this repository. A self-hosted copy is run by whoever deploys it,
 with their own hosting and, if they enable it, their own Firebase project;
 see [self-hosting](self-hosting.md).
 
-Effective December 28, 2026.
+Effective December 29, 2026.
 
 ## The short version
 
@@ -83,6 +83,16 @@ remembers the accounts that have signed in on it (email address, user ID,
 and last sign-in time, for up to five accounts) so the sign-in screen can
 offer them for quick re-entry. Signing out leaves that account's local
 copy on the device, ready for the next sign-in; it does not delete it.
+
+Signing out signs out this device only. The app has no "sign out
+everywhere" control and cannot list or revoke sessions on other devices:
+that would need a server component, which this app deliberately does not
+run. If you sign in with a password, changing your password in Settings
+is the way to sign out other devices. You stay signed in on the device
+where you change it; other devices are not signed out instantly, but
+they will need to sign in again with the new password when their session
+next refreshes. If you sign in with Google, there is no equivalent
+in-app control, so sign out on each device you want to remove.
 
 The local copy remains the source of truth: reviews are recorded on the
 device first and sync when a connection is available. Details are in

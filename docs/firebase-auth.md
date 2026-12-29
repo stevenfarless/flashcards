@@ -70,7 +70,11 @@ the config.
   changes nothing. The new password follows the same rule as sign-up
   (at least 6 characters) and must be typed twice. The device stays
   signed in; other devices' refresh tokens are invalidated by the
-  change, so they sign in again with the new password. Google-only
+  change, so they sign in again with the new password when their
+  session next refreshes. That is not instant: an already-issued ID
+  token can remain valid until it expires (Firebase ID tokens last
+  about an hour), and Settings says so rather than promising an
+  immediate sign-out elsewhere. Google-only
   accounts have no password to change: Settings says so and points to
   the Google account instead of silently adding a password (adding
   one is account linking, issue #280).
@@ -103,7 +107,16 @@ the config.
   in-memory collection, and closes the account database before showing the
   sign-in screen. The signed-out account's data stays in its database and
   is re-opened on the next sign-in. If the flush fails, sign-out aborts
-  rather than discarding unflushed changes.
+  rather than discarding unflushed changes. Sign-out is this-device-only
+  (issue #279): the Firebase client SDK cannot list or revoke other
+  devices' sessions, and doing so would need the Admin SDK on a server,
+  which this project deliberately does not run. The chosen posture is
+  to state that limit in Settings → Account instead of offering a
+  "sign out everywhere" control the app cannot honour. For password
+  accounts the practical revocation path is changing the password
+  (above); Google-only accounts have no equivalent in-app lever and
+  must sign out on each device. A true session manager stays out of
+  scope unless a backend is ever adopted.
 - **Local-only mode:** "Continue without an account" uses the legacy
   `anki-web` database, exactly as before Auth existed.
 - **Known accounts:** the device remembers which accounts have signed in
@@ -197,7 +210,10 @@ covers the provider's call into the Firebase SDK with the SDK mocked.
 refusal, provider SDK call with the SDK mocked) and
 `tests/password-change-ui.test.ts` covers the Settings row and dialog
 (password vs Google-only accounts, in-place validation and errors,
-success confirmation). `tests/email-change.test.ts` covers the
+success confirmation). `tests/sign-out-scope-ui.test.ts` covers the
+sign-out scope wording (#279: password, Google-only, both-provider,
+unknown-provider, and guest states, and no "sign out everywhere"
+control). `tests/email-change.test.ts` covers the
 signed-in email change (#278: re-authenticate then verify, the old
 address standing in the snapshot and known-accounts list until
 verification, the verified address updating both without reopening

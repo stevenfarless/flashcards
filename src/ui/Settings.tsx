@@ -345,7 +345,8 @@ export function ChangePasswordDialog(props: { onClose: () => void }) {
       <form class="dialog-body" onSubmit={submit}>
         <p class="muted" style="margin-top:0">
           Enter your current password, then choose a new one. You will stay signed in on this
-          device; other devices will need to sign in again with the new password.
+          device. Other devices are not signed out instantly: they will need to sign in again
+          with the new password when their session next refreshes.
         </p>
         {field('Current password', current, setCurrent, 'current-password', true)}
         {field('New password', next, setNext, 'new-password')}
@@ -507,6 +508,8 @@ export function AccountGroup() {
   const [changingEmail, setChangingEmail] = useState(false);
   if (snap.status === 'loading' || snap.status === 'signed-out') return null;
   if (snap.status === 'signed-in') {
+    const hasPassword = !!snap.user?.providers?.includes('password');
+    const hasGoogle = !!snap.user?.providers?.includes('google.com');
     return (
       <>
         <p class="set-group-label">Account</p>
@@ -517,7 +520,7 @@ export function AccountGroup() {
             title={`Signed in as ${snap.user?.email ?? 'your account'}`}
             sub="Your decks on this device belong to this account. Another account on the same device keeps a separate collection."
           />
-          {snap.user?.providers?.includes('password') ? (
+          {hasPassword ? (
             <SetRow
               title="Change email"
               chevron
@@ -525,7 +528,7 @@ export function AccountGroup() {
                 if (!busy) setChangingEmail(true);
               }}
             />
-          ) : snap.user?.providers?.includes('google.com') ? (
+          ) : hasGoogle ? (
             // Google-only accounts' address is owned by Google
             // (#278); say so instead of offering a flow Firebase
             // would not honour.
@@ -534,15 +537,16 @@ export function AccountGroup() {
               sub="You sign in with Google, so your email address is managed by Google. Change it in your Google account."
             />
           ) : null}
-          {snap.user?.providers?.includes('password') ? (
+          {hasPassword ? (
             <SetRow
               title="Change password"
+              sub="You stay signed in here. Other devices will need the new password when their session refreshes."
               chevron
               onClick={() => {
                 if (!busy) setChangingPassword(true);
               }}
             />
-          ) : snap.user?.providers?.includes('google.com') ? (
+          ) : hasGoogle ? (
             // Google-only accounts have no password here to change
             // (#277); say so instead of offering a flow that would
             // silently add one (linking is #280).
@@ -551,8 +555,18 @@ export function AccountGroup() {
               sub="You sign in with Google, so this account has no password to change here. Manage your password in your Google account."
             />
           ) : null}
+          {/* Sign-out scope (#279): the Firebase client cannot list or
+              revoke other devices' sessions without a backend, so do
+              not offer a "sign out everywhere" control here. State the
+              limit at the point of action and point password accounts
+              to the one real lever they have. */}
           <SetRow
             title={busy ? 'Signing out…' : 'Sign out'}
+            sub={
+              hasPassword
+                ? 'This device only. To sign out other devices, change your password above.'
+                : 'This device only. Other devices stay signed in; sign out on each one to remove it.'
+            }
             danger
             onClick={async () => {
               if (busy) return;
@@ -571,8 +585,7 @@ export function AccountGroup() {
             danger
             onClick={async () => {
               if (busy) return;
-              const googleOnly =
-                !!snap.user?.providers?.includes('google.com') && !snap.user.providers.includes('password');
+              const googleOnly = hasGoogle && !hasPassword;
               // In the installed iOS app Google confirmation leaves
               // for Google and comes back (#252); say so before the
               // page navigates away, and that nothing is deleted
@@ -595,7 +608,7 @@ export function AccountGroup() {
               // with their password here, Google accounts confirm with
               // Google there. Cancelling the prompt deletes nothing.
               let password: string | undefined;
-              if (snap.user?.providers?.includes('password')) {
+              if (hasPassword) {
                 const entered = await prompt('Confirm your password', '', {
                   message: 'Enter your password to confirm deleting your account. Nothing is deleted until this checks out.',
                   ok: 'Delete account',

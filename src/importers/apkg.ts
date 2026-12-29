@@ -37,6 +37,7 @@ import {
   type ImportLimits,
 } from './limits';
 import { countRows, openDatabase, rows, type ImportNotice, type ImportResult, tableNames } from './sqljs';
+import { patchUnicaseCollation } from './unicase';
 import { cssMediaNames, fontFaceBlocks } from '../core/cssMedia';
 
 export type { ImportResult } from './sqljs';
@@ -423,18 +424,16 @@ function readModern(
     };
   });
   // Deck configs live in the `deck_config` table (schema 14+, so in both
-  // .anki21 and .anki21b); each row's `config` blob is a DeckConfig message
-  // whose field 5 holds the Config message (proto/anki/deck_config.proto).
+  // .anki21 and .anki21b); each row's `config` blob is the inner
+  // DeckConfig.Config message itself, stored directly (the row carries
+  // the id and name, so there is no outer DeckConfig wrapper to unwrap;
+  // field 5 of the inner message is fsrs_params_5, not a nested Config).
   const configs: ModernDeckConfig[] = hasDeckConfig
-    ? rows<{ id: number; name: string; config: Uint8Array }>(db, 'SELECT id, name, config FROM deck_config').map((r) => {
-        const outer = readProtoStrict(r.config ?? new Uint8Array(), `The deck options "${r.name}"`);
-        const inner = outer.find((f) => f.field === 5 && f.wire === 2);
-        return {
-          id: Number(r.id),
-          name: r.name,
-          cfg: inner ? readProtoStrict(inner.value as Uint8Array, `The deck options "${r.name}"`) : [],
-        };
-      })
+    ? rows<{ id: number; name: string; config: Uint8Array }>(db, 'SELECT id, name, config FROM deck_config').map((r) => ({
+        id: Number(r.id),
+        name: r.name,
+        cfg: readProtoStrict(r.config ?? new Uint8Array(), `The deck options "${r.name}"`),
+      }))
     : [];
   return { notetypes, decks, configs, crt: Number(col.crt) };
 }
@@ -992,6 +991,10 @@ async function importApkgInner(
   progress('Reading collection');
   const db = await openDatabase(dbBytes);
   try {
+    // Modern Anki schemas declare COLLATE unicase, which sql.js cannot
+    // resolve; rewrite it to BINARY in this in-memory copy before any
+    // query touches a name column (#259). Legacy databases are a no-op.
+    patchUnicaseCollation(db);
     const tables = tableNames(db);
     if (!tables.has('col')) throw new Error('Not an Anki collection: the col table is missing');
     for (const t of ['notes', 'cards', 'revlog']) {

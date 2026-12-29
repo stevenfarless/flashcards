@@ -793,8 +793,10 @@ const MODERN_CFG5_FIELDS = [
   ...pfieldString(46, '2026-02-31'), // ignore_revlogs_before_date: invalid
 ];
 
-function deckConfigBlob(id: number, name: string, cfgFields: number[]): Uint8Array {
-  return new Uint8Array([...pfieldVarint(1, id), ...pfieldString(2, name), ...pfieldBytes(5, cfgFields)]);
+// deck_config.config stores the inner DeckConfig.Config message
+// directly (the row carries id and name); there is no outer wrapper.
+function deckConfigBlob(_id: number, _name: string, cfgFields: number[]): Uint8Array {
+  return new Uint8Array(cfgFields);
 }
 
 /** Deck.KindContainer: normal (field 1) with Normal.config_id (field 1). */

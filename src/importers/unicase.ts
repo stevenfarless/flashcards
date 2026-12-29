@@ -127,13 +127,22 @@ interface Clause {
   name: Token;
 }
 
-/** Every `COLLATE unicase` clause, with bare or quoted name, in token order. */
+/**
+ * Every `COLLATE unicase` clause, in token order. SQLite accepts the
+ * collation name bare, as a quoted identifier ("…", `…`, […] ), or as
+ * a string literal ('unicase'); all three are real clauses. The same
+ * words inside a larger string literal or quoted identifier never
+ * reach here, because the tokenizer keeps those as single tokens.
+ */
 function unicaseClauses(tokens: Token[]): Clause[] {
   const out: Clause[] = [];
   for (let i = 0; i + 1 < tokens.length; i++) {
     if (!isWord(tokens[i], 'COLLATE')) continue;
     const name = tokens[i + 1];
-    if ((name.kind === 'word' || name.kind === 'quoted') && name.value.toLowerCase() === 'unicase') {
+    if (
+      (name.kind === 'word' || name.kind === 'quoted' || name.kind === 'string') &&
+      name.value.toLowerCase() === 'unicase'
+    ) {
       out.push({ at: i, name });
     }
   }
@@ -186,7 +195,10 @@ function tableClausePatchable(group: Token[], clauseAt: number): boolean {
     const t = group[i];
     if (t.text === '(') depth++;
     else if (t.text === ')') depth--;
-    else if (depth === 0 && (isWord(t, 'GENERATED') || isWord(t, 'CHECK'))) return false;
+    // GENERATED ALWAYS AS (…) and the shorthand AS (…) both mark a
+    // generated column; a top-level AS has no other place in a plain
+    // column definition.
+    else if (depth === 0 && (isWord(t, 'GENERATED') || isWord(t, 'AS') || isWord(t, 'CHECK'))) return false;
     if (i === clauseAt && depth !== 0) return false;
   }
   return true;
@@ -228,6 +240,48 @@ const unsupported = (row: SchemaRow, why: string): Error =>
       `read (${why} in ${row.type} "${row.name}"), so the import was stopped and nothing was imported`,
   );
 
+const isName = (t: Token | undefined): boolean => !!t && (t.kind === 'word' || t.kind === 'quoted');
+
+/**
+ * Index of the '(' opening the column list when the definition has
+ * exactly the plain shape Anki emits — CREATE [TEMP] TABLE [IF NOT
+ * EXISTS] [schema.]name (…) for a table, CREATE [UNIQUE] INDEX [IF
+ * NOT EXISTS] [schema.]name ON [schema.]table (…) for an index — and
+ * -1 otherwise. This keeps lookalikes out: CREATE VIRTUAL TABLE,
+ * CREATE TABLE … AS SELECT, and anything else whose first parenthesised
+ * span is not a column list.
+ */
+function columnListOpen(row: SchemaRow, tokens: Token[]): number {
+  let i = 0;
+  const word = (w: string): boolean => isWord(tokens[i], w) && (i++, true);
+  const name = (): boolean => {
+    if (!isName(tokens[i])) return false;
+    i++;
+    if (tokens[i]?.text === '.') {
+      if (!isName(tokens[i + 1])) return false;
+      i += 2;
+    }
+    return true;
+  };
+  const ifNotExists = (): void => {
+    if (isWord(tokens[i], 'IF')) i += 3; // IF NOT EXISTS; a malformed form fails the checks after it
+  };
+  if (!word('CREATE')) return -1;
+  if (row.type === 'table') {
+    word('TEMP') || word('TEMPORARY');
+    if (!word('TABLE')) return -1;
+    ifNotExists();
+    if (!name()) return -1;
+  } else {
+    word('UNIQUE');
+    if (!word('INDEX')) return -1;
+    ifNotExists();
+    if (!isWord(tokens[i], 'ON') && !name()) return -1;
+    if (!word('ON') || !name()) return -1;
+  }
+  return tokens[i]?.text === '(' ? i : -1;
+}
+
 /**
  * Classifies one schema row. Returns the rewritten SQL when every
  * unicase clause in it is patchable, null when it has none, and throws
@@ -240,9 +294,23 @@ function classify(row: SchemaRow): string | null {
   if (row.type !== 'table' && row.type !== 'index') {
     throw unsupported(row, 'a view or trigger');
   }
-  const open = tokens.findIndex((t) => t.text === '(');
+  const open = columnListOpen(row, tokens);
   const span = open === -1 ? null : parenGroups(tokens, open);
   if (!span) throw unsupported(row, 'an unrecognized definition');
+  // Nothing may follow an index's column list: a trailing WHERE makes
+  // it a partial index, whose row selection the collation could govern
+  // even when the unicase clause itself sits in the column list. A
+  // table may only carry its WITHOUT ROWID / STRICT options.
+  const trailing = tokens.slice(span.after);
+  const trailingOk =
+    row.type === 'index'
+      ? trailing.length === 0
+      : trailing.every(
+          (t) => t.text === ',' || isWord(t, 'WITHOUT') || isWord(t, 'ROWID') || isWord(t, 'STRICT'),
+        );
+  if (!trailingOk) {
+    throw unsupported(row, row.type === 'index' ? 'a partial index' : 'an unrecognized definition');
+  }
   // A partial index's WHERE clause is outside the column list; a
   // unicase clause there (or anywhere outside the list) is unsupported.
   for (const clause of clauses) {

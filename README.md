@@ -203,7 +203,7 @@ sign-off status is tracked in
 
 | Format | Notes |
 |---|---|
-| `.apkg` / `.colpkg` | Anki packages, both the legacy (`collection.anki2/anki21`) and the current zstd format (`collection.anki21b`). Imports notes, note types, decks, legacy deck options, scheduling state including FSRS memory, review history and media. |
+| `.apkg` / `.colpkg` | Anki packages, both the legacy (`collection.anki2/anki21`) and the current zstd format (`collection.anki21b`). Imports notes, note types, decks, deck options (presets, including FSRS weights, from both the legacy and current formats), scheduling state including FSRS memory, review history and media. |
 | `.anki2` | A bare Anki collection file. |
 | `.db` | A local SQLite card store file (`decks`, `sources`, `cards` tables). Plain text is converted to HTML. |
 | `.csv` / `.txt` | Delimiter is detected automatically. Anki's `#separator`, `#html`, `#tags column` and `#deck column` headers are honoured. |
@@ -276,8 +276,6 @@ The roadmap lives on the [project board](https://github.com/users/stevenfarless/
 - Syncing media files. Images, audio and fonts from `.apkg` imports stay in the browser that imported them.
 - Card JavaScript (scripts are stripped for safety; image occlusion masks
   are drawn by the app instead).
-- Deck options from the new Anki package format (`.anki21b`). Those decks get the default
-  preset.
 
 ## License
 

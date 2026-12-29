@@ -111,7 +111,7 @@ describe('patchUnicaseCollation', () => {
     db.close();
   });
 
-  it('patches table columns, quoted names, and comments; literals stay byte-identical', async () => {
+  it('rebuilds WITHOUT ROWID primary keys and plain indexes under BINARY', async () => {
     const SQL = await getSql();
     const db2 = new SQL.Database();
     db2.run('CREATE TABLE tags (tag text NOT NULL PRIMARY KEY COLLATE NOCASE, usn integer) WITHOUT ROWID');
@@ -140,6 +140,67 @@ describe('patchUnicaseCollation', () => {
     db2.close();
   });
 
+  // Every spelling SQLite accepts for the collation name is a real
+  // clause and must be rewritten: bare, double-quoted, backticked,
+  // bracketed, and string-literal, with comments between COLLATE and
+  // the name. Only the name token changes; the rest of the schema
+  // text, comments included, is preserved.
+  it.each([
+    ['bare', 'CREATE TABLE t (name text COLLATE unicase)', 'CREATE TABLE t (name text COLLATE BINARY)'],
+    ['double-quoted', 'CREATE TABLE t (name text COLLATE "unicase")', 'CREATE TABLE t (name text COLLATE BINARY)'],
+    ['backticked', 'CREATE TABLE t (name text COLLATE `unicase`)', 'CREATE TABLE t (name text COLLATE BINARY)'],
+    ['bracketed', 'CREATE TABLE t (name text COLLATE [unicase])', 'CREATE TABLE t (name text COLLATE BINARY)'],
+    ['string-literal', "CREATE TABLE t (name text COLLATE 'unicase')", 'CREATE TABLE t (name text COLLATE BINARY)'],
+    [
+      'block comment before the name',
+      'CREATE TABLE t (name text COLLATE /* keep */ unicase)',
+      'CREATE TABLE t (name text COLLATE /* keep */ BINARY)',
+    ],
+    [
+      'line comment before the name',
+      'CREATE TABLE t (name text COLLATE -- keep\n unicase)',
+      'CREATE TABLE t (name text COLLATE -- keep\n BINARY)',
+    ],
+    [
+      'quoted name in an index',
+      'CREATE TABLE t (name text)',
+      'CREATE TABLE t (name text)',
+      'CREATE INDEX i ON t (name COLLATE "unicase")',
+      'CREATE INDEX i ON t (name COLLATE BINARY)',
+    ],
+  ])('patches a %s collation name', async (_label, ddl, expected, indexDdl?, expectedIndex?) => {
+    const db = await unicaseDb(indexDdl ? [ddl, indexDdl] : [ddl]);
+    expect(patchUnicaseCollation(db)).toBe(true);
+    const byName = new Map(schemaSql(db).map((r) => [r.name, r.sql]));
+    expect(byName.get('t')).toBe(expected);
+    if (expectedIndex) expect(byName.get('i')).toBe(expectedIndex);
+    db.close();
+  });
+
+  it('leaves literal and quoted-identifier COLLATE unicase text byte-identical', async () => {
+    // A real clause on name, beside the same words in a DEFAULT string
+    // literal and in a quoted column name: only the clause is rewritten.
+    const db = await unicaseDb([
+      "CREATE TABLE t (\"COLLATE unicase\" text DEFAULT 'COLLATE unicase', name text COLLATE unicase)",
+    ]);
+    expect(patchUnicaseCollation(db)).toBe(true);
+    expect(schemaSql(db)).toEqual([
+      { name: 't', sql: "CREATE TABLE t (\"COLLATE unicase\" text DEFAULT 'COLLATE unicase', name text COLLATE BINARY)" },
+    ]);
+    db.run("INSERT INTO t (name) VALUES ('x')");
+    expect(rows(db, 'SELECT "COLLATE unicase" AS v FROM t')).toEqual([{ v: 'COLLATE unicase' }]);
+    db.close();
+
+    // With no real clause at all, the literal alone is a no-op.
+    const SQL = await getSql();
+    const literalOnly = new SQL.Database();
+    literalOnly.run("CREATE TABLE t (note text DEFAULT 'COLLATE unicase')");
+    const before = schemaSql(literalOnly);
+    expect(patchUnicaseCollation(literalOnly)).toBe(false);
+    expect(schemaSql(literalOnly)).toEqual(before);
+    literalOnly.close();
+  });
+
   it.each([
     ['view', ['CREATE TABLE t (name text)', 'CREATE VIEW v AS SELECT name COLLATE unicase AS n FROM t']],
     [
@@ -157,6 +218,29 @@ describe('patchUnicaseCollation', () => {
       ['CREATE TABLE t (name text, flag integer)', 'CREATE INDEX i ON t (name) WHERE name COLLATE unicase <> \'\''],
     ],
     ['expression index', ['CREATE TABLE t (name text)', 'CREATE INDEX i ON t ((name COLLATE unicase))']],
+    // The clause is in the column list, but the trailing WHERE makes
+    // it a partial index: row selection could depend on the collation.
+    [
+      'partial index with the clause in its column list',
+      ['CREATE TABLE t (name text, flag integer)', 'CREATE INDEX i ON t (name COLLATE unicase) WHERE flag <> 0'],
+    ],
+    // Generated column without the GENERATED ALWAYS keywords.
+    ['generated-column shorthand', ['CREATE TABLE t (name text, shout text AS (name) COLLATE unicase)']],
+    [
+      'generated-column shorthand, stored',
+      ['CREATE TABLE t (name text, shout text AS (name) STORED COLLATE unicase)'],
+    ],
+    // A string-literal collation name is a real clause, so it is
+    // rejected in unsupported shapes just like the bare spelling.
+    ['view with a string-literal collation name', ['CREATE TABLE t (name text)', "CREATE VIEW v AS SELECT name COLLATE 'unicase' AS n FROM t"]],
+    [
+      'partial index with a string-literal collation name',
+      ['CREATE TABLE t (name text, flag integer)', "CREATE INDEX i ON t (name) WHERE name COLLATE 'unicase' <> ''"],
+    ],
+    [
+      'generated-column shorthand with a string-literal collation name',
+      ['CREATE TABLE t (name text, shout text AS (name) COLLATE \'unicase\')'],
+    ],
   ])('fails loudly and modifies nothing for a unicase clause in a %s', async (_label, ddl) => {
     const db = await unicaseDb(ddl);
     const before = schemaSql(db);

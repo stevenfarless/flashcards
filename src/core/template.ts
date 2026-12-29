@@ -212,6 +212,106 @@ export function stripHtml(html: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/**
+ * Named entities `previewText` decodes, as `name:glyph` pairs: the
+ * Latin-1 set language decks carry (`&eacute;`, `&ntilde;`), Greek
+ * letters, and common punctuation and symbols. `stripHtml` decodes
+ * only a handful, which is fine for search text but leaves the rest
+ * showing raw in a preview. An entity outside this table stays
+ * literal rather than guessed at.
+ */
+const PREVIEW_ENTITIES: Record<string, string> = Object.fromEntries(
+  (
+    'amp:& lt:< gt:> quot:" apos:\' nbsp:\u00a0 iexcl:¡ cent:¢ pound:£ curren:¤ yen:¥ brvbar:¦ sect:§ uml:¨ ' +
+    'copy:© ordf:ª laquo:« not:¬ shy:\u00ad reg:® macr:¯ deg:° plusmn:± sup2:² sup3:³ acute:´ micro:µ para:¶ ' +
+    'middot:· cedil:¸ sup1:¹ ordm:º raquo:» frac14:¼ frac12:½ frac34:¾ iquest:¿ Agrave:À Aacute:Á Acirc:Â ' +
+    'Atilde:Ã Auml:Ä Aring:Å AElig:Æ Ccedil:Ç Egrave:È Eacute:É Ecirc:Ê Euml:Ë Igrave:Ì Iacute:Í Icirc:Î ' +
+    'Iuml:Ï ETH:Ð Ntilde:Ñ Ograve:Ò Oacute:Ó Ocirc:Ô Otilde:Õ Ouml:Ö times:× Oslash:Ø Ugrave:Ù Uacute:Ú ' +
+    'Ucirc:Û Uuml:Ü Yacute:Ý THORN:Þ szlig:ß agrave:à aacute:á acirc:â atilde:ã auml:ä aring:å aelig:æ ' +
+    'ccedil:ç egrave:è eacute:é ecirc:ê euml:ë igrave:ì iacute:í icirc:î iuml:ï eth:ð ntilde:ñ ograve:ò ' +
+    'oacute:ó ocirc:ô otilde:õ ouml:ö divide:÷ oslash:ø ugrave:ù uacute:ú ucirc:û uuml:ü yacute:ý thorn:þ ' +
+    'yuml:ÿ OElig:Œ oelig:œ Scaron:Š scaron:š Yuml:Ÿ fnof:ƒ circ:ˆ tilde:˜ Alpha:Α Beta:Β Gamma:Γ Delta:Δ ' +
+    'Epsilon:Ε Zeta:Ζ Eta:Η Theta:Θ Iota:Ι Kappa:Κ Lambda:Λ Mu:Μ Nu:Ν Xi:Ξ Omicron:Ο Pi:Π Rho:Ρ Sigma:Σ ' +
+    'Tau:Τ Upsilon:Υ Phi:Φ Chi:Χ Psi:Ψ Omega:Ω alpha:α beta:β gamma:γ delta:δ epsilon:ε zeta:ζ eta:η ' +
+    'theta:θ iota:ι kappa:κ lambda:λ mu:μ nu:ν xi:ξ omicron:ο pi:π rho:ρ sigmaf:ς sigma:σ tau:τ upsilon:υ ' +
+    'phi:φ chi:χ psi:ψ omega:ω ensp:\u2002 emsp:\u2003 thinsp:\u2009 zwnj:\u200c zwj:\u200d lrm:\u200e rlm:\u200f ndash:– mdash:— lsquo:‘ ' +
+    'rsquo:’ sbquo:‚ ldquo:“ rdquo:” bdquo:„ dagger:† Dagger:‡ bull:• hellip:… permil:‰ prime:′ Prime:″ ' +
+    'lsaquo:‹ rsaquo:› oline:‾ frasl:⁄ euro:€ larr:← uarr:↑ rarr:→ darr:↓ harr:↔ crarr:↵ forall:∀ exist:∃ ' +
+    'empty:∅ nabla:∇ isin:∈ notin:∉ ni:∋ prod:∏ sum:∑ minus:− lowast:∗ radic:√ prop:∝ infin:∞ ang:∠ and:∧ ' +
+    'or:∨ cap:∩ cup:∪ int:∫ there4:∴ sim:∼ cong:≅ asymp:≈ ne:≠ equiv:≡ le:≤ ge:≥ perp:⊥ sdot:⋅ check:✓ ' +
+    'cross:✗ star:☆'
+  )
+    .split(' ')
+    .map((pair) => {
+      const i = pair.indexOf(':');
+      return [pair.slice(0, i), pair.slice(i + 1)] as [string, string];
+    }),
+);
+
+/**
+ * One-line plain text for a card or field preview (Browse rows, deck
+ * "Up next"): markup a reader would never see on the card must not
+ * show raw here either. `[sound:file.mp3]`, `[anki:tts]` blocks and
+ * rendered text-to-speech slots become `(audio)`; images become
+ * `(image)`, or `(image: alt text)` when the tag carries alt text;
+ * audio/video elements become `(audio)`/`(video)`. Cloze markers and
+ * hints drop, keeping the deletion contents; image-occlusion masks
+ * drop entirely (the image tag beside them still shows). Entities
+ * decode in a single pass, so `&amp;eacute;` stays the literal
+ * `&eacute;` the card displays. Whitespace collapses to one line.
+ *
+ * This is display-only. Search and sorting keep using `stripHtml`,
+ * so searching a media filename still finds its card exactly as
+ * before. Element boundaries add no separators here; run-together
+ * preview text is #269, not this.
+ */
+export function previewText(html: string): string {
+  const media = html
+    // A rendered {{tts …}} slot and a raw [anki:tts] block are both
+    // speech with no visible text; the block's inner text is spoken,
+    // not displayed, so it does not enter the preview either.
+    .replace(/<span class="tts-slot"[^>]*><\/span>/g, ' (audio) ')
+    .replace(/\[anki:tts[^\]]*\][\s\S]*?\[\/anki:tts\]/gi, ' (audio) ')
+    .replace(/\[anki:tts[^\]]*\]/gi, ' (audio) ')
+    .replace(/\[\/anki:tts\]/gi, ' ')
+    .replace(/\[sound:[^\]]*\]/gi, ' (audio) ')
+    .replace(/<(audio|video)\b[^>]*>[\s\S]*?<\/\1>/gi, (_m, tag: string) => ` (${tag.toLowerCase()}) `)
+    .replace(/<(audio|video)\b[^>]*\/?>/gi, (_m, tag: string) => ` (${tag.toLowerCase()}) `)
+    .replace(/<img\b[^>]*>/gi, (tag) => {
+      const alt = /(?:^|\s)alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+      const text = (alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? '').trim();
+      return text ? ` (image: ${text}) ` : ' (image) ';
+    });
+  const unclozed = (() => {
+    const walk = (nodes: ClozeNode[]): string =>
+      nodes
+        .map((node) => {
+          if (node.t === 'text') return node.v;
+          if (flattenCloze(node.children).startsWith('image-occlusion:')) return '';
+          return walk(node.children);
+        })
+        .join('');
+    return walk(parseCloze(media));
+  })();
+  const text = unclozed
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (m, name: string) => {
+      if (name.startsWith('#')) {
+        const n = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+        return n === 0 ? '\ufffd' : (codePoint(n) ?? m);
+      }
+      return PREVIEW_ENTITIES[name] ?? m;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+  // The spaces padded around a media indicator should not strand the
+  // punctuation that followed the reference: "caballo (audio) ."
+  return text.replace(/\((audio|video|image)\) ([.,;:!?])/g, '($1)$2');
+}
+
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

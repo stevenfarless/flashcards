@@ -74,6 +74,28 @@ the config.
   accounts have no password to change: Settings says so and points to
   the Google account instead of silently adding a password (adding
   one is account linking, issue #280).
+- **Email change:** Settings → Account → Change email (issue #278)
+  starts an email-address change for password-provider accounts. It
+  asks for the current password and re-authenticates with it before
+  `verifyBeforeUpdateEmail`, so a wrong current password sends
+  nothing. Firebase emails a verification link to the new address
+  (its hosted page, default template, as with password reset) and
+  the account email changes only when that link is opened; until
+  then the old address remains the sign-in address, and the
+  known-accounts list keeps showing it. The uid never changes, so
+  the local database and synced data are unaffected, and the
+  password stays the same. `updateEmail` is not used: with email
+  enumeration protection enabled (the default for current Firebase
+  projects) Firebase rejects it. That protection also means a new
+  address that already belongs to another account produces no error
+  and no verification email, so the confirmation wording is
+  conditional ("If … can be used for this account, a verification
+  email is on its way") rather than a promise. Once verification
+  completes, the new address reaches the app on the next sign-in,
+  reload, or auth-state event, and the known-accounts list updates
+  to it. Google-only accounts' address is owned by Google: Settings
+  says so and points to the Google account instead of offering the
+  flow.
 - **Per-account storage:** each account gets its own IndexedDB database,
   `anki-web-{sha256(uid)[:16]}`. The raw UID never appears in storage
   metadata. Two accounts on one device keep fully separate collections.
@@ -175,7 +197,14 @@ covers the provider's call into the Firebase SDK with the SDK mocked.
 refusal, provider SDK call with the SDK mocked) and
 `tests/password-change-ui.test.ts` covers the Settings row and dialog
 (password vs Google-only accounts, in-place validation and errors,
-success confirmation).
+success confirmation). `tests/email-change.test.ts` covers the
+signed-in email change (#278: re-authenticate then verify, the old
+address standing in the snapshot and known-accounts list until
+verification, the verified address updating both without reopening
+the collection, Google-only refusal, provider SDK call with the SDK
+mocked) and `tests/email-change-ui.test.ts` covers its Settings row
+and dialog (password vs Google-only accounts, in-place validation
+and errors, the conditional pending-verification confirmation).
 `tests/account-deletion.test.ts` covers the deletion flow end to end with a fake auth provider and a fake Firestore
 backend (re-authentication first, subtree deletion, Auth user deletion,
 local database deletion, known-account removal, the abort paths, and

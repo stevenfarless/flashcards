@@ -38,7 +38,7 @@
  */
 import { Collection } from '../core/collection';
 import { IdbPersistence, MemoryPersistence, STORES, type Persistence, type StoreName } from '../core/db';
-import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase, passwordError } from '../core/accounts';
+import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase, isValidEmail, passwordError } from '../core/accounts';
 import { deviceMeta, type DeviceMetaLike } from '../core/deviceMeta';
 import {
   createAuthProvider,
@@ -383,6 +383,52 @@ export class AccountSession {
     const provider = this.requireProvider();
     await provider.reauthenticate(currentPassword);
     await provider.updatePassword(newPassword);
+  }
+
+  /**
+   * Starts changing the signed-in account's email address (#278).
+   * Re-authenticates with the current password first — Firebase
+   * requires a recent sign-in for an email change, and a wrong
+   * current password must abort with nothing sent — then asks
+   * Firebase to send a verification link to the new address
+   * (verifyBeforeUpdateEmail). The change completes only when that
+   * link is opened: until then the old address remains the account
+   * email, so the snapshot, the known-accounts list, the collection,
+   * and sync (keyed by the unchanged uid) are deliberately left
+   * untouched here. When the verified address later reaches this
+   * session — next sign-in, reload, or an auth-state event — the
+   * known-accounts list picks it up (openAccountInner).
+   *
+   * Only accounts that already have a password provider can change
+   * their email here. A Google-only account's address is owned by
+   * Google, so it is refused with an explanation instead of a flow
+   * Firebase would not honour. Note the provider call can resolve
+   * without any email being sent when the new address already
+   * belongs to another account and email enumeration protection is
+   * on; the caller words its confirmation conditionally.
+   */
+  async changeEmail(currentPassword: string, newEmail: string): Promise<void> {
+    const user = this.current.user;
+    if (this.current.status !== 'signed-in' || !user) {
+      throw new Error('No account is signed in');
+    }
+    const providers = user.providers ?? [];
+    if (!providers.includes('password')) {
+      throw new Error(
+        providers.includes('google.com')
+          ? 'You sign in with Google, so your email address is managed by Google. Change it in your Google account.'
+          : 'This account cannot change its email address here. Sign out, sign in again, then try again.',
+      );
+    }
+    if (!currentPassword) throw new Error('Enter your current password.');
+    const email = newEmail.trim();
+    if (!isValidEmail(email)) throw new Error('Enter a valid email address.');
+    if (user.email && email.toLowerCase() === user.email.toLowerCase()) {
+      throw new Error('That is already your account email address.');
+    }
+    const provider = this.requireProvider();
+    await provider.reauthenticate(currentPassword);
+    await provider.verifyBeforeUpdateEmail(email);
   }
 
   /** Starts the Google redirect flow; the page navigates away on success. */
@@ -735,7 +781,24 @@ export class AccountSession {
   }
 
   private async openAccountInner(user: AuthUser): Promise<void> {
-    if (this.current.status === 'signed-in' && this.current.user?.uid === user.uid) return;
+    if (this.current.status === 'signed-in' && this.current.user?.uid === user.uid) {
+      // Same account, so the collection and sync client stay as they
+      // are (both are keyed by the uid). The identity details can
+      // still have moved — an email change verified in another tab
+      // or on another device (#278) reaches this session as an
+      // auth-state event with the new address — so refresh the
+      // snapshot and the known-accounts list instead of showing the
+      // old address until the next sign-in.
+      const prev = this.current.user;
+      const providersChanged =
+        (prev.providers ?? []).join(',') !== (user.providers ?? []).join(',');
+      if (prev.email !== user.email || providersChanged) {
+        await this.meta.recordAccount(user.uid, user.email);
+        this.current = { ...this.current, user };
+        this.emit();
+      }
+      return;
+    }
     await this.teardownCurrent();
     const persistence = this.createPersistence(await accountDbName(user.uid));
     await this.migrateLegacyIfNeeded(user, persistence);

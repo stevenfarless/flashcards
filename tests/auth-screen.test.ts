@@ -61,7 +61,12 @@ describe('AuthScreen', () => {
     // deletion must refresh the list in place.
     await deviceMeta.removeAccount('deleted-uid');
     await session.continueLocally();
-    await tick();
+    // The refresh is an effect plus an IndexedDB read; under full-suite
+    // parallel load a fixed tick is not always enough for it to land,
+    // so poll for the condition instead of guessing a delay.
+    for (let i = 0; i < 60 && root.textContent?.includes('deleted@example.com'); i++) {
+      await tick();
+    }
     expect(root.textContent).not.toContain('deleted@example.com');
     expect(root.textContent).not.toContain('Previously signed in on this device');
 

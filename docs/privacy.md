@@ -53,6 +53,10 @@ Google. Firebase handles the credential check: for email sign-in your
 email address and password go to Firebase; for Google sign-in you
 authenticate with Google and the app receives your account identity
 (a user ID and email address). The app never sees your Google password.
+Changing your account email address in Settings asks Firebase to send
+a verification link to the new address; the address changes only when
+you open that link, and until then the old address remains your
+account email.
 
 When you are signed in, the app syncs collection data to Cloud Firestore
 in the app's Firebase project, under your account's own subtree, so a

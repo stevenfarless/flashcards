@@ -4,7 +4,7 @@ import { Icon, NavBar, Sheet, confirm } from './components';
 import { DeckPromptSheet } from './sheets';
 import type { Card } from '../core/types';
 import { DEFAULT_DECK_ID } from '../core/collection';
-import { renderCard, stripHtml } from '../core/template';
+import { previewText, renderCard } from '../core/template';
 import { makeBackup } from '../importers/backup';
 import { deckColor, dueOfCounts, findDeckNode, retentionForDeck } from './deckUtil';
 
@@ -37,13 +37,8 @@ function UpNextRow({ card, queue }: { card: Card; queue: 'new' | 'learn' | 'revi
   const note = col.notes.get(card.noteId);
   const nt = note && col.notetypes.get(note.notetypeId);
   if (!note || !nt) return null;
-  const q = stripHtml(renderCard(nt, note.fields, card.ord, { tags: note.tags, deck: '' }).question)
-    .replace(/\s+/g, ' ')
-    .trim();
-  const a = stripHtml(note.fields[1] ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 140);
+  const q = previewText(renderCard(nt, note.fields, card.ord, { tags: note.tags, deck: '' }).question);
+  const a = previewText(note.fields[1] ?? '').slice(0, 140);
   return (
     <div class="up-next-row">
       <span class="texts">

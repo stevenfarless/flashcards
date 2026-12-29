@@ -3,7 +3,7 @@ import { col, navigate, toast, useCol, useRoute, downloadFile } from './state';
 import { Icon, NavBar, actionSheet, choose, confirm, prompt } from './components';
 import { type Card, type Note, CardState, FLAG_COLORS, FLAG_NAMES } from '../core/types';
 import { SearchError } from '../core/search';
-import { renderCard, stripHtml } from '../core/template';
+import { previewText, renderCard, stripHtml } from '../core/template';
 import { exportNotesText } from '../importers/csv';
 import { CardSheet, isPlainBasicNote } from './sheets';
 import { ChangeNotetypeSheet } from './ChangeNotetype';
@@ -453,10 +453,8 @@ function CardRow(props: { card: Card; selecting: boolean; selected: boolean; onC
   const note = col.notes.get(c.noteId);
   const nt = note && col.notetypes.get(note.notetypeId);
   if (!note || !nt) return null;
-  const q = stripHtml(renderCard(nt, note.fields, c.ord, { tags: note.tags, deck: '' }).question)
-    .replace(/\s+/g, ' ')
-    .trim();
-  const a = stripHtml(note.fields[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const q = previewText(renderCard(nt, note.fields, c.ord, { tags: note.tags, deck: '' }).question);
+  const a = previewText(note.fields[1] ?? '').slice(0, 140);
   const deck = col.decks.get(c.deckId);
   const status = c.suspended ? 'suspended' : c.buried ? 'buried' : c.state === CardState.New ? 'new' : c.state === CardState.Review ? 'review' : 'learn';
   const pill = PILL[status];
@@ -491,7 +489,7 @@ function NoteRow(props: { note: Note; selecting: boolean; selected: boolean; onC
   const note = props.note;
   const nt = col.notetypes.get(note.notetypeId);
   if (!nt) return null;
-  const texts = note.fields.map((f) => stripHtml(f).replace(/\s+/g, ' ').trim());
+  const texts = note.fields.map((f) => previewText(f));
   // The sort field can hold markup (an occlusion mask list); fall back
   // to the first readable field, then the note type name.
   const front = texts[nt.sortField] && !texts[nt.sortField].includes('image-occlusion:')

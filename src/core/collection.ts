@@ -129,7 +129,21 @@ export interface DeckNode {
   label: string;
   depth: number;
   children: DeckNode[];
+  /**
+   * This deck's share of today's queue as gathered from the root deck:
+   * the root's daily limits cap the total and each subdeck's limits cap
+   * what is drawn from it (as in Anki when studying the parent), and the
+   * gathered cards are partitioned by home deck. A parent's counts are
+   * its own cards plus its children's, so rows add up to the parent
+   * instead of every subdeck claiming the full daily limit (#282).
+   */
   counts: Counts;
+  /**
+   * What studying this deck on its own yields today. As in Anki by
+   * default, a parent deck's limits do not apply when a subdeck is
+   * studied directly, so this can exceed the deck's share above.
+   */
+  studyCounts: Counts;
   total: number;
 }
 
@@ -3283,19 +3297,51 @@ export class Collection {
     const memo = new Map<number, Gathered>();
     const totals = new Map<number, number>();
     for (const c of this.cards.values()) totals.set(c.deckId, (totals.get(c.deckId) ?? 0) + 1);
+    const roots = this.sortedDecks().filter((d) => !d.name.includes('::'));
+    // Partition each root's gathered queue by home deck (#282). Gathering
+    // from the root already applies the root's daily limits to the total
+    // and each subdeck's limits to its draw, so the shares add up to the
+    // root's counts. Classification mirrors countsOf: intraday learning
+    // counts within learn-ahead (all of it in a preview deck) and
+    // day-learning counts as learn, not review.
+    const shares = new Map<number, Counts>();
+    const share = (deckId: number, kind: keyof Counts) => {
+      const c = shares.get(deckId) ?? { new: 0, learn: 0, review: 0 };
+      c[kind]++;
+      shares.set(deckId, c);
+    };
+    const aheadUntil = this.clock() + this.settings.learnAheadMins * 60_000;
+    for (const root of roots) {
+      const g = this.gather(root, memo);
+      const dayLearnIds = new Set(g.dayLearn.map((c) => c.id));
+      for (const c of g.news) share(c.deckId, 'new');
+      const preview = root.dyn && !root.dyn.reschedule;
+      for (const c of g.learn) if (preview || c.due <= aheadUntil) share(c.deckId, 'learn');
+      // A filtered deck's day-learning sits inside its reviews list; a
+      // normal deck's is its own list.
+      for (const c of g.reviews) share(c.deckId, dayLearnIds.has(c.id) ? 'learn' : 'review');
+      if (!root.dyn) for (const c of g.dayLearn) share(c.deckId, 'learn');
+    }
     const build = (deck: Deck, depth: number): DeckNode => {
       const g = this.gather(deck, memo);
       const children = this.childDecks(deck).map((d) => build(d, depth + 1));
+      const own = shares.get(deck.id) ?? { new: 0, learn: 0, review: 0 };
+      const counts: Counts = { ...own };
+      for (const child of children) {
+        counts.new += child.counts.new;
+        counts.learn += child.counts.learn;
+        counts.review += child.counts.review;
+      }
       return {
         deck,
         label: deck.name.split('::').pop()!,
         depth,
         children,
-        counts: this.countsOf(deck, g),
+        counts,
+        studyCounts: this.countsOf(deck, g),
         total: (totals.get(deck.id) ?? 0) + children.reduce((s, c) => s + c.total, 0),
       };
     };
-    const roots = this.sortedDecks().filter((d) => !d.name.includes('::'));
     const tree = roots.map((d) => build(d, 0));
     // Hide the empty Default deck once other decks exist, as Anki does.
     return tree.filter((n) => !(n.deck.id === DEFAULT_DECK_ID && n.total === 0 && tree.length > 1));

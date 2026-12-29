@@ -158,13 +158,27 @@ describe('redesign shell desktop sidebar', () => {
 });
 
 describe('redesign shell motion', () => {
-  it('fades screens in, shrinks buttons on tap, and honours reduced motion', () => {
+  it('slides screens in, shrinks buttons on tap, and honours reduced motion', () => {
     expect(css).toContain('@keyframes screen-in');
-    expect(css).toContain('animation: screen-in .38s ease;');
+    expect(css).toContain('animation: screen-in .25s ease-out;');
     expect(css).toContain('transform: scale(.97);');
     expect(css).toContain('outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
     expect(css).toContain('animation-duration: .01ms !important;');
+  });
+
+  it('navigation entrances never animate opacity, so a held frame cannot dim the screen (#273)', () => {
+    // A heavy first render can hold the early frames of a screen
+    // entrance; when that entrance faded from transparent, the whole
+    // screen stayed dimmed for seconds like a stuck overlay. The
+    // full-screen entrances (tab screens, deck-detail push, study)
+    // animate transform only, so a held frame is a small offset at
+    // full brightness. Local fades (card, sheet backdrop) keep theirs.
+    for (const name of ['screen-in', 'push-in', 'study-in']) {
+      const frames = css.match(new RegExp(`@keyframes ${name} .*`))?.[0] ?? '';
+      expect(frames, name).toContain('transform');
+      expect(frames, name).not.toContain('opacity');
+    }
   });
 
   it('screen-in carries no fill mode, so sheets are not trapped under the tab bar', () => {

@@ -170,9 +170,9 @@ describe('Decks screen CSS', () => {
   });
 
   it('pushes the detail screen in from the right', () => {
-    expect(css).toContain('.screen.push-in { animation: push-in .42s');
+    expect(css).toContain('.screen.push-in { animation: push-in .3s');
     expect(css).toContain('@keyframes push-in');
-    expect(css).toContain('translateX(56px)');
+    expect(css).toContain('translateX(32px)');
   });
 
   it('push-in carries no fill mode, so the sheet is not trapped under the tab bar', () => {
@@ -190,9 +190,9 @@ describe('Decks screen CSS', () => {
 
   it('push-in cannot widen the document or scroll sideways (#265)', () => {
     // The settled detail layout fits a phone, but the push-in
-    // translateX(56px) expanded the scrollable overflow area for the
+    // translateX(32px) expanded the scrollable overflow area for the
     // length of the animation: at a 512px viewport the document
-    // measured 568px wide, the right edge (Review stat, deck-options
+    // measured wider than the viewport, the right edge (Review stat, deck-options
     // button, Add card, Up next pill) sat off-screen, and a horizontal
     // scrollbar showed. Clipping x-overflow at the app shell keeps the
     // transition inside the viewport; clip (not hidden) creates no

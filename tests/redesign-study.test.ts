@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
-import { useToast } from '../src/ui/state';
+import { dismissToast, toast, useToast } from '../src/ui/state';
 import { Study } from '../src/ui/Study';
 import { col } from '../src/ui/state';
 import { NT_BASIC } from '../src/core/notetypes';
@@ -18,6 +18,7 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 const css = read('src/styles.css');
 const study = read('src/ui/Study.tsx');
 const cardView = read('src/ui/CardView.tsx');
+const app = read('src/ui/App.tsx');
 
 // Preact schedules effects on requestAnimationFrame; a plain microtask tick
 // is not enough for them to flush in jsdom.
@@ -56,6 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  dismissToast();
   render(null, root);
   root.remove();
   // Unmount, not just remove: ToastSpy's useToast effect subscribes to
@@ -736,5 +738,92 @@ describe('Study delete note (#222)', () => {
     const idx = toasts.indexOf('Note deleted');
     expect(idx).toBeGreaterThanOrEqual(0);
     expect(toastActions[idx]).toBeUndefined();
+  });
+});
+
+describe('Study toast placement (#285)', () => {
+  it('renders the toast in flow between the card stage and the grade buttons', async () => {
+    const deck = seedDeck('ToastFlow', ['q1']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    expect(root.querySelector('.flip-hint')?.textContent).toContain('Tap card to flip');
+    toast('Tour skipped. Replay it any time from Settings.');
+    await tick();
+    const pill = root.querySelector('.study-toast .toast-inflow');
+    expect(pill?.textContent).toContain('Tour skipped. Replay it any time from Settings.');
+    // In flow, in order: card stage, then toast, then the bottom controls.
+    // The stage is flex:1, so it shrinks by the toast's height and the
+    // pill can never cover the card or the flip hint.
+    const stage = root.querySelector('.card-stage')!;
+    const slot = root.querySelector('.study-toast')!;
+    const bottom = root.querySelector('.study-bottom')!;
+    expect(stage.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(css).toContain('.study-toast { flex: none; display: flex; justify-content: center; padding: 0 0 12px; }');
+    expect(css).toContain('.toast-inflow { position: static; transform: none;');
+    // A short viewport shrinks the card past its 330px floor instead of
+    // overflowing it onto the toast.
+    expect(css).toContain('.study:has(.toast-inflow) .study-card { min-height: 0; }');
+    // App must not also render its fixed overlay copy on this screen.
+    expect(app).toContain("!(inCollection && head === 'study')");
+  });
+
+  it('shows a toast raised before the study screen mounted, and its action dismisses everywhere', async () => {
+    const deck = seedDeck('ToastEarly', ['q1']);
+    let ran = false;
+    toast('A new version is ready.', { label: 'Update', run: () => { ran = true; } });
+    mount(deck.id);
+    await tick();
+    await tick();
+    const pill = root.querySelector('.study-toast .toast-inflow');
+    expect(pill?.textContent).toContain('A new version is ready.');
+    const action = [...pill!.querySelectorAll('button')].find((b) => b.textContent === 'Update');
+    expect(action).toBeDefined();
+    action!.click();
+    await tick();
+    expect(ran).toBe(true);
+    expect(root.querySelector('.toast-inflow')).toBeNull();
+    // Dismissal broadcasts and clears the bus: a fresh subscriber (App's
+    // overlay remounting, say) must not resurface the dismissed toast.
+    const seen = toasts.length;
+    const probeRoot = document.createElement('div');
+    document.body.appendChild(probeRoot);
+    render(h(ToastSpy, {}), probeRoot);
+    await tick();
+    expect(toasts.length).toBe(seen);
+    render(null, probeRoot);
+    probeRoot.remove();
+  });
+
+  it('keeps the overlay form while the edit sheet covers the screen', async () => {
+    const deck = seedDeck('ToastEdit', ['q1']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    pressKey('e');
+    await tick();
+    await tick();
+    expect(root.querySelector('.backdrop .sheet')).not.toBeNull();
+    // Editor validation toasts must stay visible above the sheet.
+    toast('Select an image first');
+    await tick();
+    const pill = root.querySelector('.toast');
+    expect(pill?.textContent).toContain('Select an image first');
+    expect(pill?.classList.contains('toast-inflow')).toBe(false);
+    expect(root.querySelector('.study-toast')).toBeNull();
+  });
+
+  it('renders the toast in flow on the finished screen too', async () => {
+    const deck = seedDeck('ToastDone', []);
+    mount(deck.id);
+    await tick();
+    await tick();
+    expect(root.querySelector('.finished')).not.toBeNull();
+    toast('Note marked');
+    await tick();
+    const slot = root.querySelector('.study-toast .toast-inflow');
+    expect(slot?.textContent).toContain('Note marked');
+    expect(root.querySelector('.finished')!.compareDocumentPosition(root.querySelector('.study-toast')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

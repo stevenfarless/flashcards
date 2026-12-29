@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { render } from 'preact';
-import { back, openAddCard } from './state';
+import { back, openAddCard, type ToastState } from './state';
 
 // Icon path data (24x24, stroke style) from Feather Icons (MIT,
 // Copyright (c) 2013-present Cole Bemis) and Lucide (ISC, Copyright
@@ -61,6 +61,34 @@ export function Icon({ name, size }: { name: keyof typeof paths | string; size?:
     >
       <path d={paths[name] ?? ''} />
     </svg>
+  );
+}
+
+/**
+ * The toast pill. App renders it as a fixed overlay; the study screen
+ * renders it in flow (`toast-inflow`, #285) so it takes layout space
+ * above the grade buttons instead of covering the card.
+ */
+export function ToastView({ toast, onClose, inflow }: { toast: ToastState; onClose: () => void; inflow?: boolean }) {
+  return (
+    <div class={inflow ? 'toast toast-inflow' : 'toast'} role="status">
+      {toast.icon === 'check' && (
+        <span class="toast-check">
+          <Icon name="check" size={19} />
+        </span>
+      )}
+      <span>{toast.msg}</span>
+      {toast.action && (
+        <button
+          onClick={() => {
+            toast.action!.run();
+            onClose();
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
+    </div>
   );
 }
 

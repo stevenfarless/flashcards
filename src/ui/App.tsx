@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { useRoute, useToast, applyTheme, col, navigate, toast, useAddCardSheet, useCol, useSession } from './state';
-import { Icon, Sheet } from './components';
+import { Icon, Sheet, ToastView } from './components';
 import { session } from './session';
 import { friendlyAuthError } from '../core/auth';
 import { AuthScreen } from './Auth';
@@ -335,25 +335,12 @@ export function App() {
             </div>
           </nav>
         )}
-        {toastState && (
-          <div class="toast" role="status">
-            {toastState.icon === 'check' && (
-              <span class="toast-check">
-                <Icon name="check" size={19} />
-              </span>
-            )}
-            <span>{toastState.msg}</span>
-            {toastState.action && (
-              <button
-                onClick={() => {
-                  toastState.action!.run();
-                  closeToast();
-                }}
-              >
-                {toastState.action.label}
-              </button>
-            )}
-          </div>
+        {/* On the study screen the toast renders in flow inside Study,
+            above the grade buttons, so the overlay copy would cover the
+            card (#285). The overlay still shows when the study route is
+            gated by the sign-in/loading screen, where Study is absent. */}
+        {toastState && !(inCollection && head === 'study') && (
+          <ToastView toast={toastState} onClose={closeToast} />
         )}
         {addCard && <CardSheet deckId={addCard.deckId} onClose={closeAddCard} />}
         {snap.pendingDeletion && (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { col, navigate, toast, useCol } from './state';
+import { col, navigate, toast, useCol, useToast } from './state';
 import { isQuotaError } from '../core/storage';
 import { type Card, CardState, FLAG_COLORS, FLAG_NAMES, type GestureAction, type Rating } from '../core/types';
 import type { NextCard, StudySession } from '../core/collection';
@@ -8,7 +8,7 @@ import { compareTypeAnswer } from '../core/typeanswer';
 import { formatInterval, dayStart } from '../core/time';
 import { CardView, replayAudio } from './CardView';
 import { cancelSpeech, speakTts } from './tts';
-import { actionSheet, choose, confirm, Icon, prompt } from './components';
+import { actionSheet, choose, confirm, Icon, prompt, ToastView } from './components';
 import { NoteEditor } from './Editor';
 import { CardInfo } from './CardInfo';
 import { GuidedTour, TOUR_STEPS } from './GuidedTour';
@@ -71,6 +71,10 @@ function hostIsScrollable(host: HTMLElement | null): boolean {
 
 export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChange }: { deckId: number; tourNonce?: number; onTourConsumed?: () => void; onTourActiveChange?: (active: boolean) => void }) {
   useCol();
+  // Toasts render in flow here (above the grade buttons), never as an
+  // overlay on the card (#285). App suppresses its overlay copy while
+  // this screen is showing.
+  const [toastState, closeToast] = useToast();
   const session = useMemo<StudySession>(() => col.startSession(deckId), [deckId]);
   // Refs mirror the state so key presses arriving before a re-render see current values.
   const nextRef = useRef<NextCard | null>(null);
@@ -761,6 +765,18 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       ? `transform: translateX(${drag.dx}px) rotate(${drag.dx / 22}deg); transition: none;`
       : undefined;
 
+  // In flow above the grade buttons, except while the edit/info overlay
+  // covers the screen: its validation toasts ("Select an image first")
+  // must stay visible above the sheet, so the pill goes back to the
+  // fixed overlay form there.
+  const toastEl = !toastState ? null : overlay ? (
+    <ToastView toast={toastState} onClose={closeToast} />
+  ) : (
+    <div class="study-toast">
+      <ToastView toast={toastState} onClose={closeToast} inflow />
+    </div>
+  );
+
   return (
     <div class="study">
       <div class="study-top">
@@ -891,6 +907,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
               </div>
             </div>
           </div>
+          {toastEl}
           <div class="study-bottom">
             {!showAnswer ? (
               <button class="primary-btn show-answer" data-tour="showAnswer" onClick={reveal}>
@@ -950,7 +967,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
           </div>
         </>
       ) : (
-        <Finished deckId={deckId} next={next} session={session} onResume={advance} />
+        <>
+          <Finished deckId={deckId} next={next} session={session} onResume={advance} />
+          {toastEl}
+        </>
       )}
 
       {overlay?.kind === 'edit' && (

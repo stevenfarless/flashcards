@@ -56,8 +56,31 @@ export interface AuthProvider {
    */
   updatePassword(newPassword: string): Promise<void>;
   /**
+   * Starts an email-address change for the signed-in account (#278):
+   * Firebase sends a verification link to the new address and the
+   * account's email changes only when that link is opened
+   * (verifyBeforeUpdateEmail). updateEmail is not used: with email
+   * enumeration protection enabled — the default for current Firebase
+   * projects — Firebase rejects it, and an unverified change would
+   * also let a hijacked session move the account to an address the
+   * owner does not control. Until verification the old address stays
+   * the account email, the uid (and so sync and the local database)
+   * is unchanged, and the session stays signed in. Firebase requires
+   * a recent sign-in, so the caller re-authenticates with the current
+   * password first; a stale session rejects with
+   * auth/requires-recent-login and nothing is sent.
+   *
+   * Enumeration protection also removes the error when the new
+   * address already belongs to another account: the call resolves
+   * and no verification email is sent. Callers must therefore word
+   * success conditionally instead of promising the email arrived.
+   * With protection off, that case rejects with
+   * auth/email-already-in-use instead.
+   */
+  verifyBeforeUpdateEmail(newEmail: string): Promise<void>;
+  /**
    * Re-authenticates the signed-in user so a sensitive operation that
-   * follows (account deletion, password change) satisfies Firebase's
+   * follows (account deletion, password or email change) satisfies Firebase's
    * recent-login requirement. Password accounts pass the password
    * the user just typed; Google accounts re-authenticate through
    * Google. Rejects
@@ -142,8 +165,8 @@ export function friendlyAuthError(err: unknown): string {
     case 'auth/operation-not-allowed':
       return 'This sign-in method is not enabled for the app yet.';
     case 'auth/requires-recent-login':
-      // Shared by account deletion and password change (#277), so
-      // this must not name either operation.
+      // Shared by account deletion, password change (#277), and
+      // email change (#278), so this must not name any operation.
       return 'For security, sign in again, then try again.';
     case 'auth/popup-blocked':
       return 'The Google confirmation window was blocked, so your account could not be confirmed. Nothing was deleted.';
@@ -226,6 +249,16 @@ export class FirebaseAuthProvider implements AuthProvider {
     if (!user) throw new Error('No account is signed in');
     const { updatePassword } = await import('firebase/auth');
     await updatePassword(user, newPassword);
+  }
+
+  async verifyBeforeUpdateEmail(newEmail: string): Promise<void> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { verifyBeforeUpdateEmail } = await import('firebase/auth');
+    // No action-code settings: the verification link lands on
+    // Firebase's hosted page, as with password reset (#276).
+    await verifyBeforeUpdateEmail(user, newEmail);
   }
 
   async reauthenticate(password?: string): Promise<void> {

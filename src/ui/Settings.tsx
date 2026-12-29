@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { applyTheme, col, downloadFile, navigate, refreshStorageStatus, toast, useCol, useSession, useStorageStatus } from './state';
 import { session } from './session';
 import { friendlyAuthError } from '../core/auth';
-import { passwordError } from '../core/accounts';
+import { isValidEmail, passwordError } from '../core/accounts';
 import { Icon, NavBar, Sheet, Switch, confirm, prompt } from './components';
 import type { GestureAction, Settings as S } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
@@ -368,10 +368,143 @@ export function ChangePasswordDialog(props: { onClose: () => void }) {
   );
 }
 
+/**
+ * Change-email dialog (#278): new address and current password
+ * (re-authentication) in one sheet. Firebase sends a verification
+ * link to the new address and the account email changes only when
+ * that link is opened, so success is a pending state, not a done
+ * state: the sheet says the old address stays in place until then.
+ * The wording is conditional on purpose — with email enumeration
+ * protection on, Firebase resolves without sending anything when
+ * the new address already belongs to another account, so promising
+ * the email arrived would sometimes be false.
+ */
+export function ChangeEmailDialog(props: { currentEmail: string | null; onClose: () => void }) {
+  const [next, setNext] = useState('');
+  const [current, setCurrent] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy) return;
+    const email = next.trim();
+    if (!isValidEmail(email)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (props.currentEmail && email.toLowerCase() === props.currentEmail.toLowerCase()) {
+      setError('That is already your account email address.');
+      return;
+    }
+    if (!current) {
+      setError('Enter your current password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await session.changeEmail(current, email);
+      setSentTo(email);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      // As in the password dialog, a wrong current password must not
+      // be reported as "Wrong email or password", and the generic
+      // email-already-in-use wording ("Sign in instead") makes no
+      // sense for someone already signed in.
+      setError(
+        code === 'auth/invalid-credential' || code === 'auth/wrong-password'
+          ? 'Current password is wrong. No verification email was sent and your email was not changed.'
+          : code === 'auth/email-already-in-use' || code === 'auth/credential-already-in-use'
+            ? 'That email address is already used by another account. Your email was not changed.'
+            : friendlyAuthError(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet
+      title="Change email"
+      onClose={() => {
+        if (!busy) props.onClose();
+      }}
+    >
+      {sentTo ? (
+        <div class="dialog-body">
+          <p role="status" style="margin-top:0;line-height:1.5">
+            If {sentTo} can be used for this account, a verification email is on its way there.
+            Open the link in it to finish the change. Until then your account email stays{' '}
+            {props.currentEmail ?? 'as it is'} and you sign in with that address; your password
+            and decks do not change. If no email arrives in a few minutes, check your spam
+            folder — or that address may already belong to another account.
+          </p>
+          <div class="dialog-actions">
+            <button type="button" class="btn primary" onClick={props.onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form class="dialog-body" onSubmit={submit}>
+          <p class="muted" style="margin-top:0">
+            Enter the new address and your current password. A verification link will be sent to
+            the new address, and your email changes only when you open it — until then you keep
+            signing in with {props.currentEmail ?? 'your current address'}.
+          </p>
+          <label class="field">
+            <span>New email</span>
+            <input
+              type="email"
+              autoComplete="email"
+              value={next}
+              disabled={busy}
+              autoFocus
+              onInput={(e) => {
+                setNext((e.target as HTMLInputElement).value);
+                setError(null);
+              }}
+            />
+          </label>
+          <label class="field">
+            <span>Current password</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              disabled={busy}
+              onInput={(e) => {
+                setCurrent((e.target as HTMLInputElement).value);
+                setError(null);
+              }}
+            />
+          </label>
+          {error && (
+            <p role="alert" style="color:var(--danger);font-size:14px;margin:0 0 10px">
+              {error}
+            </p>
+          )}
+          <div class="dialog-actions">
+            <button type="button" class="btn" disabled={busy} onClick={props.onClose}>
+              Cancel
+            </button>
+            <button type="submit" class="btn primary" disabled={busy}>
+              {busy ? 'Sending…' : 'Send verification email'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Sheet>
+  );
+}
+
 export function AccountGroup() {
   const snap = useSession();
   const [busy, setBusy] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
+  const [changingEmail, setChangingEmail] = useState(false);
   if (snap.status === 'loading' || snap.status === 'signed-out') return null;
   if (snap.status === 'signed-in') {
     return (
@@ -384,6 +517,23 @@ export function AccountGroup() {
             title={`Signed in as ${snap.user?.email ?? 'your account'}`}
             sub="Your decks on this device belong to this account. Another account on the same device keeps a separate collection."
           />
+          {snap.user?.providers?.includes('password') ? (
+            <SetRow
+              title="Change email"
+              chevron
+              onClick={() => {
+                if (!busy) setChangingEmail(true);
+              }}
+            />
+          ) : snap.user?.providers?.includes('google.com') ? (
+            // Google-only accounts' address is owned by Google
+            // (#278); say so instead of offering a flow Firebase
+            // would not honour.
+            <SetRow
+              title="Change email"
+              sub="You sign in with Google, so your email address is managed by Google. Change it in your Google account."
+            />
+          ) : null}
           {snap.user?.providers?.includes('password') ? (
             <SetRow
               title="Change password"
@@ -471,6 +621,12 @@ export function AccountGroup() {
           />
         </div>
         {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
+        {changingEmail && (
+          <ChangeEmailDialog
+            currentEmail={snap.user?.email ?? null}
+            onClose={() => setChangingEmail(false)}
+          />
+        )}
       </>
     );
   }

@@ -50,7 +50,7 @@ const FILTERS: { id: Filter; label: string; term: string }[] = [
 
 const PAGE = 100;
 
-/** Splits a stored or routed query into search text and a chip filter.
+/** Splits a routed query into search text and a chip filter.
  * A bare chip query becomes the filter; anything else stays as text.
  * The old default `deck:current` is dropped — Browse no longer prefills
  * it (#115). */
@@ -61,12 +61,25 @@ function splitQuery(q: string | null): { text: string; filter: Filter } {
   return { text: q, filter: 'all' };
 }
 
+// The search text and chip filter live in module state, not
+// localStorage (#271). Browse unmounts when another tab shows, so
+// in-memory state keeps the search across tab switches and trips to
+// the editor within a session, while a reload or a new session starts
+// from a fresh all-cards view instead of a stale search. Sort,
+// direction, and cards-vs-notes are view preferences and stay
+// persisted below.
+let sessionSearch: { text: string; filter: Filter } = { text: '', filter: 'all' };
+
+/** Clears the in-memory session search (test seam: simulates the fresh
+ * session a reload would produce). */
+export function resetBrowseSessionSearch() {
+  sessionSearch = { text: '', filter: 'all' };
+}
+
 export function Browse() {
   useCol();
   const route = useRoute();
-  const fromRoute = splitQuery(route.query.get('q'));
-  const stored = splitQuery(localStorage.getItem('browse.q'));
-  const initial = route.query.get('q') !== null ? fromRoute : stored;
+  const initial = route.query.get('q') !== null ? splitQuery(route.query.get('q')) : sessionSearch;
   const [query, setQuery] = useState(initial.text);
   const [filter, setFilter] = useState<Filter>(initial.filter);
   const [sort, setSort] = useState<SortKey>((localStorage.getItem('browse.sort') as SortKey) ?? 'added');
@@ -97,12 +110,21 @@ export function Browse() {
   }, [route.query.get('q')]);
 
   useEffect(() => {
-    localStorage.setItem('browse.q', query);
-    localStorage.setItem('browse.filter', filter);
+    sessionSearch = { text: query, filter };
+  }, [query, filter]);
+
+  useEffect(() => {
+    // Drop the search keys older versions persisted (#271) so a stale
+    // query cannot resurface; the search itself is session-only now.
+    localStorage.removeItem('browse.q');
+    localStorage.removeItem('browse.filter');
+  }, []);
+
+  useEffect(() => {
     localStorage.setItem('browse.sort', sort);
     localStorage.setItem('browse.desc', desc ? '1' : '0');
     localStorage.setItem('browse.notes', notesMode ? '1' : '0');
-  }, [query, filter, sort, desc, notesMode]);
+  }, [sort, desc, notesMode]);
 
   const { cards, emptyNotes, error } = useMemo(() => {
     try {

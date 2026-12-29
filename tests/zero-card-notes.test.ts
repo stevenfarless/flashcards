@@ -8,7 +8,7 @@ import { Collection, DEFAULT_DECK_ID } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
 import { NT_BASIC, NT_CLOZE, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { col } from '../src/ui/state';
-import { Browse } from '../src/ui/Browse';
+import { Browse, resetBrowseSessionSearch } from '../src/ui/Browse';
 import { NoteEditor } from '../src/ui/Editor';
 import { exportNotesText } from '../src/importers/csv';
 
@@ -24,6 +24,7 @@ beforeEach(async () => {
   await col.wipe();
   location.hash = '#/';
   localStorage.clear();
+  resetBrowseSessionSearch();
   root = document.createElement('div');
   document.body.appendChild(root);
 });

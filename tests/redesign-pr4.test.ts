@@ -461,7 +461,7 @@ describe('Settings screen', () => {
     expect(css).toContain('.set-icon { width: 34px; height: 34px; border-radius: 9px;');
     expect(css).toContain('.segmented button[aria-pressed="true"] { background: var(--seg-active);');
     expect(css).toContain('.stepper button {');
-    expect(css).toContain('width: 36px; height: 34px;');
+    expect(css).toContain('width: 44px; height: 44px;');
     expect(css).toContain('.set-foot { font-size: 13px;');
     expect(css).toContain('.version-line { text-align: center; font-size: 12.5px;');
     expect(css).toContain('.switch { position: relative; width: 52px; height: 32px;');

@@ -412,14 +412,19 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 }
 .study-done svg { width: 20px; height: 20px; flex: none; }
 .study-counts {
-  display: flex; justify-content: center; flex-wrap: wrap; gap: 6px;
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 8px;
   margin-top: 8px; min-width: 0;
 }
+/* Roomier pills (#274): at 11.5px with 8px side padding the counts read
+   as "19new / 0learning / 0review". 13px text, 12px side padding and an
+   8px gap between pills keep number and label clearly apart; the row
+   still fits one line at 390px and wraps for very large counts. */
 .count-pill {
-  font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 5px 8px; white-space: nowrap; flex: none;
-  display: inline-flex; align-items: center; gap: 5px; user-select: none; cursor: default;
+  font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+  border-radius: 999px; padding: 6px 12px; white-space: nowrap; flex: none;
+  display: inline-flex; align-items: center; gap: 6px; user-select: none; cursor: default;
 }
-.count-pill i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.count-pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .count-pill.new { color: var(--blue); background: var(--blue-tint); }
 .count-pill.new i { background: var(--blue); }
 .count-pill.learning { color: var(--orange); background: var(--orange-tint); }
@@ -439,7 +444,10 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .study-icon-btn:active { transform: scale(.97); }
 .study-progress { height: 5px; border-radius: 3px; background: var(--field); overflow: hidden; margin: 10px 2px 0; flex: none; }
 .study-progress i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--accent-bright); transition: width .55s cubic-bezier(.32,.72,0,1); }
-.study-deck-name { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--label3); margin: 16px 0 0; flex: none; }
+/* --ink2, not --label3 (#274): label3 is 2.5:1 on the light background
+   and 3.5:1 on black; ink2 is 5.7:1 / 8.8:1 and still reads secondary.
+   Top margin trimmed 16px to 14px to offset the taller count pills. */
+.study-deck-name { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); margin: 14px 0 0; flex: none; }
 .card-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 14px 0; perspective: 1400px; }
 .study-card {
   /* Taller cap than the old 460px (#263): on a tall phone the stage

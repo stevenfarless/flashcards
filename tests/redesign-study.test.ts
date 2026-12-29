@@ -131,7 +131,7 @@ describe('Study screen structure', () => {
     expect(study).toContain('<Icon name="back" />');
     expect(css).toContain('.study-top { display: flex; flex-direction: column; flex: none; }');
     expect(css).toContain('justify-content: space-between; gap: 12px;');
-    expect(css).toContain('justify-content: center; flex-wrap: wrap; gap: 6px;');
+    expect(css).toContain('justify-content: center; flex-wrap: wrap; gap: 8px;');
     expect(css).toContain('width: 38px; height: 38px; flex: none; border-radius: 50%;');
     expect(css).toContain('color: var(--label); background: var(--field);');
     expect(study).toContain('class="study-progress"');
@@ -155,6 +155,51 @@ describe('Study screen structure', () => {
     expect(css).toContain('.count-pill.new { color: var(--blue); background: var(--blue-tint); }');
     expect(css).toContain('.count-pill.learning { color: var(--orange); background: var(--orange-tint); }');
     expect(css).toContain('.count-pill.review { color: var(--green); background: var(--green-tint); }');
+  });
+
+  it('keeps count pills roomy and the deck name readable in both themes (#274)', () => {
+    // Pills: 13px text and 12px side padding, so "19 new" cannot read as
+    // "19new"; tabular numerals keep the row from jittering as counts fall.
+    expect(css).toContain('font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;');
+    expect(css).toContain('border-radius: 999px; padding: 6px 12px;');
+    expect(css).toContain('.count-pill i { width: 8px; height: 8px;');
+    // Deck name: --ink2, not the low-contrast --label3.
+    const deckName = css.match(/\.study-deck-name \{[^}]*\}/)?.[0] ?? '';
+    expect(deckName).toContain('color: var(--ink2);');
+    expect(deckName).not.toContain('--label3');
+    // Contrast of that token against --bg must clear WCAG AA 4.5:1 for
+    // 13px bold text in light and dark, computed from the tokens so a
+    // future palette change cannot silently regress it.
+    const token = (block: string, name: string) =>
+      block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+    const parse = (value: string): [number, number, number, number] => {
+      const hex = value.match(/^#([0-9a-f]{6})$/i);
+      if (hex) {
+        const n = parseInt(hex[1], 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1];
+      }
+      const rgba = value.match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/);
+      if (!rgba) throw new Error(`unparsed colour token: ${value}`);
+      return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])];
+    };
+    const luminance = ([r, g, b]: number[]) => {
+      const f = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const contrast = (fg: string, bg: string) => {
+      const [r, g, b, a] = parse(fg);
+      const base = parse(bg);
+      const blended = [r, g, b].map((c, i) => c * a + base[i] * (1 - a));
+      const [hi, lo] = [luminance(blended), luminance(base)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    const light = css.match(/:root \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const dark = css.match(/:root\[data-theme='dark'\] \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(contrast(token(light, 'ink2'), token(light, 'bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token(dark, 'ink2'), token(dark, 'bg'))).toBeGreaterThanOrEqual(4.5);
   });
 
   it('styles the card, flip, grades and finished state to the mockup', () => {

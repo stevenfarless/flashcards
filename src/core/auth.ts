@@ -25,6 +25,17 @@ export interface AuthProvider {
   signInWithEmail(email: string, password: string): Promise<AuthUser>;
   signUpWithEmail(email: string, password: string): Promise<AuthUser>;
   /**
+   * Sends Firebase's password-reset email (#276). Resolves when Firebase
+   * accepts the request; rejects with Firebase's error otherwise —
+   * including auth/user-not-found when the project's email-enumeration
+   * protection is off. The session maps that one code to the same
+   * neutral confirmation as success, so the UI never reveals whether an
+   * account exists. No action-code settings are passed: the link in the
+   * email lands on Firebase's hosted reset page, using the project's
+   * default template and action URL.
+   */
+  sendPasswordReset(email: string): Promise<void>;
+  /**
    * Starts the Google redirect flow. The page navigates away; the signed-in
    * user arrives via onAuthStateChanged after the redirect returns.
    * Redirect (not popup) is used because popups are unreliable in an
@@ -174,6 +185,12 @@ export class FirebaseAuthProvider implements AuthProvider {
     const { createUserWithEmailAndPassword } = await import('firebase/auth');
     const cred = await createUserWithEmailAndPassword(auth, email, password);
     return toAuthUser(cred.user);
+  }
+
+  async sendPasswordReset(email: string): Promise<void> {
+    const auth = await this.getAuth();
+    const { sendPasswordResetEmail } = await import('firebase/auth');
+    await sendPasswordResetEmail(auth, email);
   }
 
   async signInWithGoogle(): Promise<void> {

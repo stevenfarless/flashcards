@@ -53,6 +53,15 @@ the config.
 - **Sign-in methods:** email/password (sign-in and account creation) and
   Google. Google uses the redirect flow, not a popup, because popups are
   unreliable in an installed iOS PWA.
+- **Password reset:** "Forgot password?" on the sign-in screen sends
+  Firebase's reset email (`sendPasswordResetEmail`, issue #276) for the
+  entered address; the emailed link lands on Firebase's hosted reset
+  page, using the project's default template and action URL, and the
+  user signs in here with the new password. The confirmation wording is
+  neutral — the same whether or not an account exists for the address —
+  so the flow does not reveal which addresses have accounts. Google
+  sign-in users have no password to reset; the reset screen points them
+  back to Continue with Google.
 - **Per-account storage:** each account gets its own IndexedDB database,
   `anki-web-{sha256(uid)[:16]}`. The raw UID never appears in storage
   metadata. Two accounts on one device keep fully separate collections.
@@ -146,8 +155,10 @@ provider (two accounts keep separate collections, sign-out teardown,
 legacy migration, per-account wipe, failed-flush abort, local-only mode)
 and the mid-sync sign-out discard in `SyncClient`. `tests/device-meta.test.ts`
 covers the device-level store, and `tests/auth-screen.test.ts` covers the
-sign-in form's validation. `tests/account-deletion.test.ts` covers the
-deletion flow end to end with a fake auth provider and a fake Firestore
+sign-in form's validation and the password-reset mode (#276: prefill,
+neutral confirmation, failure states); `tests/password-reset.test.ts`
+covers the provider's call into the Firebase SDK with the SDK mocked.
+`tests/account-deletion.test.ts` covers the deletion flow end to end with a fake auth provider and a fake Firestore
 backend (re-authentication first, subtree deletion, Auth user deletion,
 local database deletion, known-account removal, the abort paths, and
 the Google redirect intent lifecycle: resume only after in-app

@@ -35,6 +35,10 @@ class MemoryDeviceMeta implements DeviceMetaLike {
 /** Controllable auth provider: two accounts, no network, no Firebase SDK. */
 class FakeAuthProvider implements AuthProvider {
   configured = true;
+  /** Addresses a password-reset email was requested for (#276). */
+  resetRequests: string[] = [];
+  /** When set, sendPasswordReset rejects with this. */
+  resetError: unknown = null;
   private users = new Map<string, AuthUser>();
   private current: AuthUser | null = null;
   private listeners = new Set<(u: AuthUser | null) => void>();
@@ -65,6 +69,10 @@ class FakeAuthProvider implements AuthProvider {
   }
   async signInWithGoogle() {
     throw new Error('Google sign-in is not available in tests');
+  }
+  async sendPasswordReset(email: string) {
+    this.resetRequests.push(email);
+    if (this.resetError) throw this.resetError;
   }
   async signOut() {
     this.current = null;
@@ -370,6 +378,36 @@ describe('AccountSession', () => {
     await session.showAuthScreen();
     expect(session.status).toBe('local');
     expect(session.col.sortedDecks().map((d) => d.name)).toContain('Local-deck');
+  });
+
+  it('requests a password reset for the trimmed address (#276)', async () => {
+    const { session, auth } = makeHarness();
+    await session.init();
+    await session.requestPasswordReset('  a@example.com ');
+    expect(auth.resetRequests).toEqual(['a@example.com']);
+    // Requesting a reset signs nobody in and opens no collection.
+    expect(session.status).toBe('signed-out');
+    expect(session.user).toBeNull();
+  });
+
+  it('resolves a reset for an unknown address exactly like a known one (#276)', async () => {
+    const { session, auth } = makeHarness();
+    await session.init();
+    // Firebase returns auth/user-not-found when the project's
+    // email-enumeration protection is off; surfacing it would reveal
+    // that no account exists, so the session swallows that one code.
+    auth.resetError = Object.assign(new Error('no such user'), { code: 'auth/user-not-found' });
+    await expect(session.requestPasswordReset('nobody@example.com')).resolves.toBeUndefined();
+    expect(auth.resetRequests).toEqual(['nobody@example.com']);
+  });
+
+  it('propagates reset failures other than unknown-address (#276)', async () => {
+    const { session, auth } = makeHarness();
+    await session.init();
+    for (const code of ['auth/network-request-failed', 'auth/too-many-requests', 'auth/invalid-email']) {
+      auth.resetError = Object.assign(new Error(code), { code });
+      await expect(session.requestPasswordReset('a@example.com')).rejects.toMatchObject({ code });
+    }
   });
 });
 

@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import { AuthScreen } from '../src/ui/Auth';
 import { deviceMeta } from '../src/core/deviceMeta';
@@ -67,5 +67,107 @@ describe('AuthScreen', () => {
 
     render(null, root);
     root.remove();
+  });
+
+  it('offers Forgot password on sign-in, prefills the typed email, and confirms neutrally (#276)', async () => {
+    const request = vi.spyOn(session, 'requestPasswordReset').mockResolvedValue(undefined);
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    try {
+      render(h(AuthScreen, null), root);
+      await tick();
+      const buttons = () => [...root.querySelectorAll('button')];
+      const byText = (text: string) => buttons().find((b) => b.textContent?.trim() === text);
+
+      // The affordance exists on sign-in, not on create-account.
+      expect(byText('Forgot password?')).toBeTruthy();
+      byText('No account yet? Create one')!.click();
+      await tick();
+      expect(byText('Forgot password?')).toBeUndefined();
+      byText('Already have an account? Sign in')!.click();
+      await tick();
+
+      const [email] = [...root.querySelectorAll('input')] as HTMLInputElement[];
+      setInput(email, 'a@example.com');
+      await tick();
+      byText('Forgot password?')!.click();
+      await tick();
+
+      // Reset mode: email prefilled, password field gone, Google users
+      // pointed at the Google button, no Google button of its own.
+      const inputs = [...root.querySelectorAll('input')] as HTMLInputElement[];
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0].value).toBe('a@example.com');
+      expect(root.textContent).toContain('Reset password');
+      expect(root.textContent).toContain('Continue with Google');
+      expect(byText('Continue with Google')).toBeUndefined();
+      expect(byText('Send reset email')).toBeTruthy();
+
+      root.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick();
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledWith('a@example.com');
+      const status = root.querySelector('[role="status"]');
+      expect(status?.textContent).toContain('If an account exists for a@example.com');
+      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(byText('Send again')).toBeTruthy();
+
+      // Editing the address clears the stale confirmation.
+      setInput(inputs[0], 'b@example.com');
+      await tick();
+      expect(root.querySelector('[role="status"]')).toBeNull();
+      expect(byText('Send reset email')).toBeTruthy();
+
+      // Back to sign in restores the password field and the affordance.
+      byText('Back to sign in')!.click();
+      await tick();
+      expect([...root.querySelectorAll('input')]).toHaveLength(2);
+      expect(byText('Forgot password?')).toBeTruthy();
+    } finally {
+      request.mockRestore();
+      render(null, root);
+      root.remove();
+    }
+  });
+
+  it('validates the reset email and surfaces send failures without a confirmation (#276)', async () => {
+    const request = vi
+      .spyOn(session, 'requestPasswordReset')
+      .mockRejectedValue(Object.assign(new Error('offline'), { code: 'auth/network-request-failed' }));
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    try {
+      render(h(AuthScreen, null), root);
+      await tick();
+      const byText = (text: string) =>
+        [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+      byText('Forgot password?')!.click();
+      await tick();
+
+      const [email] = [...root.querySelectorAll('input')] as HTMLInputElement[];
+      setInput(email, 'not-an-email');
+      await tick();
+      root.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick();
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a valid email address.');
+      expect(request).not.toHaveBeenCalled();
+
+      setInput(email, 'a@example.com');
+      await tick();
+      root.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick();
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+        'Network error. Check your connection and try again.',
+      );
+      expect(root.querySelector('[role="status"]')).toBeNull();
+      // Still in reset mode, able to retry.
+      expect(byText('Send reset email')).toBeTruthy();
+      expect(byText('Back to sign in')).toBeTruthy();
+    } finally {
+      request.mockRestore();
+      render(null, root);
+      root.remove();
+    }
   });
 });

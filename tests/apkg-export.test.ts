@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { Collection } from '../src/core/collection';
+import { Collection, DEFAULT_DECK_ID } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
 import { NT_BASIC, NT_CLOZE } from '../src/core/notetypes';
 import { DEFAULT_CONFIG } from '../src/core/scheduler';
@@ -474,5 +474,38 @@ describe('exporter helpers', () => {
       }),
     ];
     expect([...referencedMediaNames(notes)].sort()).toEqual(['a.png', 'b.mp3']);
+  });
+
+  it('finds fonts referenced from note-type CSS and templates (#281)', () => {
+    const notes = [mkNote({ id: 1, guid: 'g', notetypeId: NT_BASIC, fields: ['Q', 'A'] })];
+    const nt = {
+      id: NT_BASIC,
+      css: '@font-face { font-family: Heebo; src: url("_Heebo-Bold.ttf"); } .card { background: url("./_bg.png"); }',
+      templates: [{ name: 'Card 1', qfmt: '<style>@font-face { font-family: X; src: url(_x.woff2); }</style>{{Front}}', afmt: '' }],
+    } as NonNullable<Parameters<typeof referencedMediaNames>[1]>[number];
+    expect([...referencedMediaNames(notes, [nt])].sort()).toEqual(['_Heebo-Bold.ttf', '_bg.png', '_x.woff2']);
+  });
+});
+
+describe('font media export round trip (#281)', () => {
+  it('exports a CSS-referenced font and re-imports it', async () => {
+    const col = await freshCol();
+    const nt = structuredClone(col.notetypes.get(NT_BASIC)!);
+    nt.css = '@font-face { font-family: Heebo; src: url("_Heebo-Bold.ttf"); } .card { font-family: Heebo; }';
+    col.bulk('test', (api) => api.putNotetype(nt));
+    col.addNote(NT_BASIC, ['Q', 'A'], [], DEFAULT_DECK_ID);
+    await col.putMedia('_Heebo-Bold.ttf', new Blob([new Uint8Array([1, 2, 3])], { type: 'font/ttf' }));
+    await col.putMedia('unused.ttf', new Blob([new Uint8Array([9])], { type: 'font/ttf' }));
+    await col.flush();
+
+    const exported = await exportApkg(col, DEFAULT_DECK_ID);
+    expect(exported.mediaNames).toEqual(['_Heebo-Bold.ttf']);
+
+    const target = await freshCol();
+    const res = await importApkg(target, exported.bytes);
+    expect(res.media).toBe(1);
+    expect(res.partial).toBe(false);
+    expect(target.mediaNames.has('_Heebo-Bold.ttf')).toBe(true);
+    expect((await target.getMedia('_Heebo-Bold.ttf'))?.type).toBe('font/ttf');
   });
 });

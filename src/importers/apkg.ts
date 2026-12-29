@@ -37,6 +37,7 @@ import {
   type ImportLimits,
 } from './limits';
 import { countRows, openDatabase, rows, type ImportNotice, type ImportResult, tableNames } from './sqljs';
+import { cssMediaNames, fontFaceBlocks } from '../core/cssMedia';
 
 export type { ImportResult } from './sqljs';
 
@@ -1508,9 +1509,11 @@ function checkBrokenMediaRefs(
 ): void {
   const manifestNames = new Set(manifest.names.values());
   const seen = new Set<string>();
+  const notetypeIds = new Set<number>();
   for (const n of noteRows) {
     const stored = col.noteByGuid(n.guid);
     if (!stored) continue;
+    notetypeIds.add(stored.notetypeId);
     const fieldNames = col.notetypes.get(stored.notetypeId)?.fields ?? [];
     stored.fields.forEach((value, i) => {
       const fieldName = fieldNames[i] ?? `field ${i + 1}`;
@@ -1534,6 +1537,27 @@ function checkBrokenMediaRefs(
         );
       }
     });
+  }
+  // A bundled font is referenced from the note type's @font-face rule,
+  // not from a field, so the field scan above never sees it (#281).
+  // Present on this device (this import or an earlier one) is what
+  // rendering needs, so that is the test.
+  for (const id of notetypeIds) {
+    const nt = col.notetypes.get(id);
+    if (!nt) continue;
+    const texts = [nt.css, ...nt.templates.flatMap((t) => [t.qfmt, t.afmt])];
+    for (const name of texts.flatMap((text) => fontFaceBlocks(text).flatMap(cssMediaNames))) {
+      if (col.mediaNames.has(name)) continue;
+      const key = `font|${id}|${name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      addNotice(
+        `note type "${nt.name}"`,
+        manifestNames.has(name)
+          ? `refers to font media "${name}", which was listed in this package but was not imported (see Skipped above)`
+          : `refers to font media "${name}", which is not in this package`,
+      );
+    }
   }
 }
 
@@ -1559,7 +1583,7 @@ async function importMedia(
     const mime = mediaMimeType(name);
     if (!mime) {
       const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '(no extension)';
-      log.add('media', name, `skipped: ".${ext}" files are not supported (images and audio only)`);
+      log.add('media', name, `skipped: ".${ext}" files are not supported (images, audio and fonts only)`);
       continue;
     }
     const bytes = files[entry];

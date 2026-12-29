@@ -129,3 +129,26 @@ describe('atomic JSON backup replacement', () => {
     expect(await (await reloaded.getMedia('test.png'))?.text()).toBe('image bytes');
   });
 });
+
+describe('font media in JSON backups (#281)', () => {
+  it('carries a CSS-referenced font in a deck-scoped backup and restores it', async () => {
+    const source = new Collection(new MemoryPersistence());
+    await source.load();
+    const nt = structuredClone(source.notetypes.get(NT_BASIC)!);
+    nt.css = '@font-face { font-family: Heebo; src: url("_Heebo-Bold.ttf"); }';
+    source.bulk('test', (api) => api.putNotetype(nt));
+    source.addNote(NT_BASIC, ['Q', 'A'], [], DEFAULT_DECK_ID);
+    await source.putMedia('_Heebo-Bold.ttf', new Blob(['font bytes'], { type: 'font/ttf' }));
+    await source.putMedia('unused.ttf', new Blob(['unused'], { type: 'font/ttf' }));
+    await source.flush();
+
+    const backup = await makeBackup(source, { deckIds: new Set([DEFAULT_DECK_ID]) });
+    expect(backup.media?.map((m) => m.name)).toEqual(['_Heebo-Bold.ttf']);
+
+    const target = new Collection(new MemoryPersistence());
+    await target.load();
+    const res = await restoreBackup(target, backup, true);
+    expect(res.media).toBe(1);
+    expect((await target.getMedia('_Heebo-Bold.ttf'))?.type).toBe('font/ttf');
+  });
+});

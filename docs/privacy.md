@@ -15,7 +15,7 @@ Effective December 28, 2026.
   stored in your browser on your device and is not sent to a server.
 - Signing in is optional. It syncs your decks, notes, cards, review
   history, and settings between devices through Google Firebase.
-- Images and audio never sync. They stay on the device that imported
+- Images, audio and fonts never sync. They stay on the device that imported
   them, signed in or not.
 - The app contains no advertising, analytics, or tracking code.
 
@@ -23,7 +23,7 @@ Effective December 28, 2026.
 
 Choosing "Continue without an account" (local-only mode) keeps everything
 on the device. The collection — decks, notes, note types, cards, review
-history, settings, and imported images and audio — is stored in the
+history, settings, and imported images, audio and fonts — is stored in the
 browser's IndexedDB database for this site. Studying, importing, and
 exporting all work from that local copy, including offline once the app
 has loaded.
@@ -71,7 +71,7 @@ What syncs:
 - deletion records (tombstones) and derived daily counters, which exist
   so deletions and daily limits converge across devices.
 
-What does not sync: images and audio. Media files stay in IndexedDB on
+What does not sync: images, audio and fonts. Media files stay in IndexedDB on
 the device that imported them, and Firebase Storage is not used. A deck
 studied on a second device shows its text there; its pictures and sounds
 appear only on devices where the media was imported (or restored from a

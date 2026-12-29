@@ -47,7 +47,12 @@ export async function makeBackup(col: Collection, opts: { deckIds?: Set<number>;
   };
   if (opts.media !== false && col.mediaNames.size) {
     backup.media = [];
-    const allText = notes.map((n) => n.fields.join(' ')).join(' ');
+    // Note fields plus note-type CSS/templates: a bundled font is
+    // referenced from the CSS @font-face rule, not from any field (#281).
+    const allText = [
+      ...notes.map((n) => n.fields.join(' ')),
+      ...backup.notetypes.flatMap((nt) => [nt.css, ...nt.templates.flatMap((t) => [t.qfmt, t.afmt])]),
+    ].join(' ');
     for (const name of col.mediaNames) {
       if (deckIds && !allText.includes(name)) continue;
       const blob = await col.getMedia(name);
@@ -161,7 +166,7 @@ async function restoreBackupInner(
     }
     const mime = mediaMimeType(item.name);
     if (!mime) {
-      log.add('media', item.name, 'skipped: this file type is not supported (images and audio only)');
+      log.add('media', item.name, 'skipped: this file type is not supported (images, audio and fonts only)');
       continue;
     }
     const encoded = item.base64.replace(/\s/g, '');

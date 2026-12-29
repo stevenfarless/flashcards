@@ -57,6 +57,15 @@ import {
   type PendingDeletionIntent,
   type PendingDeletionStore,
 } from '../core/pendingDeletion';
+import {
+  createPendingLinkIntent,
+  evaluatePendingLink,
+  hasGoogleAuthProof,
+  localStoragePendingLinkStore,
+  type PendingLinkAction,
+  type PendingLinkIntent,
+  type PendingLinkStore,
+} from '../core/pendingLink';
 import { isStandaloneIos } from './install';
 import { LocalSyncClient, type SyncClientLike } from '../sync/client';
 import { FirestoreSyncClient } from '../sync/firestoreTransport';
@@ -78,6 +87,16 @@ export interface SessionSnapshot {
   pendingDeletion: { uid: string; email: string | null } | null;
   /** Why a pending deletion did not resume, to show once and dismiss. */
   deletionNotice: string | null;
+  /**
+   * A redirect re-authentication for a sign-in-method change (#280)
+   * completed and is waiting for the user to finish in the app:
+   * enter the new password ('add-password', never persisted across
+   * the redirect) or confirm removing the password
+   * ('unlink-password'). Nothing has changed yet.
+   */
+  pendingLink: { action: PendingLinkAction; uid: string; email: string | null } | null;
+  /** Outcome of a sign-in-method redirect, to show once and dismiss. */
+  linkNotice: string | null;
 }
 
 export interface SessionDeps {
@@ -93,6 +112,8 @@ export interface SessionDeps {
   onReplace?: (col: Collection, client: SyncClientLike) => void;
   /** Persists the pending-deletion intent across the Google redirect (test seam; production: localStorage). */
   pendingDeletionStore?: PendingDeletionStore;
+  /** Persists the pending sign-in-method intent across a Google redirect (test seam; production: localStorage). */
+  pendingLinkStore?: PendingLinkStore;
   /** Clock for intent creation/expiry and auth recency (test seam). */
   now?: () => number;
   /** True when Google re-authentication should skip the popup and redirect (test seam; production: installed iOS app). */
@@ -131,6 +152,7 @@ export class AccountSession {
   private syncClientInstance: SyncClientLike;
   private initDone = false;
   private pendingStore: PendingDeletionStore;
+  private pendingLinkStore: PendingLinkStore;
   private nowFn: () => number;
   private preferRedirectReauth: () => boolean;
   /** Intent awaiting the user's in-app confirmation after a redirect return. */
@@ -141,6 +163,13 @@ export class AccountSession {
     redirectReauthenticated: boolean;
   } | null = null;
   private deletionNoticeState: string | null = null;
+  /** Sign-in-method action awaiting the user's in-app finish after a redirect return. */
+  private pendingLinkResume: {
+    intent: PendingLinkIntent;
+    email: string | null;
+    redirectReauthenticated: boolean;
+  } | null = null;
+  private linkNoticeState: string | null = null;
   /** Serialises transitions so a listener event can never interleave with an explicit sign-in/out. */
   private transition: Promise<void> = Promise.resolve();
 
@@ -152,6 +181,7 @@ export class AccountSession {
     this.deletePersistence = deps.deletePersistence ?? deleteIndexedDatabase;
     this.onReplace = deps.onReplace;
     this.pendingStore = deps.pendingDeletionStore ?? localStoragePendingDeletionStore();
+    this.pendingLinkStore = deps.pendingLinkStore ?? localStoragePendingLinkStore();
     this.nowFn = deps.now ?? (() => Date.now());
     this.preferRedirectReauth = deps.preferRedirectReauth ?? isStandaloneIos;
     const placeholder = new Collection(new MemoryPersistence());
@@ -162,6 +192,8 @@ export class AccountSession {
       authError: null,
       pendingDeletion: null,
       deletionNotice: null,
+      pendingLink: null,
+      linkNotice: null,
     };
     this.syncClientInstance = new LocalSyncClient();
   }
@@ -204,7 +236,7 @@ export class AccountSession {
     for (const l of this.listeners) l();
   }
 
-  /** Re-publishes the snapshot after pending-deletion state changed. */
+  /** Re-publishes the snapshot after pending-deletion/link state changed. */
   private refreshSnapshot(): void {
     this.current = {
       ...this.current,
@@ -212,6 +244,14 @@ export class AccountSession {
         ? { uid: this.pendingResume.intent.uid, email: this.pendingResume.email }
         : null,
       deletionNotice: this.deletionNoticeState,
+      pendingLink: this.pendingLinkResume
+        ? {
+            action: this.pendingLinkResume.intent.action,
+            uid: this.pendingLinkResume.intent.uid,
+            email: this.pendingLinkResume.email,
+          }
+        : null,
+      linkNotice: this.linkNoticeState,
     };
     this.emit();
   }
@@ -229,13 +269,37 @@ export class AccountSession {
     if (this.pendingResume && this.pendingResume.intent.uid !== uid) this.pendingResume = null;
   }
 
-  private replace(snapshot: Omit<SessionSnapshot, 'pendingDeletion' | 'deletionNotice'>): void {
+  /** Drops any stored sign-in-method intent and waiting finish. Changes nothing. */
+  private clearPendingLink(): void {
+    this.pendingLinkStore.clear();
+    this.pendingLinkResume = null;
+  }
+
+  private clearPendingLinkForOther(uid: string | null): void {
+    const intent = this.pendingLinkStore.load();
+    if (intent && intent.uid !== uid) this.clearPendingLink();
+    if (this.pendingLinkResume && this.pendingLinkResume.intent.uid !== uid) {
+      this.pendingLinkResume = null;
+    }
+  }
+
+  private replace(
+    snapshot: Omit<SessionSnapshot, 'pendingDeletion' | 'deletionNotice' | 'pendingLink' | 'linkNotice'>,
+  ): void {
     this.current = {
       ...snapshot,
       pendingDeletion: this.pendingResume
         ? { uid: this.pendingResume.intent.uid, email: this.pendingResume.email }
         : null,
       deletionNotice: this.deletionNoticeState,
+      pendingLink: this.pendingLinkResume
+        ? {
+            action: this.pendingLinkResume.intent.action,
+            uid: this.pendingLinkResume.intent.uid,
+            email: this.pendingLinkResume.email,
+          }
+        : null,
+      linkNotice: this.linkNoticeState,
     };
     // A signed-in account with Firebase configured syncs through Firestore
     // (issue #34), the only sync transport. Every other session — guest,
@@ -285,6 +349,7 @@ export class AccountSession {
     // terms (the notice below); showing the bare sign-in error on the
     // auth screen as well would say the same thing twice.
     const hasIntent = this.pendingStore.load() !== null;
+    const hasLinkIntent = this.pendingLinkStore.load() !== null;
     if (user) {
       await this.runTransition(() => this.openAccountInner(user));
     } else {
@@ -295,7 +360,7 @@ export class AccountSession {
           status: 'signed-out',
           user: null,
           col: placeholder,
-          authError: hasIntent ? null : redirectError,
+          authError: hasIntent || hasLinkIntent ? null : redirectError,
         });
       });
     }
@@ -304,6 +369,11 @@ export class AccountSession {
     // arms the in-app confirmation prompt or explains why not; it
     // deletes nothing (#252).
     if (hasIntent) await this.evaluatePendingDeletionOnReturn(redirect, user);
+    // Same for a sign-in-method redirect (#280): report a completed
+    // Google link, arm the in-app finish for add/remove-password, or
+    // explain why nothing changed. Runs even without an intent so a
+    // link outcome is never dropped silently when signed in.
+    await this.evaluatePendingLinkOnReturn(redirect, user);
     provider.onAuthStateChanged((u) => void this.handleAuthChange(u));
   }
 
@@ -311,6 +381,7 @@ export class AccountSession {
     const provider = this.requireProvider();
     const user = await provider.signInWithEmail(email.trim(), password);
     this.clearPendingDeletionForOther(user.uid);
+    this.clearPendingLinkForOther(user.uid);
     await this.runTransition(() => this.openAccountInner(user));
     return user;
   }
@@ -319,6 +390,7 @@ export class AccountSession {
     const provider = this.requireProvider();
     const user = await provider.signUpWithEmail(email.trim(), password);
     this.clearPendingDeletionForOther(user.uid);
+    this.clearPendingLinkForOther(user.uid);
     await this.runTransition(() => this.openAccountInner(user));
     return user;
   }
@@ -370,7 +442,7 @@ export class AccountSession {
     if (!providers.includes('password')) {
       throw new Error(
         providers.includes('google.com')
-          ? 'You sign in with Google, so this account has no password to change here. Manage your password in your Google account.'
+          ? 'You sign in with Google, so this account has no password to change yet. Add a password under Sign-in methods first.'
           : 'This account has no password to change here. Sign out, sign in again, then try again.',
       );
     }
@@ -431,15 +503,493 @@ export class AccountSession {
     await provider.verifyBeforeUpdateEmail(email);
   }
 
+  /**
+   * Sign-in methods (#280): link Google to a password account, add a
+   * password to a Google account, or remove one method when both are
+   * present. Every path re-authenticates first — with the current
+   * password, or with Google where Google is the method being kept —
+   * so a hijacked or stale session cannot quietly add a credential
+   * it controls or remove the owner's way back in. The uid never
+   * changes, so the collection, sync client, and local database are
+   * untouched; only the snapshot's provider list moves.
+   *
+   * Google confirmation uses a popup where popups work and a
+   * redirect in the installed iOS app or when a popup is blocked
+   * (the deletion pattern, #252). Redirect paths persist a pending
+   * intent (uid, action, timestamps — never a password) and return
+   * { redirecting: true }; on return, evaluatePendingLinkOnReturn
+   * reports a completed Google link or arms pendingLink for the user
+   * to finish in the app. A method that already belongs to a
+   * different account (auth/credential-already-in-use) is refused
+   * with nothing changed: accounts are never merged automatically,
+   * because each has its own collection and merging them is a data
+   * decision no sign-in flow should make silently.
+   */
+  async linkGoogle(
+    currentPassword: string,
+  ): Promise<{ redirecting: boolean; user: AuthUser }> {
+    const user = this.requireSignedInUser();
+    const providers = user.providers ?? [];
+    if (providers.includes('google.com')) {
+      throw new Error('Google sign-in is already added to this account.');
+    }
+    if (!providers.includes('password')) {
+      throw new Error('Sign out, sign in again, then try adding Google sign-in.');
+    }
+    if (!currentPassword) throw new Error('Enter your current password.');
+    const provider = this.requireProvider();
+    await provider.reauthenticate(currentPassword);
+    if (this.preferRedirectReauth()) {
+      await this.startPendingLinkRedirect('link-google', user, () =>
+        provider.linkGoogleWithRedirect(),
+      );
+      return { redirecting: true, user };
+    }
+    try {
+      const updated = await provider.linkGoogleWithPopup();
+      return { redirecting: false, user: await this.applyProviderUpdate(updated) };
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        // The popup could not open at all; the user already asked to
+        // add Google and proved the password, so continue the same
+        // link by redirect. A dismissed popup is a cancellation and
+        // does not fall through to here.
+        await this.startPendingLinkRedirect('link-google', user, () =>
+          provider.linkGoogleWithRedirect(),
+        );
+        return { redirecting: true, user };
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Adds a password to a Google account (#280), for the account's
+   * own email address. Re-authenticates with Google first (popup, or
+   * redirect in the installed iOS app / when a popup is blocked).
+   * The redirect path cannot carry the new password — it is never
+   * persisted — so it returns { redirecting: true } and the user
+   * enters the password again on return (resumePendingLink).
+   */
+  async addPassword(
+    newPassword: string,
+  ): Promise<{ redirecting: boolean; user: AuthUser }> {
+    const user = this.requireSignedInUser();
+    const providers = user.providers ?? [];
+    if (providers.includes('password')) {
+      throw new Error('This account already has a password. Use Change password instead.');
+    }
+    if (!providers.includes('google.com')) {
+      throw new Error('Sign out, sign in again, then try adding a password.');
+    }
+    if (!user.email) {
+      throw new Error('This account has no email address to add a password for.');
+    }
+    const pwErr = passwordError(newPassword);
+    if (pwErr) throw new Error(pwErr);
+    const provider = this.requireProvider();
+    if (this.preferRedirectReauth()) {
+      await this.startPendingLinkRedirect('add-password', user, () =>
+        provider.reauthenticateWithGoogleRedirect(),
+      );
+      return { redirecting: true, user };
+    }
+    try {
+      await provider.reauthenticateWithGoogle();
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        await this.startPendingLinkRedirect('add-password', user, () =>
+          provider.reauthenticateWithGoogleRedirect(),
+        );
+        return { redirecting: true, user };
+      }
+      throw e;
+    }
+    const updated = await provider.linkPassword(newPassword);
+    return { redirecting: false, user: await this.applyProviderUpdate(updated) };
+  }
+
+  /**
+   * Removes one sign-in method (#280). Guarded so the last method
+   * can never be removed, and re-authenticated with the method that
+   * remains — password to remove Google, Google to remove the
+   * password — which also proves the remaining way in works before
+   * the other is taken away. Removing the password in the installed
+   * iOS app (or after a blocked popup) re-authenticates by redirect
+   * and returns { redirecting: true }; the removal itself runs only
+   * after the user confirms again on return.
+   */
+  async unlinkSignInMethod(
+    providerId: 'password' | 'google.com',
+    currentPassword?: string,
+  ): Promise<{ redirecting: boolean; user: AuthUser }> {
+    const user = this.requireSignedInUser();
+    const providers = [...new Set(user.providers ?? [])];
+    if (!providers.includes(providerId)) {
+      throw new Error('That sign-in method is not on this account.');
+    }
+    if (providers.length <= 1) {
+      throw new Error('This is your only sign-in method, so it cannot be removed. Add another method first.');
+    }
+    const provider = this.requireProvider();
+    if (providerId === 'google.com') {
+      if (!providers.includes('password')) {
+        throw new Error('Add a password first, so you still have a way to sign in.');
+      }
+      if (!currentPassword) throw new Error('Enter your current password.');
+      await provider.reauthenticate(currentPassword);
+      const updated = await provider.unlinkProvider('google.com');
+      return { redirecting: false, user: await this.applyProviderUpdate(updated) };
+    }
+    if (!providers.includes('google.com')) {
+      throw new Error('Add Google sign-in first, so you still have a way to sign in.');
+    }
+    if (this.preferRedirectReauth()) {
+      await this.startPendingLinkRedirect('unlink-password', user, () =>
+        provider.reauthenticateWithGoogleRedirect(),
+      );
+      return { redirecting: true, user };
+    }
+    try {
+      await provider.reauthenticateWithGoogle();
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        await this.startPendingLinkRedirect('unlink-password', user, () =>
+          provider.reauthenticateWithGoogleRedirect(),
+        );
+        return { redirecting: true, user };
+      }
+      throw e;
+    }
+    const updated = await provider.unlinkProvider('password');
+    return { redirecting: false, user: await this.applyProviderUpdate(updated) };
+  }
+
+  /**
+   * Finishes a sign-in-method change the user just confirmed in the
+   * app after a redirect re-authentication (#280): enters the new
+   * password ('add-password') or removes the password
+   * ('unlink-password'). Recency is re-checked at this moment; a
+   * user who sat at the prompt past Firebase's recent-login window
+   * starts again with nothing changed. A failure the user can fix
+   * in the prompt (a password Firebase rejects) or retry (network)
+   * keeps the pending action; a failure retrying cannot fix clears
+   * it and leaves the reason in linkNotice, because clearing the
+   * pending action unmounts the prompt and an error held only
+   * there would disappear with it.
+   */
+  async resumePendingLink(newPassword?: string): Promise<{ user: AuthUser }> {
+    const pending = this.pendingLinkResume;
+    if (!pending) throw new Error('No sign-in method change is waiting to be finished');
+    const user = this.current.user;
+    const stored = this.pendingLinkStore.load();
+    // Terminal: the pending action is cleared, which unmounts the
+    // prompt, so the reason goes in linkNotice where it stays on
+    // screen until dismissed instead of vanishing with the prompt.
+    const fail = (message: string): never => {
+      this.clearPendingLink();
+      this.linkNoticeState = message;
+      this.refreshSnapshot();
+      throw new Error(message);
+    };
+    if (this.current.status !== 'signed-in' || !user || user.uid !== pending.intent.uid) {
+      fail('Your sign-in methods were not changed: a different account is signed in now.');
+    }
+    if (
+      !stored ||
+      stored.uid !== pending.intent.uid ||
+      stored.action !== pending.intent.action ||
+      stored.createdAt !== pending.intent.createdAt ||
+      (stored.baselineAuthTimeMs ?? null) !== (pending.intent.baselineAuthTimeMs ?? null)
+    ) {
+      fail('Your sign-in methods were not changed: the pending change is no longer saved. Start again from Settings.');
+    }
+    if (this.nowFn() > pending.intent.expiresAt) {
+      fail('Your sign-in methods were not changed: the Google confirmation expired. Start again from Settings.');
+    }
+    const proof = await this.requireProvider()
+      .lastAuthProof()
+      .catch(() => ({ authTimeMs: null, signInProvider: null }));
+    const authTimeMs = proof.authTimeMs;
+    const recent = pending.redirectReauthenticated
+      ? isAuthTimeRecent(authTimeMs, this.nowFn())
+      : isAuthRecentForIntent(pending.intent, authTimeMs, this.nowFn());
+    // A null auth time here means the token could not be read, not
+    // that re-authentication did not happen (the redirect reported
+    // it, or it was proven on return); Firebase still enforces its
+    // recent-login window on the link/unlink itself.
+    if (!recent && authTimeMs !== null) {
+      fail('Your sign-in methods were not changed: the Google confirmation is no longer recent enough. Start again from Settings.');
+    }
+    // Removing the password on the token proof (no redirect report)
+    // re-checks that proof at the moment of removal: if the last
+    // authentication is no longer the Google one that armed the
+    // prompt — a password sign-in since, say — Google is not proven
+    // any more and nothing is removed.
+    if (
+      pending.intent.action === 'unlink-password' &&
+      !pending.redirectReauthenticated &&
+      authTimeMs !== null &&
+      !hasGoogleAuthProof(pending.intent, authTimeMs, proof.signInProvider)
+    ) {
+      fail('Your sign-in methods were not changed: Google confirmation was not completed. Start again from Settings.');
+    }
+    const providers = user!.providers ?? [];
+    try {
+      let updated: AuthUser;
+      if (pending.intent.action === 'add-password') {
+        if (providers.includes('password')) {
+          fail('This account already has a password. Use Change password instead.');
+        }
+        const pwErr = passwordError(newPassword ?? '');
+        if (pwErr) throw new Error(pwErr);
+        updated = await this.requireProvider().linkPassword(newPassword!);
+      } else if (pending.intent.action === 'unlink-password') {
+        if (!providers.includes('password') || !providers.includes('google.com')) {
+          fail('Your sign-in methods were not changed: this account no longer has both methods. Check Settings.');
+        }
+        updated = await this.requireProvider().unlinkProvider('password');
+      } else {
+        fail('Your sign-in methods were not changed. Start again from Settings.');
+      }
+      this.clearPendingLink();
+      this.linkNoticeState = null;
+      let applied: AuthUser;
+      try {
+        applied = await this.applyProviderUpdate(updated!);
+      } catch (e) {
+        // The link/unlink itself already ran; publishing its result
+        // failed. The pending action is gone, so the reason must
+        // outlive the prompt in linkNotice, not vanish with it.
+        this.linkNoticeState = friendlyAuthError(e);
+        this.refreshSnapshot();
+        throw e;
+      }
+      this.refreshSnapshot();
+      return { user: applied };
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      // Terminal: retrying from the prompt cannot fix these, so the
+      // pending action clears — and the reason moves to linkNotice,
+      // which stays on screen after the prompt unmounts. Everything
+      // else keeps the pending action and is reported in the prompt
+      // itself: a password Firebase rejects (auth/weak-password,
+      // or the local password rule above) can be corrected there,
+      // and a network failure can be retried inside the window.
+      if (
+        code === 'auth/requires-recent-login' ||
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use' ||
+        code === 'auth/account-exists-with-different-credential' ||
+        code === 'auth/provider-already-linked' ||
+        code === 'auth/no-such-provider' ||
+        code === 'auth/user-mismatch' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/user-disabled' ||
+        code === 'auth/invalid-email' ||
+        code === 'auth/operation-not-allowed'
+      ) {
+        const friendly = friendlyAuthError(e);
+        this.clearPendingLink();
+        this.linkNoticeState = /nothing was changed/i.test(friendly)
+          ? friendly
+          : `Your sign-in methods were not changed: ${friendly.charAt(0).toLowerCase()}${friendly.slice(1)}`;
+        this.refreshSnapshot();
+      }
+      throw e;
+    }
+  }
+
+  /** Cancels a sign-in-method change waiting to be finished. Changes nothing. */
+  cancelPendingLink(): void {
+    this.clearPendingLink();
+    this.refreshSnapshot();
+  }
+
+  /** Dismisses the sign-in-method redirect outcome notice. */
+  clearLinkNotice(): void {
+    this.linkNoticeState = null;
+    this.refreshSnapshot();
+  }
+
+  private requireSignedInUser(): AuthUser {
+    const user = this.current.user;
+    if (this.current.status !== 'signed-in' || !user) {
+      throw new Error('No account is signed in');
+    }
+    return user;
+  }
+
+  /**
+   * Publishes the provider list Firebase returned after a link or
+   * unlink. The uid must be the signed-in account's: anything else
+   * would mean the operation landed on a different account, and the
+   * open collection must never follow it.
+   */
+  private async applyProviderUpdate(updated: AuthUser): Promise<AuthUser> {
+    const user = this.requireSignedInUser();
+    if (updated.uid !== user.uid) {
+      throw new Error('That sign-in change was for a different account. Nothing was changed here.');
+    }
+    await this.meta.recordAccount(updated.uid, updated.email);
+    this.current = { ...this.current, user: updated };
+    this.emit();
+    return updated;
+  }
+
+  /**
+   * Persists the pending intent, then leaves for Google. If the
+   * intent cannot be persisted the return would have no context, so
+   * fail here instead, with nothing changed.
+   */
+  private async startPendingLinkRedirect(
+    action: PendingLinkAction,
+    user: AuthUser,
+    start: () => Promise<void>,
+  ): Promise<void> {
+    // One pending redirect at a time: a sign-in-method change
+    // supersedes any pending deletion, and vice versa.
+    this.clearPendingDeletion();
+    // Removing the password must prove Google on return, so capture
+    // the auth time before leaving: afterwards, only a Google
+    // authentication newer than this baseline (or Firebase's own
+    // redirect report) counts. An unreadable baseline stays null
+    // and the return then needs that report.
+    const baselineAuthTimeMs =
+      action === 'unlink-password'
+        ? await this.requireProvider()
+            .lastAuthProof()
+            .then((proof) => proof.authTimeMs)
+            .catch(() => null)
+        : null;
+    const intent = createPendingLinkIntent(user.uid, action, this.nowFn(), baselineAuthTimeMs);
+    this.pendingLinkStore.save(intent);
+    const saved = this.pendingLinkStore.load();
+    if (
+      !saved ||
+      saved.uid !== intent.uid ||
+      saved.action !== action ||
+      saved.createdAt !== intent.createdAt ||
+      (saved.baselineAuthTimeMs ?? null) !== intent.baselineAuthTimeMs
+    ) {
+      this.pendingLinkStore.clear();
+      throw new Error(
+        'This browser would not save the pending change, so Google confirmation cannot continue here. Nothing was changed. Try again in a browser tab or on desktop.',
+      );
+    }
+    try {
+      await start();
+    } catch (e) {
+      this.pendingLinkStore.clear();
+      throw e;
+    }
+  }
+
+  /**
+   * Decides, on the load that follows a redirect, what a stored
+   * sign-in-method intent means: report a completed Google link, arm
+   * the in-app finish, or explain why nothing changed. Changes no
+   * sign-in method itself.
+   */
+  private async evaluatePendingLinkOnReturn(
+    redirect: RedirectOutcome,
+    user: AuthUser | null,
+  ): Promise<void> {
+    const intent = this.pendingLinkStore.load();
+    if (!intent) {
+      // No intent (storage unavailable, or another tab): still do
+      // not drop a link outcome on the floor when signed in.
+      if (user && redirect.operationType === 'link' && redirect.uid === user.uid) {
+        this.linkNoticeState =
+          'Google sign-in added. You can now sign in with Google or your password; both open the same collection.';
+        this.refreshSnapshot();
+      } else if (user && redirect.errorCode === 'auth/credential-already-in-use') {
+        this.linkNoticeState = redirect.error;
+        this.refreshSnapshot();
+      }
+      return;
+    }
+    let authTimeMs: number | null = null;
+    let signInProvider: string | null = null;
+    if (user && user.uid === intent.uid) {
+      const proof = await this.requireProvider()
+        .lastAuthProof()
+        .catch(() => ({ authTimeMs: null, signInProvider: null }));
+      authTimeMs = proof.authTimeMs;
+      signInProvider = proof.signInProvider;
+    }
+    const outcome = evaluatePendingLink({
+      intent,
+      uid: user?.uid ?? null,
+      providers: user?.providers ?? [],
+      operationType: redirect.operationType,
+      redirectUid: redirect.uid,
+      authTimeMs,
+      signInProvider,
+      redirectError: redirect.error,
+      redirectErrorCode: redirect.errorCode,
+      now: this.nowFn(),
+    });
+    switch (outcome.kind) {
+      case 'linked':
+        this.clearPendingLink();
+        this.linkNoticeState =
+          'Google sign-in added. You can now sign in with Google or your password; both open the same collection.';
+        break;
+      case 'resume':
+        this.pendingLinkResume = {
+          intent: outcome.intent,
+          email: user?.email ?? null,
+          redirectReauthenticated: outcome.redirectReauthenticated,
+        };
+        break;
+      case 'expired':
+        this.clearPendingLink();
+        this.linkNoticeState =
+          'Your sign-in methods were not changed: the Google confirmation took too long and expired. Start again from Settings.';
+        break;
+      case 'wrong-account':
+        this.clearPendingLink();
+        this.linkNoticeState = user
+          ? 'Your sign-in methods were not changed: a different account is signed in now.'
+          : 'Your sign-in methods were not changed: no account is signed in now.';
+        break;
+      case 'redirect-error':
+        this.clearPendingLink();
+        this.linkNoticeState = /nothing was changed/i.test(outcome.error)
+          ? outcome.error
+          : `Your sign-in methods were not changed: ${outcome.error}`;
+        break;
+      case 'stale-auth':
+        this.clearPendingLink();
+        this.linkNoticeState =
+          'Your sign-in methods were not changed: the Google confirmation is no longer recent enough. Start again from Settings.';
+        break;
+      case 'not-confirmed':
+        this.clearPendingLink();
+        this.linkNoticeState =
+          'Your sign-in methods were not changed: Google confirmation was not completed.';
+        break;
+      case 'none':
+        break;
+    }
+    this.refreshSnapshot();
+  }
+
   /** Starts the Google redirect flow; the page navigates away on success. */
   async signInWithGoogle(): Promise<void> {
     await this.requireProvider().signInWithGoogle();
   }
 
   async signOut(): Promise<void> {
-    // Signing out abandons any pending deletion: a later sign-in,
-    // even as the same account, must not resurrect the prompt.
+    // Signing out abandons any pending deletion or sign-in-method
+    // change: a later sign-in, even as the same account, must not
+    // resurrect the prompt.
     this.clearPendingDeletion();
+    this.clearPendingLink();
     await this.runTransition(async () => {
       if (this.current.status !== 'signed-in') return;
       const provider = this.authProvider;
@@ -500,6 +1050,7 @@ export class AccountSession {
     }
     // A fresh attempt supersedes any earlier pending intent.
     this.clearPendingDeletion();
+    this.clearPendingLink();
     const providers = user.providers ?? [];
     const googleOnly = providers.includes('google.com') && !providers.includes('password');
     if (googleOnly && this.preferRedirectReauth()) {
@@ -761,6 +1312,7 @@ export class AccountSession {
     // Signed out or switched account elsewhere: a pending deletion
     // for the previous account must not follow into this session.
     this.clearPendingDeletionForOther(user?.uid ?? null);
+    this.clearPendingLinkForOther(user?.uid ?? null);
     await this.runTransition(async () => {
       if (user) {
         await this.openAccountInner(user);

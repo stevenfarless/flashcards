@@ -82,6 +82,14 @@ class FakeAuthProvider implements AuthProvider {
   async verifyBeforeUpdateEmail() {}
   async reauthenticate() {}
   async reauthenticateWithGoogleRedirect() {}
+  async reauthenticateWithGoogle() {}
+  async linkGoogleWithPopup(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async linkGoogleWithRedirect() {}
+  async linkPassword(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async unlinkProvider(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async lastAuthProof() {
+    return { authTimeMs: null, signInProvider: null };
+  }
   async lastAuthTime() {
     return null;
   }

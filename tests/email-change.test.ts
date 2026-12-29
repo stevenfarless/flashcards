@@ -111,6 +111,14 @@ class FakeAuthProvider implements AuthProvider {
     // change completes only when the verification link is opened.
   }
   async reauthenticateWithGoogleRedirect() {}
+  async reauthenticateWithGoogle() {}
+  async linkGoogleWithPopup(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async linkGoogleWithRedirect() {}
+  async linkPassword(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async unlinkProvider(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async lastAuthProof() {
+    return { authTimeMs: null, signInProvider: null };
+  }
   async lastAuthTime() {
     return null;
   }

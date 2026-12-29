@@ -50,8 +50,9 @@ export interface AuthProvider {
    * session rejects with auth/requires-recent-login and the password
    * is unchanged. Only meaningful for accounts that already have a
    * password provider: calling this on a Google-only account would
-   * add a password to it, which is account linking (#280), so the
-   * session refuses that case before reaching here. The current
+   * add a password to it, which is account linking (linkPassword
+   * below, #280), so the session refuses that case before reaching
+   * here. The current
    * session stays signed in.
    */
   updatePassword(newPassword: string): Promise<void>;
@@ -107,6 +108,57 @@ export interface AuthProvider {
    */
   lastAuthTime(): Promise<number | null>;
   /**
+   * Re-authenticates the signed-in account with Google through a
+   * popup, whichever providers it has (#280). Used before adding a
+   * password to a Google account and before removing the password
+   * from an account that keeps Google, where the point is to prove
+   * the Google method works. reauthenticate() above prefers the
+   * password when one exists, which would prove the wrong method
+   * for the removal case.
+   */
+  reauthenticateWithGoogle(): Promise<void>;
+  /**
+   * Links Google sign-in to the signed-in account through a popup
+   * (linkWithPopup, #280) and resolves with the updated user. The
+   * caller re-authenticates first. Rejects with
+   * auth/credential-already-in-use when that Google identity already
+   * belongs to a different account — nothing is linked and the two
+   * accounts are not merged — and with auth/provider-already-linked
+   * when Google is already on this account. The uid does not change,
+   * so the collection and sync are untouched.
+   */
+  linkGoogleWithPopup(): Promise<AuthUser>;
+  /**
+   * Links Google sign-in through a full-page redirect
+   * (linkWithRedirect, #280). The page navigates away to Google and
+   * returns; the outcome arrives through checkRedirect() on the next
+   * load (operationType 'link', or an error such as
+   * auth/credential-already-in-use). Used where popups are
+   * unreliable (installed iOS PWA) or after a popup was blocked. The
+   * caller persists any state it needs across the round trip first.
+   */
+  linkGoogleWithRedirect(): Promise<void>;
+  /**
+   * Adds email/password sign-in to the signed-in account
+   * (linkWithCredential with an EmailAuthProvider credential for the
+   * account's own email address, #280) and resolves with the updated
+   * user. The email is the account's, never a typed-in address, so
+   * the password sign-in the user gains is for the address Settings
+   * already shows. The caller re-authenticates first. Rejects with
+   * auth/credential-already-in-use or auth/email-already-in-use when
+   * that address's password credential belongs to a different
+   * account; nothing is linked and nothing is merged.
+   */
+  linkPassword(newPassword: string): Promise<AuthUser>;
+  /**
+   * Removes one sign-in provider from the signed-in account
+   * (unlink, #280) and resolves with the updated user. The caller
+   * re-authenticates with the method that remains first and refuses
+   * to remove the last method; this is the bare SDK call. The uid
+   * does not change.
+   */
+  unlinkProvider(providerId: string): Promise<AuthUser>;
+  /**
    * Permanently deletes the signed-in Auth user (issue #35). Firebase
    * requires a recent sign-in for this; an old session rejects with
    * auth/requires-recent-login and the caller must ask the user to sign
@@ -157,9 +209,17 @@ export function friendlyAuthError(err: unknown): string {
     case 'auth/network-request-failed':
       return 'Network error. Check your connection and try again.';
     case 'auth/popup-closed-by-user':
-      return 'The Google sign-in window was closed before finishing.';
+    case 'auth/cancelled-popup-request':
+    case 'auth/user-cancelled':
+      return 'The Google window was closed before finishing. Nothing was changed.';
     case 'auth/account-exists-with-different-credential':
-      return 'An account already exists for that email with a different sign-in method.';
+      return 'An account already exists for that email with a different sign-in method. Sign in with that method, then add this one in Settings under Account.';
+    case 'auth/credential-already-in-use':
+      return 'That sign-in method already belongs to a different account. Nothing was changed, and the two accounts were not merged.';
+    case 'auth/provider-already-linked':
+      return 'That sign-in method is already added to this account.';
+    case 'auth/no-such-provider':
+      return 'That sign-in method is not on this account.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Wait a few minutes and try again.';
     case 'auth/operation-not-allowed':
@@ -169,11 +229,11 @@ export function friendlyAuthError(err: unknown): string {
       // email change (#278), so this must not name any operation.
       return 'For security, sign in again, then try again.';
     case 'auth/popup-blocked':
-      return 'The Google confirmation window was blocked, so your account could not be confirmed. Nothing was deleted.';
+      return 'The Google window was blocked, so nothing was changed.';
     case 'auth/operation-not-supported-in-this-environment':
-      return 'Google confirmation is not supported in this browser view, so your account could not be confirmed. Nothing was deleted.';
+      return 'Google confirmation is not supported in this browser view, so nothing was changed.';
     case 'auth/user-mismatch':
-      return 'That sign-in was for a different account. Nothing was deleted.';
+      return 'That sign-in was for a different account. Nothing was changed.';
     default:
       return (err as Error)?.message ?? 'Sign-in failed.';
   }
@@ -304,6 +364,52 @@ export class FirebaseAuthProvider implements AuthProvider {
     } catch {
       return null;
     }
+  }
+
+  async reauthenticateWithGoogle(): Promise<void> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { GoogleAuthProvider, reauthenticateWithPopup } = await import('firebase/auth');
+    await reauthenticateWithPopup(user, new GoogleAuthProvider());
+  }
+
+  async linkGoogleWithPopup(): Promise<AuthUser> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { GoogleAuthProvider, linkWithPopup } = await import('firebase/auth');
+    const cred = await linkWithPopup(user, new GoogleAuthProvider());
+    return toAuthUser(cred.user);
+  }
+
+  async linkGoogleWithRedirect(): Promise<void> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { GoogleAuthProvider, linkWithRedirect } = await import('firebase/auth');
+    await linkWithRedirect(user, new GoogleAuthProvider());
+  }
+
+  async linkPassword(newPassword: string): Promise<AuthUser> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    if (!user.email) throw new Error('This account has no email address to add a password for');
+    const { EmailAuthProvider, linkWithCredential } = await import('firebase/auth');
+    const cred = await linkWithCredential(
+      user,
+      EmailAuthProvider.credential(user.email, newPassword),
+    );
+    return toAuthUser(cred.user);
+  }
+
+  async unlinkProvider(providerId: string): Promise<AuthUser> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { unlink } = await import('firebase/auth');
+    return toAuthUser(await unlink(user, providerId));
   }
 
   async deleteUser(): Promise<void> {

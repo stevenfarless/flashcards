@@ -9,8 +9,8 @@ import { session, type SessionSnapshot } from '../src/ui/session';
 import { useToast } from '../src/ui/state';
 
 // #277: Settings → Account offers Change password to password-provider
-// accounts, explains itself to Google-only accounts instead of
-// offering a flow that would add a password (#280), and the dialog
+// accounts; Google-only accounts get Add a password instead (#280),
+// never a change flow for a password they do not have. The dialog
 // validates current/new/confirm in place before calling the session.
 
 // Preact schedules effects on requestAnimationFrame; a plain microtask tick
@@ -98,19 +98,15 @@ describe('Settings account group (#277)', () => {
     expect(root.textContent).toContain('stay signed in on this device');
   });
 
-  it('explains instead of offering the flow to a Google-only account', async () => {
+  it('offers Add a password instead of Change password to a Google-only account', async () => {
     signInAs(['google.com']);
     render(h(AccountGroup, null), root);
     await tick();
-    expect(root.textContent).toContain('Change password');
-    expect(root.textContent).toContain('You sign in with Google');
-    expect(root.textContent).toContain('Manage your password in your Google account');
-    // The explanation is a static row, not a button into the dialog.
+    expect(root.textContent).not.toContain('Change password');
     const row = [...root.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Change password'),
+      b.textContent?.includes('Add a password'),
     );
-    expect(row).toBeUndefined();
-    expect(root.querySelector('.sheet')).toBeNull();
+    expect(row).toBeTruthy();
   });
 
   it('still offers it to an account with both Google and password providers', async () => {

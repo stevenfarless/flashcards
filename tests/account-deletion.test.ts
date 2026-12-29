@@ -353,6 +353,11 @@ class FakeAuthProvider implements AuthProvider {
     // In the real app the page now navigates to Google; the return
     // is modelled by respawning the session (see makeSessionHarness).
   }
+  async reauthenticateWithGoogle() {}
+  async linkGoogleWithPopup(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async linkGoogleWithRedirect() {}
+  async linkPassword(): Promise<AuthUser> { throw new Error('not used in this suite'); }
+  async unlinkProvider(): Promise<AuthUser> { throw new Error('not used in this suite'); }
   async lastAuthTime() {
     return this.authTimeMs;
   }
@@ -1086,17 +1091,20 @@ describe('friendlyAuthError', () => {
     expect(friendlyAuthError({ code: 'auth/requires-recent-login' })).toMatch(/sign in again/i);
   });
 
-  it('maps popup-blocked to a nothing-deleted message (#252 fallback handles the rest)', () => {
+  it('maps popup-blocked to a nothing-changed message (#252 fallback handles the rest)', () => {
     const message = friendlyAuthError({ code: 'auth/popup-blocked' });
     expect(message).toMatch(/blocked/i);
-    expect(message).toMatch(/nothing was deleted/i);
+    // Neutral since #280: the same code reaches sign-in-method flows,
+    // where "nothing was deleted" would be the wrong reassurance. The
+    // deletion notices add their own nothing-deleted wording.
+    expect(message).toMatch(/nothing was changed/i);
     expect(message).not.toMatch(/sign out/i);
   });
 
-  it('maps user-mismatch to a different-account, nothing-deleted message', () => {
+  it('maps user-mismatch to a different-account, nothing-changed message', () => {
     const message = friendlyAuthError({ code: 'auth/user-mismatch' });
     expect(message).toMatch(/different account/i);
-    expect(message).toMatch(/nothing was deleted/i);
+    expect(message).toMatch(/nothing was changed/i);
   });
 });
 

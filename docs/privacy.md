@@ -153,7 +153,11 @@ things:
   is pending, the app stores a short-lived note on this device (the
   account identifier and two timestamps, no credentials) so it can
   pick the deletion up when you return from Google; it is cleared when
-  you confirm, cancel, sign out, or after 15 minutes. Export a backup
+  you confirm, cancel, sign out, or after 15 minutes. Adding or
+  removing a sign-in method in Settings (for example adding Google to
+  a password account) uses the same kind of short-lived note — account
+  identifier, the action, and two timestamps, never a password — when
+  Google confirmation happens by redirect. Export a backup
   first if you want to keep your cards — deletion is final.
 
 Account deletion covers the server copy and the device you run it on.

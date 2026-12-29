@@ -52,7 +52,23 @@ the config.
 
 - **Sign-in methods:** email/password (sign-in and account creation) and
   Google. Google uses the redirect flow, not a popup, because popups are
-  unreliable in an installed iOS PWA.
+  unreliable in an installed iOS PWA. Settings → Account shows which
+  methods the signed-in account has and can add the other one (issue
+  #280): a password account adds Google (`linkWithPopup`, or
+  `linkWithRedirect` in the installed iOS app and when a popup is
+  blocked), and a Google account adds a password for its own email
+  address (`linkWithCredential`). Every add or remove re-authenticates
+  first — with the current password, or with Google where Google is
+  the method being kept — and removal is only offered when both
+  methods are present, so the last way in can never be removed. The
+  uid never changes, so both methods open the same collection. A
+  method that already belongs to a different account
+  (`auth/credential-already-in-use`) is refused with nothing changed:
+  accounts are never merged automatically, because each has its own
+  collection. Where Google confirmation crosses a redirect, a
+  short-lived pending intent (account uid, action, two timestamps, no
+  credentials) bridges the round trip, as with deletion; adding a
+  password asks for it again on return rather than storing it.
 - **Password reset:** "Forgot password?" on the sign-in screen sends
   Firebase's reset email (`sendPasswordResetEmail`, issue #276) for the
   entered address; the emailed link lands on Firebase's hosted reset
@@ -75,9 +91,9 @@ the config.
   token can remain valid until it expires (Firebase ID tokens last
   about an hour), and Settings says so rather than promising an
   immediate sign-out elsewhere. Google-only
-  accounts have no password to change: Settings says so and points to
-  the Google account instead of silently adding a password (adding
-  one is account linking, issue #280).
+  accounts have no password to change: Settings offers Add a password
+  instead (sign-in methods, above), never a change flow that would
+  silently add one.
 - **Email change:** Settings → Account → Change email (issue #278)
   starts an email-address change for password-provider accounts. It
   asks for the current password and re-authenticates with it before
@@ -210,7 +226,12 @@ covers the provider's call into the Firebase SDK with the SDK mocked.
 refusal, provider SDK call with the SDK mocked) and
 `tests/password-change-ui.test.ts` covers the Settings row and dialog
 (password vs Google-only accounts, in-place validation and errors,
-success confirmation). `tests/sign-out-scope-ui.test.ts` covers the
+success confirmation). `tests/sign-in-methods.test.ts` covers linking and unlinking (#280:
+re-authenticate first, last-method guard, credential-already-in-use
+refusal, popup-blocked and installed-iOS redirect paths with the
+pending intent, provider SDK calls with the SDK mocked) and
+`tests/sign-in-methods-ui.test.ts` covers the Settings rows, dialogs,
+and return-from-Google prompt. `tests/sign-out-scope-ui.test.ts` covers the
 sign-out scope wording (#279: password, Google-only, both-provider,
 unknown-provider, and guest states, and no "sign out everywhere"
 control). `tests/email-change.test.ts` covers the
@@ -227,5 +248,7 @@ local database deletion, known-account removal, the abort paths, and
 the Google redirect intent lifecycle: resume only after in-app
 confirmation, cancel, wrong account, and expiry). Live sign-in against
 the app's Firebase project is verified (see Status above); Google
-sign-in and the installed-iOS redirect deletion round trip still need
-live verification on a real iPhone (#252).
+sign-in, the installed-iOS redirect deletion round trip (#252), and
+live linking with throwaway accounts (password account adds Google,
+Google account adds a password, both reaching the same collection)
+still need live verification.

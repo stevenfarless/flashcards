@@ -3,6 +3,8 @@ import { useRoute, useToast, applyTheme, col, navigate, toast, useAddCardSheet, 
 import { Icon, Sheet, ToastView } from './components';
 import { session } from './session';
 import { friendlyAuthError } from '../core/auth';
+import { passwordError } from '../core/accounts';
+import type { PendingLinkAction } from '../core/pendingLink';
 import { AuthScreen } from './Auth';
 import { DeckList } from './DeckList';
 import { DeckDetail } from './DeckDetail';
@@ -163,6 +165,119 @@ export function DeletionNoticeDialog(props: { message: string }) {
   const dismiss = () => session.clearDeletionNotice();
   return (
     <Sheet onClose={dismiss} title="Deletion not completed">
+      <div class="dialog-body">
+        <p class="muted center" style="margin-top:0;white-space:pre-line">
+          {props.message}
+        </p>
+        <div class="dialog-actions">
+          <button class="btn primary" onClick={dismiss} autoFocus>
+            OK
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/**
+ * Return from a Google redirect re-authentication for a sign-in-method
+ * change (#280). Google has confirmed who the user is, but nothing has
+ * changed yet: adding a password asks for it here (it was never stored
+ * across the redirect), and removing the password runs only if the
+ * user confirms again. Cancelling abandons the change.
+ */
+export function PendingLinkPrompt(props: { action: PendingLinkAction; email: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const [next, setNext] = useState('');
+  const [confirmNext, setConfirmNext] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const adding = props.action === 'add-password';
+  const cancel = () => {
+    if (busy) return;
+    session.cancelPendingLink();
+    toast('No change made. Your sign-in methods are unchanged.');
+  };
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy) return;
+    if (adding) {
+      const pwErr = passwordError(next);
+      if (pwErr) {
+        setError(pwErr);
+        return;
+      }
+      if (next !== confirmNext) {
+        setError('The passwords do not match.');
+        return;
+      }
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await session.resumePendingLink(adding ? next : undefined);
+      toast(adding ? 'Password added' : 'Password sign-in removed', undefined, { icon: 'check' });
+    } catch (err) {
+      // A correctable error (a password Firebase rejects) keeps the
+      // prompt; a finished or expired change clears it in the session.
+      setError(friendlyAuthError(err));
+      setBusy(false);
+    }
+  }
+  const field = (label: string, value: string, setValue: (v: string) => void, autoFocus = false) => (
+    <label class="field">
+      <span>{label}</span>
+      <input
+        type="password"
+        autoComplete="new-password"
+        value={value}
+        disabled={busy}
+        autoFocus={autoFocus}
+        onInput={(e) => {
+          setValue((e.target as HTMLInputElement).value);
+          setError(null);
+        }}
+      />
+    </label>
+  );
+  return (
+    <Sheet onClose={cancel} title={adding ? 'Finish adding your password' : 'Finish removing password sign-in?'}>
+      <form class="dialog-body" onSubmit={submit}>
+        <p class="muted" style="margin-top:0;line-height:1.5">
+          {adding
+            ? `Google confirmed it's you. Nothing has changed yet. Enter the password you want for ${props.email ?? 'your email address'} to finish — it was not stored while you were away. Afterwards you can sign in with Google or with email and password; both open the same collection.`
+            : `Google confirmed it's you. Nothing has changed yet.\n\nRemove password sign-in${props.email ? ` for ${props.email}` : ''}? You will sign in with Google only. Your decks and sync do not change.`}
+        </p>
+        {adding && field('New password', next, setNext, true)}
+        {adding && field('Confirm new password', confirmNext, setConfirmNext)}
+        {error && (
+          <p role="alert" style="color:var(--danger);font-size:14px;margin:0 0 10px">
+            {error}
+          </p>
+        )}
+        <div class="dialog-actions">
+          <button type="button" class="btn" onClick={cancel} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" class={adding ? 'btn primary' : 'btn danger'} disabled={busy}>
+            {busy
+              ? adding
+                ? 'Adding…'
+                : 'Removing…'
+              : adding
+                ? 'Add password'
+                : 'Remove password sign-in'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+/** Outcome of a sign-in-method redirect; shown once, then dismissed. */
+export function LinkNoticeDialog(props: { message: string }) {
+  const dismiss = () => session.clearLinkNotice();
+  return (
+    <Sheet onClose={dismiss} title="Sign-in methods">
       <div class="dialog-body">
         <p class="muted center" style="margin-top:0;white-space:pre-line">
           {props.message}
@@ -346,7 +461,19 @@ export function App() {
         {snap.pendingDeletion && (
           <PendingDeletionPrompt key={snap.pendingDeletion.uid} email={snap.pendingDeletion.email} />
         )}
-        {!snap.pendingDeletion && snap.deletionNotice && <DeletionNoticeDialog message={snap.deletionNotice} />}
+        {!snap.pendingDeletion && snap.pendingLink && (
+          <PendingLinkPrompt
+            key={`${snap.pendingLink.uid}-${snap.pendingLink.action}`}
+            action={snap.pendingLink.action}
+            email={snap.pendingLink.email}
+          />
+        )}
+        {!snap.pendingDeletion && !snap.pendingLink && snap.deletionNotice && (
+          <DeletionNoticeDialog message={snap.deletionNotice} />
+        )}
+        {!snap.pendingDeletion && !snap.pendingLink && !snap.deletionNotice && snap.linkNotice && (
+          <LinkNoticeDialog message={snap.linkNotice} />
+        )}
       </div>
     </div>
   );

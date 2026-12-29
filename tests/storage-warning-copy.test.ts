@@ -30,7 +30,9 @@ describe('storage warning copy (#108)', () => {
   it('has no overlay banner left (#107)', () => {
     expect(app).not.toContain('storage-banner');
     expect(css).not.toContain('storage-banner');
-    expect(app).not.toContain('role="alert"');
+    // No role="alert" assertion here: dialog errors in App.tsx (the
+    // sign-in-method prompt, #280) legitimately use it. The banner is
+    // pinned by its class and copy instead.
     // The iPhone storage guide link lived in the banner and went with it.
     expect(app).not.toContain('ios-storage.md');
   });

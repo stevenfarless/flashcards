@@ -501,11 +501,303 @@ export function ChangeEmailDialog(props: { currentEmail: string | null; onClose:
   );
 }
 
+/**
+ * Add-Google dialog (#280): current password first (re-authentication),
+ * then Google — a popup where popups work, a redirect in the installed
+ * iOS app. Errors stay in place so the user can correct the password
+ * or read why that Google account cannot be added (already belonging
+ * to a different account is refused, never merged).
+ */
+export function LinkGoogleDialog(props: { email: string | null; onClose: () => void }) {
+  const [current, setCurrent] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const redirect = isStandaloneIos();
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy) return;
+    if (!current) {
+      setError('Enter your current password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await session.linkGoogle(current);
+      toast(
+        result.redirecting
+          ? 'Taking you to Google. Nothing is changed yet.'
+          : 'Google sign-in added',
+        undefined,
+        result.redirecting ? undefined : { icon: 'check' },
+      );
+      props.onClose();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setError(
+        code === 'auth/invalid-credential' || code === 'auth/wrong-password'
+          ? 'Current password is wrong. Google sign-in was not added.'
+          : friendlyAuthError(err),
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet
+      title="Add Google sign-in"
+      onClose={() => {
+        if (!busy) props.onClose();
+      }}
+    >
+      <form class="dialog-body" onSubmit={submit}>
+        <p class="muted" style="margin-top:0">
+          Add Google as another way to sign in to this same account — same decks, same sync.
+          Enter your current password first, then confirm with Google.
+          {redirect ? ' You will be taken to Google and brought back here.' : ''}
+        </p>
+        <label class="field">
+          <span>Current password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            disabled={busy}
+            autoFocus
+            onInput={(e) => {
+              setCurrent((e.target as HTMLInputElement).value);
+              setError(null);
+            }}
+          />
+        </label>
+        {error && (
+          <p role="alert" style="color:var(--danger);font-size:14px;margin:0 0 10px">
+            {error}
+          </p>
+        )}
+        <div class="dialog-actions">
+          <button type="button" class="btn" disabled={busy} onClick={props.onClose}>
+            Cancel
+          </button>
+          <button type="submit" class="btn primary" disabled={busy}>
+            {busy ? 'Adding…' : 'Add Google sign-in'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+/**
+ * Add-password dialog (#280) for a Google account: choose a password
+ * for the account's own email address, then confirm with Google. In
+ * the installed iOS app the Google confirmation is a redirect and the
+ * password is entered again on return — it is never stored to carry
+ * across — so the copy says that before the page leaves.
+ */
+export function AddPasswordDialog(props: { email: string | null; onClose: () => void }) {
+  const [next, setNext] = useState('');
+  const [confirmNext, setConfirmNext] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const redirect = isStandaloneIos();
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy) return;
+    const pwErr = passwordError(next);
+    if (pwErr) {
+      setError(pwErr);
+      return;
+    }
+    if (next !== confirmNext) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await session.addPassword(next);
+      toast(
+        result.redirecting
+          ? 'Taking you to Google to confirm. Nothing is changed yet.'
+          : 'Password added',
+        undefined,
+        result.redirecting ? undefined : { icon: 'check' },
+      );
+      props.onClose();
+    } catch (err) {
+      setError(friendlyAuthError(err));
+      setBusy(false);
+    }
+  }
+
+  const field = (label: string, value: string, setValue: (v: string) => void, autoFocus = false) => (
+    <label class="field">
+      <span>{label}</span>
+      <input
+        type="password"
+        autoComplete="new-password"
+        value={value}
+        disabled={busy}
+        autoFocus={autoFocus}
+        onInput={(e) => {
+          setValue((e.target as HTMLInputElement).value);
+          setError(null);
+        }}
+      />
+    </label>
+  );
+
+  return (
+    <Sheet
+      title="Add a password"
+      onClose={() => {
+        if (!busy) props.onClose();
+      }}
+    >
+      <form class="dialog-body" onSubmit={submit}>
+        <p class="muted" style="margin-top:0">
+          Add a password so you can also sign in with {props.email ?? 'your email address'} and
+          this password — same account, same decks. You will confirm with Google first.
+          {redirect
+            ? ' You will be taken to Google and brought back here, then asked to enter the password again to finish. It is not stored while you are away.'
+            : ''}
+        </p>
+        {field('New password', next, setNext, true)}
+        {field('Confirm new password', confirmNext, setConfirmNext)}
+        {error && (
+          <p role="alert" style="color:var(--danger);font-size:14px;margin:0 0 10px">
+            {error}
+          </p>
+        )}
+        <div class="dialog-actions">
+          <button type="button" class="btn" disabled={busy} onClick={props.onClose}>
+            Cancel
+          </button>
+          <button type="submit" class="btn primary" disabled={busy}>
+            {busy ? 'Adding…' : 'Add password'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+/**
+ * Remove-method dialog (#280), only offered when both methods are
+ * present. Confirmation uses the method that remains: the current
+ * password to remove Google, Google to remove the password (by
+ * redirect in the installed iOS app, with one more confirmation on
+ * return). The last method is never offered for removal.
+ */
+export function RemoveSignInMethodDialog(props: {
+  method: 'password' | 'google.com';
+  email: string | null;
+  onClose: () => void;
+}) {
+  const [current, setCurrent] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const removingGoogle = props.method === 'google.com';
+  const redirect = !removingGoogle && isStandaloneIos();
+  const title = removingGoogle ? 'Remove Google sign-in' : 'Remove password sign-in';
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy) return;
+    if (removingGoogle && !current) {
+      setError('Enter your current password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await session.unlinkSignInMethod(
+        props.method,
+        removingGoogle ? current : undefined,
+      );
+      toast(
+        result.redirecting
+          ? 'Taking you to Google to confirm. Nothing is changed yet.'
+          : removingGoogle
+            ? 'Google sign-in removed'
+            : 'Password sign-in removed',
+        undefined,
+        result.redirecting ? undefined : { icon: 'check' },
+      );
+      props.onClose();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setError(
+        code === 'auth/invalid-credential' || code === 'auth/wrong-password'
+          ? 'Current password is wrong. Nothing was removed.'
+          : friendlyAuthError(err),
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet
+      title={title}
+      onClose={() => {
+        if (!busy) props.onClose();
+      }}
+    >
+      <form class="dialog-body" onSubmit={submit}>
+        <p class="muted" style="margin-top:0">
+          {removingGoogle
+            ? `Google will no longer sign in to this account. You will sign in with ${props.email ?? 'your email address'} and your password. Your decks and sync do not change. Enter your current password to confirm.`
+            : `Your password will no longer sign in to this account. You will sign in with Google only. Your decks and sync do not change. Confirm with Google to continue.${
+                redirect
+                  ? ' You will be taken to Google and brought back here, then asked once more before anything is removed.'
+                  : ''
+              }`}
+        </p>
+        {removingGoogle && (
+          <label class="field">
+            <span>Current password</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              disabled={busy}
+              autoFocus
+              onInput={(e) => {
+                setCurrent((e.target as HTMLInputElement).value);
+                setError(null);
+              }}
+            />
+          </label>
+        )}
+        {error && (
+          <p role="alert" style="color:var(--danger);font-size:14px;margin:0 0 10px">
+            {error}
+          </p>
+        )}
+        <div class="dialog-actions">
+          <button type="button" class="btn" disabled={busy} onClick={props.onClose}>
+            Cancel
+          </button>
+          <button type="submit" class="btn danger" disabled={busy}>
+            {busy ? 'Removing…' : title}
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
 export function AccountGroup() {
   const snap = useSession();
   const [busy, setBusy] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
+  const [addingGoogle, setAddingGoogle] = useState(false);
+  const [addingPassword, setAddingPassword] = useState(false);
+  const [removingMethod, setRemovingMethod] = useState<'password' | 'google.com' | null>(null);
   if (snap.status === 'loading' || snap.status === 'signed-out') return null;
   if (snap.status === 'signed-in') {
     const hasPassword = !!snap.user?.providers?.includes('password');
@@ -520,6 +812,76 @@ export function AccountGroup() {
             title={`Signed in as ${snap.user?.email ?? 'your account'}`}
             sub="Your decks on this device belong to this account. Another account on the same device keeps a separate collection."
           />
+          {/* Sign-in methods (#280): what is added, what can be added,
+              and removal only when the other method remains. Adding a
+              method never merges accounts: a method that belongs to a
+              different account is refused in the dialog. */}
+          {hasPassword || hasGoogle ? (
+            <>
+              {hasPassword ? (
+                <SetRow
+                  title="Email and password"
+                  sub={`Added. Sign in with ${snap.user?.email ?? 'your email address'} and your password.`}
+                  right="Added"
+                />
+              ) : snap.user?.email ? (
+                <SetRow
+                  title="Add a password"
+                  sub={`Also sign in with ${snap.user.email} and a password. Same account, same decks.`}
+                  chevron
+                  onClick={() => {
+                    if (!busy) setAddingPassword(true);
+                  }}
+                />
+              ) : (
+                <SetRow
+                  title="Email and password"
+                  sub="Not added. This account has no email address to add a password for."
+                />
+              )}
+              {hasGoogle ? (
+                <SetRow
+                  title="Google"
+                  sub="Added. Sign in with your Google account."
+                  right="Added"
+                />
+              ) : (
+                <SetRow
+                  title="Add Google sign-in"
+                  sub="Also sign in with Google. Same account, same decks."
+                  chevron
+                  onClick={() => {
+                    if (!busy) setAddingGoogle(true);
+                  }}
+                />
+              )}
+              {hasPassword && hasGoogle && (
+                <>
+                  <SetRow
+                    title="Remove password sign-in"
+                    sub="You will sign in with Google only."
+                    chevron
+                    onClick={() => {
+                      if (!busy) setRemovingMethod('password');
+                    }}
+                  />
+                  <SetRow
+                    title="Remove Google sign-in"
+                    sub="You will sign in with email and password only."
+                    chevron
+                    onClick={() => {
+                      if (!busy) setRemovingMethod('google.com');
+                    }}
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            <SetRow
+              title="Sign-in methods"
+              sub="Sign out and sign in again to see or change how you sign in."
+            />
+          )}
           {hasPassword ? (
             <SetRow
               title="Change email"
@@ -546,15 +908,10 @@ export function AccountGroup() {
                 if (!busy) setChangingPassword(true);
               }}
             />
-          ) : hasGoogle ? (
-            // Google-only accounts have no password here to change
-            // (#277); say so instead of offering a flow that would
-            // silently add one (linking is #280).
-            <SetRow
-              title="Change password"
-              sub="You sign in with Google, so this account has no password to change here. Manage your password in your Google account."
-            />
           ) : null}
+          {/* Google-only accounts get "Add a password" above (#280)
+              instead of a Change password row for a password they do
+              not have (#277). */}
           {/* Sign-out scope (#279): the Firebase client cannot list or
               revoke other devices' sessions without a backend, so do
               not offer a "sign out everywhere" control here. State the
@@ -633,6 +990,19 @@ export function AccountGroup() {
             }}
           />
         </div>
+        {addingGoogle && (
+          <LinkGoogleDialog email={snap.user?.email ?? null} onClose={() => setAddingGoogle(false)} />
+        )}
+        {addingPassword && (
+          <AddPasswordDialog email={snap.user?.email ?? null} onClose={() => setAddingPassword(false)} />
+        )}
+        {removingMethod && (
+          <RemoveSignInMethodDialog
+            method={removingMethod}
+            email={snap.user?.email ?? null}
+            onClose={() => setRemovingMethod(null)}
+          />
+        )}
         {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
         {changingEmail && (
           <ChangeEmailDialog

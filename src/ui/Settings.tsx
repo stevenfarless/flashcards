@@ -3,7 +3,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { applyTheme, col, downloadFile, navigate, refreshStorageStatus, toast, useCol, useSession, useStorageStatus } from './state';
 import { session } from './session';
 import { friendlyAuthError } from '../core/auth';
-import { Icon, NavBar, Switch, confirm, prompt } from './components';
+import { passwordError } from '../core/accounts';
+import { Icon, NavBar, Sheet, Switch, confirm, prompt } from './components';
 import type { GestureAction, Settings as S } from '../core/types';
 import { DEFAULT_CONFIG_ID } from '../core/collection';
 import { formatBytes } from '../core/storage';
@@ -256,9 +257,121 @@ function SetNumber(props: {
   );
 }
 
-function AccountGroup() {
+/**
+ * Change-password dialog (#277): current password (re-authentication),
+ * new password, and confirmation in one sheet, so a wrong current
+ * password or a mismatched confirmation is reported in place and the
+ * user can correct it without starting over. Success closes the sheet
+ * with a toast; the session stays signed in.
+ */
+export function ChangePasswordDialog(props: { onClose: () => void }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirmNext, setConfirmNext] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy) return;
+    if (!current) {
+      setError('Enter your current password.');
+      return;
+    }
+    const pwErr = passwordError(next);
+    if (pwErr) {
+      setError(pwErr);
+      return;
+    }
+    if (next !== confirmNext) {
+      setError('The new passwords do not match.');
+      return;
+    }
+    if (next === current) {
+      setError('Choose a new password that is different from your current one.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await session.changePassword(current, next);
+      toast('Password changed', undefined, { icon: 'check' });
+      props.onClose();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      // Re-authentication reports a wrong current password as
+      // invalid-credential (older projects: wrong-password). The
+      // generic mapping ("Wrong email or password") would mislead
+      // here, where no email was entered.
+      setError(
+        code === 'auth/invalid-credential' || code === 'auth/wrong-password'
+          ? 'Current password is wrong. Your password was not changed.'
+          : friendlyAuthError(err),
+      );
+      setBusy(false);
+    }
+  }
+
+  const field = (
+    label: string,
+    value: string,
+    setValue: (v: string) => void,
+    autoComplete: string,
+    autoFocus = false,
+  ) => (
+    <label class="field">
+      <span>{label}</span>
+      <input
+        type="password"
+        autoComplete={autoComplete}
+        value={value}
+        disabled={busy}
+        autoFocus={autoFocus}
+        onInput={(e) => {
+          setValue((e.target as HTMLInputElement).value);
+          setError(null);
+        }}
+      />
+    </label>
+  );
+
+  return (
+    <Sheet
+      title="Change password"
+      onClose={() => {
+        if (!busy) props.onClose();
+      }}
+    >
+      <form class="dialog-body" onSubmit={submit}>
+        <p class="muted" style="margin-top:0">
+          Enter your current password, then choose a new one. You will stay signed in on this
+          device; other devices will need to sign in again with the new password.
+        </p>
+        {field('Current password', current, setCurrent, 'current-password', true)}
+        {field('New password', next, setNext, 'new-password')}
+        {field('Confirm new password', confirmNext, setConfirmNext, 'new-password')}
+        {error && (
+          <p role="alert" style="color:var(--danger);font-size:14px;margin:0 0 10px">
+            {error}
+          </p>
+        )}
+        <div class="dialog-actions">
+          <button type="button" class="btn" disabled={busy} onClick={props.onClose}>
+            Cancel
+          </button>
+          <button type="submit" class="btn primary" disabled={busy}>
+            {busy ? 'Changing…' : 'Change password'}
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+export function AccountGroup() {
   const snap = useSession();
   const [busy, setBusy] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   if (snap.status === 'loading' || snap.status === 'signed-out') return null;
   if (snap.status === 'signed-in') {
     return (
@@ -271,6 +384,23 @@ function AccountGroup() {
             title={`Signed in as ${snap.user?.email ?? 'your account'}`}
             sub="Your decks on this device belong to this account. Another account on the same device keeps a separate collection."
           />
+          {snap.user?.providers?.includes('password') ? (
+            <SetRow
+              title="Change password"
+              chevron
+              onClick={() => {
+                if (!busy) setChangingPassword(true);
+              }}
+            />
+          ) : snap.user?.providers?.includes('google.com') ? (
+            // Google-only accounts have no password here to change
+            // (#277); say so instead of offering a flow that would
+            // silently add one (linking is #280).
+            <SetRow
+              title="Change password"
+              sub="You sign in with Google, so this account has no password to change here. Manage your password in your Google account."
+            />
+          ) : null}
           <SetRow
             title={busy ? 'Signing out…' : 'Sign out'}
             danger
@@ -340,6 +470,7 @@ function AccountGroup() {
             }}
           />
         </div>
+        {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
       </>
     );
   }

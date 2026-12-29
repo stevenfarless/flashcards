@@ -44,10 +44,23 @@ export interface AuthProvider {
   signInWithGoogle(): Promise<void>;
   signOut(): Promise<void>;
   /**
+   * Sets a new password on the signed-in account (#277). Firebase
+   * requires a recent sign-in for this, so the caller re-authenticates
+   * with the current password first (reauthenticate below); a stale
+   * session rejects with auth/requires-recent-login and the password
+   * is unchanged. Only meaningful for accounts that already have a
+   * password provider: calling this on a Google-only account would
+   * add a password to it, which is account linking (#280), so the
+   * session refuses that case before reaching here. The current
+   * session stays signed in.
+   */
+  updatePassword(newPassword: string): Promise<void>;
+  /**
    * Re-authenticates the signed-in user so a sensitive operation that
-   * follows (account deletion) satisfies Firebase's recent-login
-   * requirement. Password accounts pass the password the user just
-   * typed; Google accounts re-authenticate through Google. Rejects
+   * follows (account deletion, password change) satisfies Firebase's
+   * recent-login requirement. Password accounts pass the password
+   * the user just typed; Google accounts re-authenticate through
+   * Google. Rejects
    * without changing anything when the credential is wrong or the
    * flow is dismissed, so callers can run this before any destructive
    * step and abort cleanly (#249).
@@ -129,7 +142,9 @@ export function friendlyAuthError(err: unknown): string {
     case 'auth/operation-not-allowed':
       return 'This sign-in method is not enabled for the app yet.';
     case 'auth/requires-recent-login':
-      return 'For security, sign in again, then delete your account.';
+      // Shared by account deletion and password change (#277), so
+      // this must not name either operation.
+      return 'For security, sign in again, then try again.';
     case 'auth/popup-blocked':
       return 'The Google confirmation window was blocked, so your account could not be confirmed. Nothing was deleted.';
     case 'auth/operation-not-supported-in-this-environment':
@@ -205,6 +220,14 @@ export class FirebaseAuthProvider implements AuthProvider {
     await signOut(auth);
   }
 
+  async updatePassword(newPassword: string): Promise<void> {
+    const auth = await this.getAuth();
+    const user = auth.currentUser;
+    if (!user) throw new Error('No account is signed in');
+    const { updatePassword } = await import('firebase/auth');
+    await updatePassword(user, newPassword);
+  }
+
   async reauthenticate(password?: string): Promise<void> {
     const auth = await this.getAuth();
     const user = auth.currentUser;
@@ -212,7 +235,7 @@ export class FirebaseAuthProvider implements AuthProvider {
     const providers = user.providerData.map((p) => p.providerId);
     if (providers.includes('password')) {
       if (!user.email) throw new Error('This account has no email address to re-authenticate with');
-      if (!password) throw new Error('Enter your password to confirm account deletion');
+      if (!password) throw new Error('Enter your current password to confirm');
       const { EmailAuthProvider, reauthenticateWithCredential } = await import('firebase/auth');
       await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
       return;
@@ -226,7 +249,7 @@ export class FirebaseAuthProvider implements AuthProvider {
       await reauthenticateWithPopup(user, new GoogleAuthProvider());
       return;
     }
-    throw new Error('Sign out, sign in again, then delete your account.');
+    throw new Error('Sign out, sign in again, then try again.');
   }
 
   async reauthenticateWithGoogleRedirect(): Promise<void> {

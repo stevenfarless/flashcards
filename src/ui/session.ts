@@ -38,7 +38,7 @@
  */
 import { Collection } from '../core/collection';
 import { IdbPersistence, MemoryPersistence, STORES, type Persistence, type StoreName } from '../core/db';
-import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase } from '../core/accounts';
+import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase, passwordError } from '../core/accounts';
 import { deviceMeta, type DeviceMetaLike } from '../core/deviceMeta';
 import {
   createAuthProvider,
@@ -342,6 +342,47 @@ export class AccountSession {
       if ((e as { code?: string })?.code === 'auth/user-not-found') return;
       throw e;
     }
+  }
+
+  /**
+   * Changes the signed-in account's password (#277). Re-authenticates
+   * with the current password first — Firebase requires a recent
+   * sign-in for updatePassword, and a wrong current password must
+   * abort with nothing changed — then sets the new password. The
+   * session, collection, and sync client are untouched, so the user
+   * stays signed in on this device; other devices' refresh tokens
+   * are invalidated by the change and they sign in again with the
+   * new password.
+   *
+   * Only accounts that already have a password provider can change a
+   * password here. A Google-only account has no password to change,
+   * and updatePassword would silently add one — that is account
+   * linking (#280), not this flow — so it is refused with an
+   * explanation instead. The new password is held to the same rule
+   * as sign-up (passwordError) before any network call.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const user = this.current.user;
+    if (this.current.status !== 'signed-in' || !user) {
+      throw new Error('No account is signed in');
+    }
+    const providers = user.providers ?? [];
+    if (!providers.includes('password')) {
+      throw new Error(
+        providers.includes('google.com')
+          ? 'You sign in with Google, so this account has no password to change here. Manage your password in your Google account.'
+          : 'This account has no password to change here. Sign out, sign in again, then try again.',
+      );
+    }
+    if (!currentPassword) throw new Error('Enter your current password.');
+    const pwErr = passwordError(newPassword);
+    if (pwErr) throw new Error(pwErr);
+    if (newPassword === currentPassword) {
+      throw new Error('Choose a new password that is different from your current one.');
+    }
+    const provider = this.requireProvider();
+    await provider.reauthenticate(currentPassword);
+    await provider.updatePassword(newPassword);
   }
 
   /** Starts the Google redirect flow; the page navigates away on success. */

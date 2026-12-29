@@ -62,6 +62,18 @@ the config.
   so the flow does not reveal which addresses have accounts. Google
   sign-in users have no password to reset; the reset screen points them
   back to Continue with Google.
+- **Password change:** Settings → Account → Change password (issue
+  #277) changes the password while signed in. It asks for the current
+  password first and re-authenticates with it
+  (`reauthenticateWithCredential`, the same pattern as account
+  deletion) before `updatePassword`, so a wrong current password
+  changes nothing. The new password follows the same rule as sign-up
+  (at least 6 characters) and must be typed twice. The device stays
+  signed in; other devices' refresh tokens are invalidated by the
+  change, so they sign in again with the new password. Google-only
+  accounts have no password to change: Settings says so and points to
+  the Google account instead of silently adding a password (adding
+  one is account linking, issue #280).
 - **Per-account storage:** each account gets its own IndexedDB database,
   `anki-web-{sha256(uid)[:16]}`. The raw UID never appears in storage
   metadata. Two accounts on one device keep fully separate collections.
@@ -158,6 +170,12 @@ covers the device-level store, and `tests/auth-screen.test.ts` covers the
 sign-in form's validation and the password-reset mode (#276: prefill,
 neutral confirmation, failure states); `tests/password-reset.test.ts`
 covers the provider's call into the Firebase SDK with the SDK mocked.
+`tests/password-change.test.ts` covers the signed-in password change
+(#277: re-authenticate then update, wrong-current abort, Google-only
+refusal, provider SDK call with the SDK mocked) and
+`tests/password-change-ui.test.ts` covers the Settings row and dialog
+(password vs Google-only accounts, in-place validation and errors,
+success confirmation).
 `tests/account-deletion.test.ts` covers the deletion flow end to end with a fake auth provider and a fake Firestore
 backend (re-authentication first, subtree deletion, Auth user deletion,
 local database deletion, known-account removal, the abort paths, and

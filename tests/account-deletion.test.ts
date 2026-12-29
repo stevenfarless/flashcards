@@ -315,6 +315,7 @@ class FakeAuthProvider implements AuthProvider {
     this.current = null;
     this.emit();
   }
+  async updatePassword() {}
   get currentUser() {
     return this.current;
   }

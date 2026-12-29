@@ -636,6 +636,81 @@ describe('Listen button', () => {
     expect(root.querySelector('.listen-btn')).toBeNull();
   });
 
+  it('stays reachable on the answer side after flipping (#264)', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    const deck = seedDeck('Spanish', ['Buenos días']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    // One copy per face, in flow below the scrolling content, so the
+    // grade buttons can never cover it. Only the visible face's copy
+    // is tabbable / exposed.
+    const frontBtn = root.querySelector('.card-front .listen-btn') as HTMLButtonElement;
+    const backBtn = root.querySelector('.back-face .listen-btn') as HTMLButtonElement;
+    expect(frontBtn).not.toBeNull();
+    expect(backBtn).not.toBeNull();
+    expect(frontBtn.tabIndex).toBe(0);
+    expect(frontBtn.getAttribute('aria-hidden')).toBeNull();
+    expect(backBtn.tabIndex).toBe(-1);
+    expect(backBtn.getAttribute('aria-hidden')).toBe('true');
+
+    await reveal();
+    expect(frontBtn.tabIndex).toBe(-1);
+    expect(frontBtn.getAttribute('aria-hidden')).toBe('true');
+    expect(backBtn.tabIndex).toBe(0);
+    expect(backBtn.getAttribute('aria-hidden')).toBeNull();
+    backBtn.click();
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect((speak.mock.calls[0][0] as FakeUtterance).text).toBe('Buenos días');
+    // Tapping it must not grade or flip back.
+    expect(gradeButtons().length).toBe(4);
+  });
+
+  it('plays the answer side recording from the back-face button (#264)', async () => {
+    const play = vi.fn(() => Promise.resolve());
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = play as typeof origPlay;
+    try {
+      const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+      mount(deck.id);
+      await tick();
+      await tick();
+      await reveal();
+      const backBtn = root.querySelector('.back-face .listen-btn') as HTMLButtonElement;
+      expect(backBtn).not.toBeNull();
+      backBtn.click();
+      await tick();
+      expect(play).toHaveBeenCalled();
+    } finally {
+      HTMLMediaElement.prototype.play = origPlay;
+    }
+  });
+
+  it('is a filled accent disc in both themes, and the card shrinks on short viewports (#264)', () => {
+    // White icon on the filled accent, not an accent icon on an accent
+    // tint: the tint form was hard to pick out on the dark card.
+    expect(css).toContain('background: var(--accent-bright); color: var(--on-accent); display: grid;');
+    expect(css).not.toContain('.listen-btn {\n  margin: 18px auto 0; width: 58px; height: 58px; border-radius: 50%; flex: none;\n  background: var(--accent-tint);');
+    // The in-card template speaker button matches.
+    expect(cardView).toContain('background: var(--accent-bright, #5856d6); color: var(--on-accent, #fff);');
+    // On a short viewport the 330px floor gives way so the card bottom
+    // (and the button on it) cannot slide under the grade buttons.
+    expect(css).toContain('@media (max-height: 700px) {\n  .study-card { min-height: 0; }\n}');
+  });
+
   it('never renders a native audio player on a study card', async () => {
     const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
     mount(deck.id);

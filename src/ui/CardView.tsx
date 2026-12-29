@@ -57,9 +57,11 @@ const BASE_CSS = `
 .card .typeBad { background-color: rgba(198, 40, 40, .38); }
 .card .typeMissed { background-color: rgba(120, 120, 120, .35); }
 /* Text-to-speech ({{tts …:Field}}): a round speaker button where the tag
-   sits, matching the study screen's Listen button. 44px keeps it a
-   comfortable touch target on phones; note-type CSS can override. */
-.card button.tts-btn { display: inline-grid; place-content: center; width: 44px; height: 44px; margin: .15em; padding: 0; border: 0; border-radius: 50%; background: var(--accent-tint, rgba(37, 99, 235, .12)); color: var(--accent, #2563eb); cursor: pointer; vertical-align: middle; -webkit-tap-highlight-color: transparent; }
+   sits, matching the study screen's Listen button: filled accent with a
+   white icon, so it stays easy to find on the dark card (#264). 44px
+   keeps it a comfortable touch target on phones; note-type CSS can
+   override. */
+.card button.tts-btn { display: inline-grid; place-content: center; width: 44px; height: 44px; margin: .15em; padding: 0; border: 0; border-radius: 50%; background: var(--accent-bright, #5856d6); color: var(--on-accent, #fff); cursor: pointer; vertical-align: middle; -webkit-tap-highlight-color: transparent; }
 .card button.tts-btn svg { width: 22px; height: 22px; }
 .card button.tts-btn:active { transform: scale(.97); }
 .card button.tts-btn.speaking { animation: ttsPulse 1s ease-in-out infinite; }

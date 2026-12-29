@@ -765,6 +765,34 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       ? `transform: translateX(${drag.dx}px) rotate(${drag.dx / 22}deg); transition: none;`
       : undefined;
 
+  // The pronunciation button sits in flow on both faces, below the
+  // scrolling card content, so it stays reachable after flipping
+  // without scrolling the answer and can never slide under the grade
+  // buttons (#264). listen() already plays the visible face's audio.
+  // The hidden face's copy leaves the tab order and the accessibility
+  // tree; backface-visibility alone does neither.
+  const listenButton = (face: 'front' | 'back') => {
+    if (!showListen) return null;
+    const hidden = face === 'front' ? showAnswer : !showAnswer;
+    return (
+      <button
+        type="button"
+        class={`listen-btn${speaking ? ' speaking' : ''}`}
+        aria-label="Listen to pronunciation"
+        aria-pressed={speaking}
+        aria-hidden={hidden || undefined}
+        tabIndex={hidden ? -1 : 0}
+        onClick={(e) => {
+          e.stopPropagation();
+          listen();
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <Icon name="speaker" />
+      </button>
+    );
+  };
+
   // In flow above the grade buttons, except while the edit/info overlay
   // covers the screen: its validation toasts ("Select an image first")
   // must stay visible above the sheet, so the pill goes back to the
@@ -875,21 +903,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                         : undefined
                     }
                   />
-                  {showListen && (
-                    <button
-                      type="button"
-                      class={`listen-btn${speaking ? ' speaking' : ''}`}
-                      aria-label="Listen to pronunciation"
-                      aria-pressed={speaking}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        listen();
-                      }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      <Icon name="speaker" />
-                    </button>
-                  )}
+                  {listenButton('front')}
                   {!showAnswer && <div class="flip-hint">Tap card to flip</div>}
                 </div>
                 <div class="card-face back-face">
@@ -903,6 +917,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     // and never while the tour drives the face.
                     autoplay={tourStep === null && showAnswer}
                   />
+                  {listenButton('back')}
                 </div>
               </div>
             </div>

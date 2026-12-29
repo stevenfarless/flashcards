@@ -18,7 +18,8 @@ import {
  * template designed for a white card kept near-black text on the
  * near-black surface. The guard must adjust only text that fails WCAG
  * AA against its effective background, leaving nightMode-aware
- * templates and text on its own light panel exactly as made.
+ * templates, dark text on an ancestor's light panel, and spoilers a
+ * template hides on purpose exactly as made.
  */
 
 // The study card face in dark mode (--card in styles.css).
@@ -68,7 +69,7 @@ describe('readableColor', () => {
     // A nightMode-aware template's colour and the built-in cloze colour.
     expect(readableColor({ r: 255, g: 214, b: 10, a: 1 }, DARK_SURFACE, 4.5)).toBeUndefined();
     expect(readableColor({ r: 173, g: 216, b: 230, a: 1 }, DARK_SURFACE, 4.5)).toBeUndefined();
-    // Dark text on its own white panel.
+    // Dark text on an ancestor's white panel.
     expect(readableColor({ r: 17, g: 17, b: 17, a: 1 }, WHITE, 4.5)).toBeUndefined();
   });
 
@@ -142,15 +143,15 @@ describe('guardCardContrast', () => {
     expect(reading.r).toBeGreaterThan(reading.g);
   });
 
-  it('leaves nightMode-aware colours and own-panel text untouched', () => {
+  it('leaves nightMode-aware colours and ancestor-panel text untouched', () => {
     const { card, host } = fixture(
       '<div style="color:#ffd60a;font-size:20px">nightMode-aware</div>' +
-        '<div style="background:#ffffff;color:#111111;font-size:20px">own white panel</div>' +
+        '<div style="background:#ffffff"><span style="color:#111111;font-size:20px">ancestor white panel</span></div>' +
         '<div style="color:#ececf1;font-size:20px">plain light text</div>',
     );
     expect(guardCardContrast(card, host)).toBe(0);
     expect(inlineColor(card.children[0])).toBe('rgb(255, 214, 10)');
-    expect(inlineColor(card.children[1])).toBe('rgb(17, 17, 17)');
+    expect(inlineColor(card.querySelector('span')!)).toBe('rgb(17, 17, 17)');
   });
 
   it('fixes a parent once and lets inheriting children follow', () => {
@@ -184,9 +185,115 @@ describe('guardCardContrast', () => {
     expect(guardCardContrast(card, host)).toBe(0);
   });
 
+  it('does not reveal camouflage spoilers matched to their panel', () => {
+    // The classic Anki spoiler: text in its panel's colour, revealed
+    // by a hover rule. An inline !important colour would defeat the
+    // hover reveal permanently, so both forms stay exactly as made,
+    // with no inline colour added beyond the template's own.
+    const { card, host } = fixture(
+      '<div style="background:#000000;color:#000000;font-size:20px">black on black</div>' +
+        '<div style="background:#ffffff"><span style="color:#ffffff;font-size:20px">white on white</span></div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(0);
+    expect((card.children[0] as HTMLElement).style.getPropertyPriority('color')).toBe('');
+    expect((card.querySelector('span') as HTMLElement).style.getPropertyPriority('color')).toBe('');
+  });
+
+  it('still fixes failing text on a panel it does not match', () => {
+    // The camouflage exemption is narrow: a dark-red reading on a
+    // black ancestor panel is the #262 failure on a panel, not a
+    // spoiler, and near-black text with no panel at all stays fixed.
+    const { card, host } = fixture(
+      '<div style="background:#000000"><span style="color:#8b0000;font-size:20px">reading</span></div>' +
+        '<div style="color:#161616;font-size:20px">word</div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(2);
+    const reading = parseCssColor(inlineColor(card.querySelector('span')!))!;
+    expect(textContrast(reading, BLACK)).toBeGreaterThanOrEqual(4.5);
+    expect(reading.r).toBeGreaterThan(reading.g);
+  });
+
+  it('does not treat text as camouflaged when a layer sits over the matching panel', () => {
+    // Black text over a translucent white layer over a black panel
+    // renders on dark grey, not on the black it matches, so it is
+    // unreadable template text rather than a spoiler.
+    const { card, host } = fixture(
+      '<div style="background:#000000"><div style="background:rgba(255, 255, 255, 0.2)">' +
+        '<span style="color:#000000;font-size:20px">layered</span></div></div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(1);
+    expect((card.querySelector('span') as HTMLElement).style.getPropertyPriority('color')).toBe('important');
+  });
+
+  it('does not reveal near-transparent or near-zero-opacity text', () => {
+    const { card, host } = fixture(
+      '<div style="color:rgba(17, 17, 17, 0.05);font-size:20px">near-transparent</div>' +
+        '<div style="color:#111111;opacity:0.05;font-size:20px">near-zero opacity</div>' +
+        '<div style="color:rgba(255, 255, 255, 0.05);font-size:20px">faint white</div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(0);
+    for (const el of card.children) {
+      expect((el as HTMLElement).style.getPropertyPriority('color')).toBe('');
+      expect((el as HTMLElement).style.getPropertyPriority('opacity')).toBe('');
+    }
+  });
+
+  it('measures an ancestor panel inside an opacity group as rendered', () => {
+    // CSS composites the whole group (white panel and black text
+    // together) over the dark surface: at 50% group opacity the
+    // rendered pixels are about rgb(14) on rgb(142), roughly 5.9:1,
+    // so the text passes untouched. Applying opacity only to the
+    // text against a full-alpha white panel would measure about
+    // 4.0:1 and rewrite it.
+    const { card, host } = fixture(
+      '<div style="background:#ffffff;opacity:0.5"><span style="color:#000000;font-size:20px">panel text</span></div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(0);
+    expect((card.querySelector('span') as HTMLElement).style.getPropertyPriority('color')).toBe('');
+  });
+
+  it('writes nothing when a faded ancestor panel caps contrast below target', () => {
+    // At 35% group opacity the rendered black-on-white panel is
+    // about 3.5:1 and no text colour can reach 4.5:1: the group caps
+    // both pixels. Black is already the most readable colour there,
+    // so the guard must not write a useless inline !important.
+    const { card, host } = fixture(
+      '<div style="background:#ffffff;opacity:0.35"><span style="color:#000000;font-size:20px">panel text</span></div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(0);
+    const span = card.querySelector('span') as HTMLElement;
+    expect(span.style.getPropertyPriority('color')).toBe('');
+    expect(inlineColor(span)).toBe('rgb(0, 0, 0)');
+  });
+
+  it('raises own opacity when the panel is inside the element group', () => {
+    // Same 35% group, but the opacity is the element's own, so
+    // raising it lifts panel and text together to a passing ratio;
+    // the colour itself is already the best available and is not
+    // rewritten.
+    const { card, host } = fixture(
+      '<div style="background:#ffffff;color:#000000;opacity:0.35;font-size:20px">own panel</div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(1);
+    const el = card.children[0] as HTMLElement;
+    expect(parseFloat(el.style.getPropertyValue('opacity'))).toBeGreaterThan(0.35);
+    expect(el.style.getPropertyPriority('color')).toBe('');
+  });
+
   it('leaves text over a background image or gradient alone', () => {
     const { card, host } = fixture(
       '<div style="background-image:linear-gradient(#ffffff,#ffffff);color:#111111;font-size:20px">on gradient</div>',
+    );
+    expect(guardCardContrast(card, host)).toBe(0);
+  });
+
+  it('fails open on colour notations it cannot measure', () => {
+    // Chrome and Safari preserve oklch() in computed styles instead
+    // of serialising to rgb(); an oklch panel or text colour is left
+    // as rendered rather than measured against a guessed backdrop.
+    const { card, host } = fixture(
+      '<div style="background:oklch(0.95 0.02 90);color:#111111;font-size:20px">oklch panel</div>' +
+        '<div style="color:oklch(0.2 0.1 20);font-size:20px">oklch text</div>',
     );
     expect(guardCardContrast(card, host)).toBe(0);
   });

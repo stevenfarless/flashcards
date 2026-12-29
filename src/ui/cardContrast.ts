@@ -16,20 +16,24 @@
  * templates that intentionally style themselves, this walks the rendered
  * card's text elements, works out each one's effective background (its
  * own and its ancestors' background layers composited over the app
- * surface behind the card), and leaves every element that already meets
- * WCAG AA contrast exactly as the template made it. Only a failing
- * element is adjusted, by blending its colour the smallest amount toward
- * white or black, whichever contrasts with its background, until it
- * passes; blending preserves hue, so a dark-red reading becomes a
- * readable red rather than plain white. An element on its own light
- * panel inside the dark card therefore keeps its dark text, and a
- * nightMode-aware template is untouched.
+ * surface behind the card, with opacity groups composited as CSS
+ * composites them: a whole group, panel and text together, over what is
+ * beneath it), and leaves every element that already meets WCAG AA
+ * contrast exactly as the template made it. Only a failing element is
+ * adjusted, by blending its colour the smallest amount toward white or
+ * black, whichever contrasts with its background, until it passes;
+ * blending preserves hue, so a dark-red reading becomes a readable red
+ * rather than plain white. Dark text on an ancestor's light panel inside
+ * the dark card therefore stays as made, and a nightMode-aware template
+ * is untouched.
  *
  * Deliberately not guessed at: text over a background image or gradient
- * (the backdrop is unknowable from computed styles), fully transparent
- * text (a template hiding text on purpose, e.g. a spoiler), and colours
- * in a notation parseCssColor does not understand. Those are left as
- * rendered.
+ * (the backdrop is unknowable from computed styles), text a template is
+ * hiding on purpose (fully or near-transparent, near-zero opacity, or
+ * camouflaged in the colour of its own or an ancestor's panel, the
+ * classic hover-reveal spoiler), and colours in a notation
+ * parseCssColor does not understand. Those are left as rendered, so a
+ * spoiler's hover reveal still works.
  */
 
 export interface Rgba {
@@ -43,10 +47,12 @@ export interface Rgba {
 const clamp255 = (n: number) => Math.min(255, Math.max(0, n));
 
 /**
- * Parses the colour notations a computed style serialises to in
- * browsers (rgb()/rgba(), including the space-and-slash form), plus the
- * hex and hsl() forms jsdom can hand back for inline styles. Returns
- * undefined for anything else, which the guard treats as "leave it".
+ * Parses rgb()/rgba() (including the space-and-slash form), plus the
+ * hex and hsl() forms jsdom can hand back for inline styles. Computed
+ * styles do not always serialise to rgb(): Chrome and Safari preserve
+ * oklch(), lab(), and color() as written, and those return undefined
+ * here, which the guard treats as "leave it" (fail open) rather than
+ * guessing at a colour it cannot measure.
  */
 export function parseCssColor(value: string): Rgba | undefined {
   const v = value.trim().toLowerCase();
@@ -163,17 +169,37 @@ export function textContrast(fg: Rgba, bg: Rgba, opacity = 1): number {
  * opacity can close the remaining gap.
  */
 export function readableColor(fg: Rgba, bg: Rgba, target: number, opacity = 1): Rgba | undefined {
-  if (textContrast(fg, bg, opacity) >= target) return undefined;
+  return readableColorFor(fg, target, (c) => textContrast(c, bg, opacity));
+}
+
+/**
+ * readableColor against an arbitrary contrast evaluator, so the DOM
+ * guard can measure a candidate colour through CSS group-opacity
+ * compositing instead of against a single flat background. The
+ * evaluator receives the colour as rendered (the original, alpha
+ * included, for the pass check; opaque blends after that).
+ */
+function readableColorFor(fg: Rgba, target: number, evaluate: (c: Rgba) => number): Rgba | undefined {
+  if (evaluate(fg) >= target) return undefined;
   const white: Rgba = { r: 255, g: 255, b: 255, a: 1 };
   const black: Rgba = { r: 0, g: 0, b: 0, a: 1 };
-  const end = textContrast(white, bg, opacity) >= textContrast(black, bg, opacity) ? white : black;
+  const end = evaluate(white) >= evaluate(black) ? white : black;
   const blend = (t: number): Rgba => ({
     r: fg.r + (end.r - fg.r) * t,
     g: fg.g + (end.g - fg.g) * t,
     b: fg.b + (end.b - fg.b) * t,
     a: 1,
   });
-  if (textContrast(blend(1), bg, opacity) < target) return blend(1);
+  // Round outward to whole channels so the serialised colour still
+  // passes after the browser rounds it.
+  const rounded = (c: Rgba): Rgba => {
+    const round = end === white ? Math.ceil : Math.floor;
+    return { r: clamp255(round(c.r)), g: clamp255(round(c.g)), b: clamp255(round(c.b)), a: 1 };
+  };
+  // A translucent colour may pass as soon as its alpha is dropped,
+  // with no hue change at all; that is the smallest adjustment there is.
+  if (evaluate(blend(0)) >= target) return rounded(blend(0));
+  if (evaluate(blend(1)) < target) return blend(1);
   // Contrast is V-shaped along the blend with its minimum where the
   // text matches the background; starting from a failing colour, the
   // pass/fail predicate is monotonic toward the chosen endpoint.
@@ -181,14 +207,10 @@ export function readableColor(fg: Rgba, bg: Rgba, target: number, opacity = 1): 
   let pass = 1;
   for (let i = 0; i < 24; i++) {
     const mid = (fail + pass) / 2;
-    if (textContrast(blend(mid), bg, opacity) >= target) pass = mid;
+    if (evaluate(blend(mid)) >= target) pass = mid;
     else fail = mid;
   }
-  // Round outward to whole channels so the serialised colour still
-  // passes after the browser rounds it.
-  const c = blend(pass);
-  const round = end === white ? Math.ceil : Math.floor;
-  return { r: clamp255(round(c.r)), g: clamp255(round(c.g)), b: clamp255(round(c.b)), a: 1 };
+  return rounded(blend(pass));
 }
 
 /**
@@ -198,6 +220,16 @@ export function readableColor(fg: Rgba, bg: Rgba, target: number, opacity = 1): 
  * the hierarchy a study card depends on.
  */
 const CONTRAST_TARGET = 4.5;
+
+/**
+ * Effective alpha at or below this is intentional concealment, not
+ * muted text: rgba(...,0.05) text or opacity:0.05 is a spoiler waiting
+ * for a hover rule, and even white at 10% over the dark surface is
+ * under 1.6:1. Muted secondary text lives well above this (the guard
+ * still fixes 35% opacity), so the threshold only spares text that is
+ * effectively invisible by design.
+ */
+const CONCEALMENT_ALPHA = 0.1;
 
 function hasDirectText(el: Element): boolean {
   for (const node of el.childNodes) {
@@ -209,9 +241,12 @@ function hasDirectText(el: Element): boolean {
 /**
  * The app surface behind the card: the host element's and its ancestors'
  * background layers composited until one is opaque (the study card face
- * or the editor preview panel). Undefined when a background image sits
- * above every opaque layer, so the backdrop is unknowable; falls back
- * to black, the dark theme's page background, when nothing is opaque.
+ * or the editor preview panel). Undefined when a background image, or a
+ * colour notation parseCssColor does not understand, sits above every
+ * opaque layer, so the backdrop is unknowable; falls back to black, the
+ * dark theme's page background, when nothing is opaque. Opacity on the
+ * host's ancestors is not modelled: that is app chrome, not template,
+ * and the surface behind the card is opaque in practice.
  */
 function backdropBehind(host: HTMLElement, styleOf: (el: Element) => CSSStyleDeclaration): Rgba | undefined {
   const layers: Rgba[] = [];
@@ -222,6 +257,7 @@ function backdropBehind(host: HTMLElement, styleOf: (el: Element) => CSSStyleDec
     // closer to the card already covers it.
     if (style.backgroundImage && style.backgroundImage !== 'none') return undefined;
     const layer = parseCssColor(style.backgroundColor);
+    if (!layer && style.backgroundColor.trim()) return undefined;
     if (layer && layer.a > 0) {
       layers.push(layer);
       if (layer.a >= 1) break;
@@ -230,6 +266,86 @@ function backdropBehind(host: HTMLElement, styleOf: (el: Element) => CSSStyleDec
   let bg: Rgba = { r: 0, g: 0, b: 0, a: 1 };
   for (let i = layers.length - 1; i >= 0; i--) bg = compositeOver(layers[i], bg);
   return bg;
+}
+
+/** One element on the path from a text element up to the card root. */
+interface ChainNode {
+  /** Its background colour layer, when it paints one we can measure. */
+  layer?: Rgba;
+  opacity: number;
+  /** A background image/gradient or an unmeasurable background colour. */
+  unknownPaint: boolean;
+}
+
+/**
+ * Whether chain[i]'s paint is fully covered by an opaque layer closer
+ * to the text. Coverage needs the covering layer opaque and every
+ * opacity group between it and chain[i] (the covering element's own
+ * included) at full opacity; a translucent group lets what is beneath
+ * show through, so the paint underneath still counts.
+ */
+function coveredByDescendant(chain: ChainNode[], i: number): boolean {
+  for (let j = 0; j < i; j++) {
+    if (!chain[j].layer || chain[j].layer!.a < 1) continue;
+    let full = true;
+    for (let k = j; k < i; k++) if (chain[k].opacity < 1) full = false;
+    if (full) return true;
+  }
+  return false;
+}
+
+/** Premultiplied colour, the form group compositing arithmetic needs. */
+interface Premult {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+const premultiply = (c: Rgba): Premult => ({ r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a });
+const TRANSPARENT: Premult = { r: 0, g: 0, b: 0, a: 0 };
+
+function over(src: Premult, dst: Premult): Premult {
+  const rest = 1 - src.a;
+  return { r: src.r + dst.r * rest, g: src.g + dst.g * rest, b: src.b + dst.b * rest, a: src.a + dst.a * rest };
+}
+
+/**
+ * The rendered text pixel and the rendered background pixel beside it,
+ * compositing the chain the way CSS does: an element with opacity
+ * below 1 renders its whole subtree (its panel and the text on it) as
+ * one group, then composites that group at its opacity over what is
+ * beneath. Compositing the panel at full alpha and applying opacity
+ * only to the text mismeasures exactly the panel-inside-a-faded-group
+ * case: a white panel at 35% group opacity with black text is 3.5:1
+ * as rendered, not the 2.4:1 that model gives, and no text colour can
+ * push it to 4.5:1 because the group caps both pixels' distance from
+ * the backdrop. `ownOpacity` overrides the text element's own opacity
+ * so the caller can ask what raising it would do.
+ */
+function renderedPixels(
+  chain: ChainNode[],
+  backdrop: Rgba,
+  fg: Rgba,
+  ownOpacity: number,
+): { text: Rgba; background: Rgba } {
+  const ownLayer = chain[0].layer ? premultiply(chain[0].layer) : TRANSPARENT;
+  let text = over(premultiply(fg), ownLayer);
+  let background = ownLayer;
+  for (let i = 0; i < chain.length; i++) {
+    const o = i === 0 ? ownOpacity : chain[i].opacity;
+    text = { r: text.r * o, g: text.g * o, b: text.b * o, a: text.a * o };
+    background = { r: background.r * o, g: background.g * o, b: background.b * o, a: background.a * o };
+    const beneath =
+      i + 1 < chain.length
+        ? chain[i + 1].layer
+          ? premultiply(chain[i + 1].layer!)
+          : TRANSPARENT
+        : premultiply(backdrop);
+    text = over(text, beneath);
+    background = over(background, beneath);
+  }
+  return { text: { ...text, a: 1 }, background: { ...background, a: 1 } };
 }
 
 /**
@@ -267,18 +383,13 @@ export function guardCardContrast(card: HTMLElement, host: HTMLElement): number 
     const fontSize = parseFloat(style.fontSize);
     if (!Number.isFinite(fontSize) || fontSize < 1) continue;
     const fg = parseCssColor(style.color);
-    // Fully transparent text is a template hiding text on purpose.
-    if (!fg || fg.a === 0) continue;
+    if (!fg) continue;
 
-    // Effective background and opacity: walk from the element up to the
-    // card root, compositing background layers over the app surface.
-    // A background image or gradient that is not covered by an opaque
-    // layer above it makes the backdrop unknowable, so the element is
-    // left as rendered.
-    const layers: Rgba[] = [];
-    let opacity = 1;
-    let ownOpacity = 1;
-    let unknownBackdrop = false;
+    // The chain from the element up to the card root: every background
+    // layer and opacity on the way. Layers under an opaque descendant
+    // still belong in the chain, because a translucent opacity group
+    // above them lets them show through.
+    const chain: ChainNode[] = [];
     let hidden = false;
     for (let node: HTMLElement | null = el; node; node = node.parentElement) {
       const nodeStyle = styleOf(node);
@@ -293,52 +404,100 @@ export function guardCardContrast(card: HTMLElement, host: HTMLElement): number 
         hidden = true;
         break;
       }
-      const nodeOpacity = parseFloat(nodeStyle.opacity);
-      if (Number.isFinite(nodeOpacity)) {
-        opacity *= nodeOpacity;
-        if (node === el) ownOpacity = nodeOpacity;
-      }
+      const parsedOpacity = parseFloat(nodeStyle.opacity);
       const layer = parseCssColor(nodeStyle.backgroundColor);
-      const covered = layers.some((l) => l.a >= 1);
-      if (!covered) {
-        if (nodeStyle.backgroundImage && nodeStyle.backgroundImage !== 'none') {
-          // The element's own background colour paints under its image,
-          // so only an opaque layer from a descendant covers the image.
-          unknownBackdrop = true;
-          break;
-        }
-        if (layer && layer.a > 0) layers.push(layer);
-      }
+      chain.push({
+        layer: layer && layer.a > 0 ? layer : undefined,
+        opacity: Number.isFinite(parsedOpacity) ? Math.min(1, Math.max(0, parsedOpacity)) : 1,
+        // A background image paints above its own element's background
+        // colour, and an unmeasurable background colour (oklch and
+        // friends, preserved by Chrome/Safari) is just as unknowable;
+        // either makes the backdrop unknown unless an opaque layer
+        // closer to the text covers it.
+        unknownPaint:
+          (!!nodeStyle.backgroundImage && nodeStyle.backgroundImage !== 'none') ||
+          (!layer && !!nodeStyle.backgroundColor.trim()),
+      });
       if (node === card) break;
     }
-    if (hidden || unknownBackdrop || opacity === 0) continue;
+    if (hidden || !chain.length) continue;
+    if (chain.some((node, i) => node.unknownPaint && !coveredByDescendant(chain, i))) continue;
 
-    let bg = backdrop;
-    for (let i = layers.length - 1; i >= 0; i--) bg = compositeOver(layers[i], bg);
+    const ownOpacity = chain[0].opacity;
+    const groupOpacity = chain.reduce((product, node) => product * node.opacity, 1);
+    // Near-transparent text, or text in a near-zero opacity group, is
+    // concealed on purpose (a spoiler revealed by a hover rule).
+    // Raising it to readable would reveal it permanently.
+    if (fg.a * groupOpacity <= CONCEALMENT_ALPHA) continue;
+    // Camouflage: the text colour matches a panel layer from the
+    // element itself or an ancestor inside the card (black on a black
+    // panel, white on a white one), the classic hover-reveal spoiler.
+    // The app surface behind the card does not count: near-black text
+    // with no panel at all is the #262 failure and stays fixed. The
+    // layer must be near-opaque, not covered by an opaque layer
+    // closer to the text, and have no significant layer painted
+    // between it and the text, or it is not what the text sits on.
+    const camouflaged = chain.some(
+      (node, i) =>
+        node.layer &&
+        node.layer.a >= 0.9 &&
+        !coveredByDescendant(chain, i) &&
+        !chain.slice(0, i).some((above) => above.layer && above.layer.a > 0.1) &&
+        Math.abs(node.layer.r - fg.r) <= 1 &&
+        Math.abs(node.layer.g - fg.g) <= 1 &&
+        Math.abs(node.layer.b - fg.b) <= 1,
+    );
+    if (camouflaged) continue;
 
-    const fixed = readableColor(fg, bg, CONTRAST_TARGET, opacity);
+    const evaluate = (c: Rgba, opacity = ownOpacity): number => {
+      const pixels = renderedPixels(chain, backdrop, c, opacity);
+      return contrastRatio(pixels.text, pixels.background);
+    };
+    const before = evaluate(fg);
+    if (before >= CONTRAST_TARGET) continue;
+    const fixed = readableColorFor(fg, CONTRAST_TARGET, (c) => evaluate(c));
     if (!fixed) continue;
-    el.style.setProperty('color', `rgb(${fixed.r}, ${fixed.g}, ${fixed.b})`, 'important');
-    adjusted++;
+
     // Colour alone cannot always reach the target: white text at 35%
-    // opacity on the dark surface tops out near 3.2:1. When the
+    // opacity on the dark surface tops out near 3.2:1, and a panel
+    // inside a faded ancestor group caps both pixels. When the
     // element's own opacity is what caps it, raise that opacity the
     // smallest amount that passes. An ancestor's opacity is not
-    // touched; it may be fading a whole panel on purpose, and the
-    // endpoint colour is still the most readable it can be.
-    if (textContrast(fixed, bg, opacity) < CONTRAST_TARGET && ownOpacity < 1) {
-      const restOpacity = ownOpacity > 0 ? opacity / ownOpacity : opacity;
+    // touched; it may be fading a whole panel on purpose.
+    let raisedOpacity: number | undefined;
+    if (evaluate(fixed) < CONTRAST_TARGET && ownOpacity < 1 && evaluate(fixed, 1) >= CONTRAST_TARGET) {
       let lo = ownOpacity;
       let hi = 1;
-      if (textContrast(fixed, bg, restOpacity * hi) >= CONTRAST_TARGET) {
-        for (let i = 0; i < 24; i++) {
-          const mid = (lo + hi) / 2;
-          if (textContrast(fixed, bg, restOpacity * mid) >= CONTRAST_TARGET) hi = mid;
-          else lo = mid;
-        }
-        el.style.setProperty('opacity', String(Math.ceil(hi * 1000) / 1000), 'important');
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (evaluate(fixed, mid) >= CONTRAST_TARGET) hi = mid;
+        else lo = mid;
       }
+      // hi passes by construction; the rounded-up value is tidier and
+      // passes too unless the curve is perverse, in which case keep hi.
+      const rounded = Math.ceil(hi * 1000) / 1000;
+      raisedOpacity = evaluate(fixed, rounded) >= CONTRAST_TARGET ? rounded : hi;
     }
+
+    const colorChanges =
+      fg.a < 1 ||
+      Math.round(fg.r) !== fixed.r ||
+      Math.round(fg.g) !== fixed.g ||
+      Math.round(fg.b) !== fixed.b;
+    // No useless writes: when the target is unreachable and the best
+    // colour is the one already there (black text on a white panel in
+    // a 35% opacity group is already the most readable it can be), an
+    // inline !important would change nothing except defeat the
+    // template's own hover and state rules.
+    if (!colorChanges && raisedOpacity === undefined) continue;
+    if (raisedOpacity === undefined && evaluate(fixed) <= before) continue;
+    if (colorChanges) {
+      el.style.setProperty('color', `rgb(${fixed.r}, ${fixed.g}, ${fixed.b})`, 'important');
+    }
+    if (raisedOpacity !== undefined) {
+      el.style.setProperty('opacity', String(raisedOpacity), 'important');
+    }
+    adjusted++;
   }
   return adjusted;
 }

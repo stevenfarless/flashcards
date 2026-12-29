@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { useEffect, useRef } from 'preact/hooks';
 import { sanitizeCss } from './cardCss';
 import { guardCardContrast } from './cardContrast';
-import { renderMath } from './math';
+import { hasMath, renderMath } from './math';
 import { col, isDark } from './state';
 import type { TtsSpec } from '../core/template';
 import { availableVoices, onVoicesReady, speakTts, ttsAvailable } from './tts';
@@ -522,12 +522,15 @@ export function CardView(props: {
     let cancelled = false;
     // LaTeX (#41): typesets \(...\)/\[...\] in the sanitized DOM;
     // a no-op (and no KaTeX download) when the card has no math. The
-    // dark-mode contrast guard below runs again afterwards, because
-    // typesetting replaces the math text with new elements a template
-    // could colour directly (e.g. a .katex rule).
+    // dark-mode contrast guard below runs again afterwards only when
+    // the card actually has math, because typesetting replaces the
+    // math text with new elements a template could colour directly
+    // (e.g. a .katex rule); a non-math card's DOM does not change, so
+    // it does not pay for a second guard walk.
+    const mathPresent = hasMath(card.textContent ?? '');
     void renderMath(card, root)
       .then(() => {
-        if (dark && !cancelled) guardCardContrast(card, el);
+        if (dark && mathPresent && !cancelled) guardCardContrast(card, el);
       })
       .catch(() => undefined);
     const cleanupOcclusion = setupImageOcclusion(card, el);
@@ -612,8 +615,9 @@ export function CardView(props: {
     // inline style beats inheritance, so an imported template designed
     // for a white card rendered near-black text on the near-black
     // surface. The guard adjusts only text that fails WCAG AA against
-    // its effective background; nightMode-aware templates and text on
-    // its own light panel already pass and are left exactly as made.
+    // its effective background; nightMode-aware templates and dark text
+    // on an ancestor's light panel already pass and are left exactly
+    // as made, as are spoilers a template hides on purpose.
     // Light mode is the surface imported templates were designed for,
     // so it is not guarded.
     if (dark) guardCardContrast(card, el);

@@ -13,9 +13,31 @@ const BASE_CSS = `
 /* border-box: min-height:100% fills the host exactly. With content-box
    the 62px of vertical padding sat on top of the 100%, so the host
    always reported 62px of phantom scroll and a short card could be
-   dragged 62px instead of grading. */
-.card { min-height: 100%; padding: 22px 18px 40px; box-sizing: border-box; zoom: var(--card-scale, 1); overflow-wrap: anywhere; }
+   dragged 62px instead of grading.
+   align-content centres a short card's content in the fixed-height
+   study card instead of leaving the whole slack as an empty area
+   below it (#263). On a block container it keeps normal flow (no
+   flex/grid blockification of inline template markup), and "safe"
+   falls back to the top when the content is taller than the card, so
+   nothing is pushed out of scroll reach. Centring only ever splits
+   slack that already exists, so the occlusion height cap's answer
+   reserve (#214) still holds: a capped image leaves no slack, and a
+   smaller one keeps half the slack below the toggle. Note-type CSS
+   comes after this and can override it. Older browsers without
+   block align-content (pre-2024) keep the top-aligned layout. */
+.card { min-height: 100%; padding: 22px 18px 40px; box-sizing: border-box; zoom: var(--card-scale, 1); overflow-wrap: anywhere; align-content: safe center; }
 .card img { max-width: 100%; height: auto; }
+/* Large card images get a plate (#263): rounded corners and a soft
+   shadow so a white-background diagram reads as a deliberate picture
+   on the card instead of a harsh white rectangle, and in dark mode a
+   slight dim plus an off-white backing so transparent dark line art
+   stays legible without a pure-white glare. setupCardImages adds the
+   class only to large images the template has not already styled
+   (its own filter/radius/shadow/background, or a coloured panel
+   around the image), so templates that style their own images and
+   small inline images are left exactly as made. */
+:where(.card) img.app-card-image { border-radius: 12px; box-shadow: 0 1px 2px rgba(16, 16, 40, .08), 0 10px 28px rgba(16, 16, 40, .12); }
+:where(.card.nightMode) img.app-card-image { background: #f2f2f4; filter: brightness(.92) contrast(.97); box-shadow: 0 0 0 1px rgba(255, 255, 255, .07), 0 10px 28px rgba(0, 0, 0, .38); }
 .card hr#answer { border: 0; border-top: 1px solid #8884; margin: 18px 0; }
 .card pre, .card code { white-space: pre-wrap; }
 .card details.hint summary { color: #2563eb; cursor: pointer; }
@@ -56,7 +78,9 @@ const BASE_CSS = `
 .card #image-occlusion-container { position: relative; margin-inline: auto; max-height: calc(100dvh - 24px); }
 .card #image-occlusion-container img,
 .card #image-occlusion-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.card #image-occlusion-container img { max-width: none; max-height: none; }
+/* The occlusion image is sized and masked by setupImageOcclusion;
+   the plate above never applies to it. */
+.card #image-occlusion-container img { max-width: none; max-height: none; border-radius: 0; box-shadow: none; filter: none; background: transparent; }
 /* min-height keeps the mask toggle a comfortable touch target. */
 .card button#toggle { margin: .6em auto; padding: .5em 1.1em; min-height: 44px; font: inherit; font-size: .85em; color: inherit; background: transparent; border: 1px solid #8889; border-radius: 999px; cursor: pointer; }
 .card .math-display { display: block; overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
@@ -303,6 +327,79 @@ export function occlusionAboveHeight(card: HTMLElement, container: HTMLElement):
     }
   }
   return above;
+}
+
+/**
+ * Whether a rendered card image is large enough for the plate in
+ * BASE_CSS (#263). Small inline images (icons, glyphs, flags in a
+ * sentence) keep the template's exact presentation; a wide banner or
+ * a tall diagram both count.
+ */
+export function isLargeCardImage(width: number, height: number): boolean {
+  return (width >= 120 && height >= 48) || height >= 120;
+}
+
+function isTransparentColour(colour: string): boolean {
+  return colour === '' || colour === 'transparent' || /^rgba\(0, 0, 0, 0\)$/.test(colour);
+}
+
+/**
+ * Whether the app plate may be applied to this image (#263). A
+ * template that styles its own images — a filter, radius, shadow, or
+ * background on the image, or a coloured panel around it — has
+ * already decided how the image should sit on the card, so it is
+ * left alone. The occlusion image is managed by
+ * setupImageOcclusion and never plated. Checked from computed style
+ * before the class is added, when only note-type CSS and inline
+ * styles can have styled the image (BASE_CSS sets none of these
+ * properties on a plain img).
+ */
+export function shouldPlateCardImage(img: HTMLImageElement, card: HTMLElement): boolean {
+  if (img.closest('#image-occlusion-container')) return false;
+  if (!isLargeCardImage(img.clientWidth, img.clientHeight)) return false;
+  const style = getComputedStyle(img);
+  // Browsers report unset filter/shadow as 'none'; jsdom reports
+  // '' and 'currentcolor none'.
+  const shadow = style.boxShadow;
+  if ((style.filter && style.filter !== 'none') || (shadow && shadow !== 'none' && !shadow.endsWith(' none'))) return false;
+  if (!isTransparentColour(style.backgroundColor)) return false;
+  if ((parseFloat(style.borderTopLeftRadius) || 0) > 0) return false;
+  for (let node = img.parentElement; node && node !== card; node = node.parentElement) {
+    if (!isTransparentColour(getComputedStyle(node).backgroundColor)) return false;
+  }
+  return true;
+}
+
+/**
+ * Adds the plate class to large, template-unstyled card images once
+ * each has loaded and its rendered size is known (media arrives by
+ * blob-URL swap after first render). Returns a cleanup function.
+ */
+function setupCardImages(card: HTMLElement): () => void {
+  const cleanups: (() => void)[] = [];
+  card.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+    const apply = () => {
+      // Once plated, computed style carries the plate's own filter
+      // and shadow, so the template-styled check would read its own
+      // work; only the size can un-plate it (rotation, resize).
+      if (img.classList.contains('app-card-image')) {
+        if (!isLargeCardImage(img.clientWidth, img.clientHeight)) img.classList.remove('app-card-image');
+      } else if (shouldPlateCardImage(img, card)) {
+        img.classList.add('app-card-image');
+      }
+    };
+    if (img.complete && img.naturalWidth) apply();
+    else {
+      img.addEventListener('load', apply);
+      cleanups.push(() => img.removeEventListener('load', apply));
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(apply);
+      observer.observe(img);
+      cleanups.push(() => observer.disconnect());
+    }
+  });
+  return () => cleanups.forEach((fn) => fn());
 }
 
 /**
@@ -568,6 +665,7 @@ export function CardView(props: {
       })
       .catch(() => undefined);
     const cleanupOcclusion = setupImageOcclusion(card, el);
+    const cleanupCardImages = setupCardImages(card);
     const slot = card.querySelector('.typeans-slot');
     if (slot && typeAnswerRef.current) {
       const input = document.createElement('input');
@@ -684,6 +782,7 @@ export function CardView(props: {
     return () => {
       cancelled = true;
       cleanupOcclusion?.();
+      cleanupCardImages();
     };
   }, [props.html, props.css, props.className, props.autoplay, props.audioControls, props.tts]);
   // Keep the live input in step without rebuilding the shadow DOM:

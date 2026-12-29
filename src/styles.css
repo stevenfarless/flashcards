@@ -289,11 +289,11 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 /* grouped deck rows */
 .deck-list { display: grid; }
 .deck-row {
-  display: flex; align-items: center; gap: 14px; width: 100%; text-align: left;
-  padding: 12px 16px; padding-left: var(--pad, 16px); position: relative; cursor: pointer;
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 12px 12px 12px 16px; padding-left: var(--pad, 16px); position: relative; cursor: pointer;
 }
 .deck-row + .deck-row::before {
-  content: ""; position: absolute; top: 0; left: var(--sep, 74px); right: 0; height: 1px; background: var(--sep);
+  content: ""; position: absolute; top: 0; left: var(--sep, 70px); right: 0; height: 1px; background: var(--sep);
 }
 .deck-row:active { background: var(--field); }
 .deck-row .twisty { width: 28px; height: 40px; flex: none; border: 0; background: none; color: var(--label3); cursor: pointer; display: flex; align-items: center; justify-content: center; }
@@ -303,16 +303,21 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
   width: 44px; height: 44px; border-radius: 14px; flex: none; display: grid; place-content: center;
   color: #fff; font-size: 19px; font-weight: 800; letter-spacing: -.01em;
 }
-.deck-meta { flex: 1; min-width: 0; display: grid; }
-.deck-name { font-size: 17px; font-weight: 650; letter-spacing: -.012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deck-meta { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+/* Two lines before ellipsizing (#283): at 390px the tile and due pill
+   leave the name too little width for one line, and sibling decks
+   differing only past the cut were indistinguishable. */
+.deck-name {
+  font-size: 17px; font-weight: 650; letter-spacing: -.012em; line-height: 1.25;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+}
 .deck-sub { font-size: 12.5px; color: var(--label2); margin-top: 3px; display: flex; gap: 4px 9px; flex-wrap: wrap; }
 .due-pill {
   flex: none; font-size: 12.5px; font-weight: 700; color: var(--accent); white-space: nowrap;
-  background: var(--accent-tint); border-radius: 999px; padding: 5px 10px;
+  background: var(--accent-tint); border-radius: 999px; padding: 4px 8px;
 }
 .due-pill.zero { color: var(--label3); background: var(--field); }
-.deck-row .chev { color: var(--label3); width: 19px; height: 19px; flex: none; display: flex; }
-.deck-row .chev svg { width: 19px; height: 19px; }
 .deck-study, .deck-progress { display: none; }
 .no-cards { margin: 4px 0 18px; }
 
@@ -954,9 +959,9 @@ pre.code { white-space: pre-wrap; font-size: 12.5px; background: var(--bg-sunk);
   }
   .deck-row:hover { transform: translateY(-3px); box-shadow: 0 16px 40px rgba(12,12,40,.13); }
   .deck-row + .deck-row::before { display: none; }
-  .deck-row .chev, .deck-row .due-pill, .deck-row .twisty { display: none; }
+  .deck-row .due-pill, .deck-row .twisty { display: none; }
   .deck-row .deck-tile { margin-bottom: 14px; }
-  .deck-row .deck-name { font-size: 18.5px; white-space: normal; }
+  .deck-row .deck-name { font-size: 18.5px; display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
   .deck-row .deck-sub { margin-top: 5px; }
   .deck-progress { display: block; height: 6px; border-radius: 3px; background: var(--field); margin: 16px 0; overflow: hidden; }
   .deck-progress i { display: block; height: 100%; border-radius: 3px; }

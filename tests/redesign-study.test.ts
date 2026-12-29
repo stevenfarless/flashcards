@@ -725,7 +725,17 @@ describe('Listen button', () => {
   });
 
   it('plays the answer side recording from the back-face button (#264)', async () => {
-    const play = vi.fn(() => Promise.resolve());
+    // Record which element each play() lands on. Autoplay already
+    // plays the recording on mount and again on reveal, so a bare
+    // "play was called" after the click would pass even if the button
+    // did nothing; the assertion has to be that the click caused one
+    // more play, on the back face's audio element (#307). No mock
+    // clearing: the before/after counts carry the evidence.
+    const playedOn: Element[] = [];
+    const play = vi.fn(function (this: HTMLMediaElement) {
+      playedOn.push(this);
+      return Promise.resolve();
+    });
     const origPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = play as typeof origPlay;
     try {
@@ -736,12 +746,88 @@ describe('Listen button', () => {
       await reveal();
       const backBtn = root.querySelector('.back-face .listen-btn') as HTMLButtonElement;
       expect(backBtn).not.toBeNull();
+      const backAudio = (root.querySelector('.back-face .card-host') as HTMLElement).shadowRoot?.querySelector(
+        'audio',
+      );
+      expect(backAudio).not.toBeNull();
+      const before = playedOn.length;
       backBtn.click();
       await tick();
-      expect(play).toHaveBeenCalled();
+      expect(playedOn.length).toBe(before + 1);
+      expect(playedOn[playedOn.length - 1]).toBe(backAudio);
     } finally {
       HTMLMediaElement.prototype.play = origPlay;
     }
+  });
+
+  it('lets Space and Enter activate a focused Listen button instead of flipping (#307)', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    const deck = seedDeck('Spanish', ['Buenos días']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    const btn = root.querySelector('.card-front .listen-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    btn.focus();
+    expect(document.activeElement).toBe(btn);
+    // jsdom does not implement native button keyboard activation, so
+    // this asserts the part the app controls: neither the card's
+    // keydown handler (the button is inside the card) nor the global
+    // shortcut handler intercepts the key or flips the card. The
+    // browser then fires the click itself, which is the btn.click()
+    // below; real Enter/Space activation is checked in Chromium.
+    for (const key of ['Enter', ' ']) {
+      const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      btn.dispatchEvent(event);
+      await tick();
+      expect(event.defaultPrevented).toBe(false);
+      expect(root.querySelector('.study-card')?.classList.contains('flipped')).toBe(false);
+      expect(root.querySelector('.show-answer')).not.toBeNull();
+    }
+    btn.click();
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(1);
+    // Space/Enter with focus on Show answer likewise belongs to the
+    // button (native activation reveals), not to the flip shortcut.
+    const show = root.querySelector('.show-answer') as HTMLButtonElement;
+    show.focus();
+    const event = new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    show.dispatchEvent(event);
+    await tick();
+    expect(event.defaultPrevented).toBe(false);
+    expect(root.querySelector('.study-card')?.classList.contains('flipped')).toBe(false);
+  });
+
+  it('makes the hidden card face inert so its shadow content leaves the tab order (#307)', async () => {
+    // A link and a hint summary are interactive card content inside
+    // the shadow DOM; the back face starts hidden.
+    const deck = seedDeck('Links', ['Front <a href="https://example.com">link</a>']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    const front = root.querySelector('.card-front') as HTMLElement;
+    const back = root.querySelector('.back-face') as HTMLElement;
+    expect(front.hasAttribute('inert')).toBe(false);
+    expect(front.getAttribute('aria-hidden')).toBeNull();
+    expect(back.hasAttribute('inert')).toBe(true);
+    expect(back.getAttribute('aria-hidden')).toBe('true');
+    await reveal();
+    expect(front.hasAttribute('inert')).toBe(true);
+    expect(front.getAttribute('aria-hidden')).toBe('true');
+    expect(back.hasAttribute('inert')).toBe(false);
+    expect(back.getAttribute('aria-hidden')).toBeNull();
   });
 
   it('is a filled accent disc in both themes, and the card shrinks on short viewports (#264)', () => {

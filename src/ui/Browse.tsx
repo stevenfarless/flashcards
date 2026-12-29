@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { col, navigate, toast, useCol, useRoute, downloadFile } from './state';
 import { Icon, NavBar, actionSheet, choose, confirm, prompt } from './components';
-import { type Card, type Note, CardState, FLAG_COLORS, FLAG_NAMES } from '../core/types';
+import { type Card, type Note, type Notetype, CardState, FLAG_COLORS, FLAG_NAMES } from '../core/types';
+import {
+  imageFieldSrc,
+  imageOcclusionFieldIndexes,
+  isImageOcclusionNotetype,
+  parseOcclusions,
+} from '../core/imageOcclusion';
 import { SearchError } from '../core/search';
 import { previewText, renderCard, stripHtml } from '../core/template';
 import { exportNotesText } from '../importers/csv';
@@ -470,13 +476,75 @@ const PILL: Record<string, { cls: string; label: string }> = {
   buried: { cls: 'suspended', label: 'Buried' },
 };
 
+/** Header (tag 2) / Back Extra (tag 3) field of an occlusion type,
+ * by tag, then stock name, then stock position — never the mask or
+ * image field, so a renamed or reordered type still reads right. */
+function occlusionTextField(nt: Notetype, tag: number, name: string, fallback: number, taken: number[]): number {
+  const byTag = nt.fieldTags?.indexOf(tag) ?? -1;
+  if (byTag >= 0 && !taken.includes(byTag)) return byTag;
+  const byName = nt.fields.findIndex((f) => f.toLowerCase() === name);
+  if (byName >= 0 && !taken.includes(byName)) return byName;
+  return fallback < nt.fields.length && !taken.includes(fallback) ? fallback : -1;
+}
+
+/**
+ * Distinguishing detail for an image-occlusion row (#284). Every card
+ * of an occlusion note renders the same header and image, so the plain
+ * front/back preview made a 14-mask note 14 identical rows. The detail
+ * names the card's position among the note's mask groups (grouped
+ * shapes sharing a cloze number are one card; c0 annotations generate
+ * none), how many masks that card covers when grouped, and the Back
+ * Extra text — or the image file name when there is no Back Extra, so
+ * same-header notes still differ. Null for other note types.
+ */
+function occlusionRowDetail(nt: Notetype, note: Note, ord: number): { detail: string; header: string } | null {
+  if (!isImageOcclusionNotetype(nt)) return null;
+  const { occlusion, image } = imageOcclusionFieldIndexes(nt);
+  const shapes = parseOcclusions(note.fields[occlusion] ?? '');
+  const groups = [...new Set(shapes.filter((s) => s.ordinal > 0).map((s) => s.ordinal))].sort((x, y) => x - y);
+  const cloze = ord + 1;
+  const position = groups.indexOf(cloze);
+  const parts = [position >= 0 ? `Card ${position + 1} of ${groups.length}` : `Card ${cloze}`];
+  const grouped = shapes.filter((s) => s.ordinal === cloze).length;
+  if (grouped > 1) parts.push(`${grouped} masks`);
+  const headerIdx = occlusionTextField(nt, 2, 'header', 2, [occlusion, image]);
+  const backIdx = occlusionTextField(nt, 3, 'back extra', 3, [occlusion, image, headerIdx]);
+  const backExtra = backIdx >= 0 ? previewText(note.fields[backIdx] ?? '') : '';
+  if (backExtra) {
+    parts.push(backExtra);
+  } else {
+    const src = imageFieldSrc(note.fields[image] ?? '');
+    const file = src?.split(/[?#]/)[0].split('/').pop();
+    if (file) {
+      let name = file;
+      try {
+        name = decodeURIComponent(file);
+      } catch {
+        // Keep the raw file name when it is not valid percent-encoding.
+      }
+      parts.push(name);
+    }
+  }
+  return {
+    detail: parts.join(' · ').slice(0, 140),
+    header: headerIdx >= 0 ? previewText(note.fields[headerIdx] ?? '') : '',
+  };
+}
+
 function CardRow(props: { card: Card; selecting: boolean; selected: boolean; onClick: () => void; onLong: () => void }) {
   const c = props.card;
   const note = col.notes.get(c.noteId);
   const nt = note && col.notetypes.get(note.notetypeId);
   if (!note || !nt) return null;
-  const q = previewText(renderCard(nt, note.fields, c.ord, { tags: note.tags, deck: '' }).question);
-  const a = previewText(note.fields[1] ?? '').slice(0, 140);
+  let q = previewText(renderCard(nt, note.fields, c.ord, { tags: note.tags, deck: '' }).question);
+  let a = previewText(note.fields[1] ?? '').slice(0, 140);
+  const occlusion = occlusionRowDetail(nt, note, c.ord);
+  if (occlusion) {
+    a = occlusion.detail;
+    // A template that renders only the image leaves no readable front;
+    // fall back to the Header so the row still says what it is about.
+    if (!q.replace(/\(image(?::[^)]*)?\)/g, '').trim()) q = occlusion.header || '(image occlusion)';
+  }
   const deck = col.decks.get(c.deckId);
   const status = c.suspended ? 'suspended' : c.buried ? 'buried' : c.state === CardState.New ? 'new' : c.state === CardState.Review ? 'review' : 'learn';
   const pill = PILL[status];

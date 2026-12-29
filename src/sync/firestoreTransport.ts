@@ -604,13 +604,14 @@ export class FirestoreSyncClient implements SyncClientLike {
       // before the pull could adopt it. The release push after the
       // pull (releasePristine) pushes whatever the pull
       // settled on, after the local template migration re-runs.
-      // A pristine Default deck/config (low-priority journal entry,
-      // changedAt 1) is not pushed on this device's first sync (#244):
-      // the pull that follows adopts the account's existing Default
-      // records — including ones minted with a random uid before the
-      // deterministic builtin uids — by overwriting the local id-1 rows,
-      // and the release push after the pull pushes the adopted rows
-      // back as upserts of the same server documents. Pushing first would mint a duplicate
+      // No pristine entry (low-priority journal entry, changedAt 1) is
+      // pushed on this device's first sync (#244). For the Default
+      // deck/config that means the pull that follows adopts the
+      // account's existing Default records — including ones minted
+      // with a random uid before the deterministic builtin uids — by
+      // overwriting the local id-1 rows, and the release push after
+      // the pull pushes the adopted rows back as upserts of the same
+      // server documents. Pushing first would mint a duplicate
       // Default deck/config document on every new device. Studying
       // before the first sync keeps the entry at 1: today-counter writes
       // are local-only and never journal (Collection.put). A genuinely

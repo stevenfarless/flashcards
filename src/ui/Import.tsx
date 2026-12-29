@@ -206,7 +206,7 @@ export function ImportScreen() {
             </div>
           </a>
         </div>
-        <p class="hint-text">Downloads open in your browser. Then import the .apkg file here.</p>
+        <p class="hint-text">Downloads open in your browser. Then import the .apkg file here. AnkiWeb and these decks are not affiliated with or endorsed by this project.</p>
 
         <div class="group-title">Export</div>
         <div class="group">

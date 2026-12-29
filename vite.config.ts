@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
@@ -24,8 +25,36 @@ function licenseNotices(): Plugin {
 // and non-GitHub-Actions builds rooted at /.
 const isGitHubActions = Reflect.get(globalThis, 'process')?.env?.GITHUB_ACTIONS === 'true';
 
+// Pin the Corresponding Source to the exact build commit (GPL-3.0-only):
+// CI passes VITE_BUILD_COMMIT (github.sha) and GITHUB_SHA is set by
+// Actions regardless; a local build reads HEAD from git. With no git
+// metadata at all (e.g. a source tarball) the link falls back to the
+// main branch rather than breaking the build.
+function buildCommit(): string {
+  const env = Reflect.get(globalThis, 'process')?.env ?? {};
+  for (const candidate of [env.VITE_BUILD_COMMIT, env.GITHUB_SHA]) {
+    if (typeof candidate === 'string' && /^[0-9a-f]{40}$/i.test(candidate.trim())) {
+      return candidate.trim().toLowerCase();
+    }
+  }
+  try {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (/^[0-9a-f]{40}$/i.test(head)) return head.toLowerCase();
+  } catch {
+    // No git checkout available; fall through to the branch fallback.
+  }
+  return 'main';
+}
+const BUILD_COMMIT = buildCommit();
+
 export default defineConfig({
   base: isGitHubActions ? '/flashcards/' : '/',
+  define: {
+    __BUILD_COMMIT__: JSON.stringify(BUILD_COMMIT),
+    __CORRESPONDING_SOURCE_URL__: JSON.stringify(
+      `https://github.com/stevenfarless/flashcards/tree/${BUILD_COMMIT}`,
+    ),
+  },
   plugins: [
     licenseNotices(),
     preact(),

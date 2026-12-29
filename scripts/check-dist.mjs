@@ -24,11 +24,28 @@ if (!readFileSync('dist/index.html', 'utf8').includes('http-equiv="Content-Secur
 }
 const appBundles = readdirSync('dist/assets').filter((name) => name.endsWith('.js'));
 const appText = appBundles.map((name) => readFileSync(join('dist/assets', name), 'utf8')).join('\n');
-for (const required of ['Copyright © 2026 Steven Farless', 'GNU GPL v3.0 license', 'THIRD_PARTY_NOTICES.md']) {
+for (const required of [
+  'Portions copyright © 2026 Steven Farless, Mark Lynch and other contributors',
+  'GPL-3.0-only license',
+  'Corresponding Source',
+  'THIRD_PARTY_NOTICES.md',
+]) {
   if (!appText.includes(required)) {
     console.error(`Refusing to ship without the in-app legal notice: ${required}`);
     process.exit(1);
   }
+}
+// The Corresponding Source link must be pinned to the exact build
+// commit (a full SHA tree URL injected at build time). The `main`
+// branch fallback is only for local builds with no git metadata; in
+// GitHub Actions the injected github.sha must produce a pinned link.
+const sourcePattern =
+  process.env.GITHUB_ACTIONS === 'true'
+    ? /https:\/\/github\.com\/stevenfarless\/flashcards\/tree\/[0-9a-f]{40}\b/
+    : /https:\/\/github\.com\/stevenfarless\/flashcards\/tree\/(?:[0-9a-f]{40}|main)\b/;
+if (!sourcePattern.test(appText)) {
+  console.error('Refusing to ship without a build-pinned Corresponding Source link.');
+  process.exit(1);
 }
 // License notices ship with the app and are precached for offline reading
 // (issue #80); the Settings legal links point at these copies.

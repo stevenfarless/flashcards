@@ -33,7 +33,7 @@ describe('image occlusion sanitizer', () => {
   });
 });
 
-// #214: the image height cap must leave Toggle Masks and a line of
+// #214: the image height cap must leave the mask toggle and a line of
 // Back Extra inside the fixed-height study card. Geometry from
 // src/styles.css: desktop study card is 480px tall with 34px face
 // padding top and bottom, so the scrolling host is 412px; the phone
@@ -44,7 +44,7 @@ describe('image occlusion answer fold (#214)', () => {
     const cap = occlusionMaxHeight(959, 412, 46);
     expect(cap).toBe(268);
     expect(46 + cap + OCCLUSION_ANSWER_RESERVE).toBe(412);
-    // The reserve covers the 44px Toggle Masks button with its
+    // The reserve covers the 44px the mask toggle button with its
     // margins (about 68px) and a line of Back Extra.
     expect(OCCLUSION_ANSWER_RESERVE).toBeGreaterThanOrEqual(68 + 24);
   });
@@ -55,7 +55,7 @@ describe('image occlusion answer fold (#214)', () => {
     // Available width at 390px is about 254px (390 - 40 study padding
     // - 60 face padding - 36 card padding); a 4:3 diagram is then
     // about 190px tall, under the cap, so it keeps full width and
-    // Toggle Masks still fits below it.
+    // the mask toggle still fits below it.
     expect(cap).toBeGreaterThan(190);
     expect(46 + 190 + OCCLUSION_ANSWER_RESERVE).toBeLessThanOrEqual(392);
   });
@@ -84,7 +84,7 @@ describe('image occlusion UI', () => {
     root.remove();
   });
 
-  it('CardView wires Toggle Masks only when inactive masks are covered', async () => {
+  it('CardView wires the mask toggle only when inactive masks are covered', async () => {
     URL.createObjectURL = () => 'blob:mock';
     URL.revokeObjectURL = () => {};
     await col.putMedia('heart.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));

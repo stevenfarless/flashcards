@@ -81,13 +81,43 @@ describe('image occlusion format (Anki fixture)', () => {
     expect(ioNt.originalStockKind).toBe(6);
     expect(ioNt.templates[0].qfmt).toContain('{{cloze:Occlusion}}');
     expect(ioNt.templates[0].qfmt).toContain('id="image-occlusion-container"');
-    expect(ioNt.templates[0].afmt).toContain('Toggle Masks');
+    expect(ioNt.templates[0].afmt).toContain('id="toggle"');
     expect(isImageOcclusionNotetype(ioNt)).toBe(true);
     // A clone from an older package, recognised by its field pair.
     expect(
       isImageOcclusionNotetype({ kind: 'cloze', fields: ['Occlusion', 'Image', 'Header', 'Back Extra', 'Comments'] }),
     ).toBe(true);
     expect(isImageOcclusionNotetype({ kind: 'cloze', fields: ['Text', 'Back Extra'] })).toBe(false);
+  });
+
+  // The built-in template is this app's own expression; only the
+  // functional contract Anki's reviewer and mask editor look up by
+  // name is shared (ids, CSS variable names, the setup entry point,
+  // field names/tags/stock kind asserted above).
+  it('the built-in template keeps the reviewer contract with its own wording and palette', () => {
+    const { qfmt, afmt } = ioNt.templates[0];
+    for (const side of [qfmt, afmt]) {
+      expect(side).toContain('id="image-occlusion-container"');
+      expect(side).toContain('id="image-occlusion-canvas"');
+      expect(side).toContain('{{cloze:Occlusion}}');
+      expect(side).toContain('{{Image}}');
+      expect(side).toContain('anki.imageOcclusion.setup()');
+      expect(side).toContain('could not be drawn');
+    }
+    expect(afmt).toContain('Show/hide masks');
+    for (const name of [
+      '--inactive-shape-color',
+      '--active-shape-color',
+      '--inactive-shape-border',
+      '--active-shape-border',
+      '--highlight-shape-color',
+      '--highlight-shape-border',
+    ]) {
+      expect(ioNt.css).toContain(name);
+    }
+    // This app's palette, not the earlier built-in's.
+    expect(ioNt.css).toContain('--inactive-shape-color: #f9d976');
+    expect(ioNt.css).toContain('--active-shape-color: #ef7d7d');
   });
 
   it('extracts the image source from the Image field', () => {
@@ -100,14 +130,14 @@ describe('image occlusion format (Anki fixture)', () => {
 describe('image occlusion study rendering', () => {
   it('question covers the active mask, answer reveals it with a highlight', () => {
     const card = renderCard(ioNt, FIELDS, 1, { tags: [], deck: 'Anatomy' });
-    // Header on both sides; Back Extra and Toggle Masks on the answer
-    // only; Comments on neither, as in Anki.
-    expect(card.question).toContain('<div>Label the heart</div>');
-    expect(card.answer).toContain('<div>Label the heart</div>');
+    // Header on both sides; Back Extra and the mask toggle on the
+    // answer only; Comments on neither.
+    expect(card.question).toContain('Label the heart');
+    expect(card.answer).toContain('Label the heart');
     expect(card.question).not.toContain('The aorta');
-    expect(card.answer).toContain('<div>The aorta is at the top.</div>');
-    expect(card.question).not.toContain('Toggle Masks');
-    expect(card.answer).toContain('Toggle Masks');
+    expect(card.answer).toContain('The aorta is at the top.');
+    expect(card.question).not.toContain('id="toggle"');
+    expect(card.answer).toContain('id="toggle"');
     expect(card.question).not.toContain('private note');
     expect(card.answer).not.toContain('private note');
     expect(card.question).toContain('<img src="heart.png">');

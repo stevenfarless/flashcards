@@ -46,41 +46,119 @@ export const NT_BASIC_EXTRA = 4;
 export const NT_CLOZE_TEXT = 5;
 export const NT_IMAGE_OCCLUSION = 6;
 
-// Anki's stock Image Occlusion templates and styling (rslib
-// image_occlusion/notetype.rs + notetype.css), so notes created here
-// open in Anki's mask editor and imported notes study the same. The
-// script is Anki's reviewer hook; this app strips card scripts and
-// draws the masks itself (CardView), so it never runs here.
-const IMAGE_OCCLUSION_CSS = `#image-occlusion-canvas {
-  --inactive-shape-color: #ffeba2;
-  --active-shape-color: #ff8e8e;
-  --inactive-shape-border: 1px #212121;
-  --active-shape-border: 1px #212121;
-  --highlight-shape-color: #ff8e8e00;
-  --highlight-shape-border: 1px #ff8e8e;
+// Image Occlusion note type, written for this app. The templates,
+// styling, and script below are original; what they share with Anki
+// is the functional contract a note must satisfy to move between the
+// two apps, and only that contract is retained:
+//
+// - the field names and order, the stock-kind marker, and the field
+//   tags (see the note type definition below), which Anki's mask
+//   editor uses to recognise the type;
+// - the `{{cN::image-occlusion:...}}` shape syntax stored in the
+//   Occlusion field, rendered through `{{cloze:Occlusion}}` so the
+//   reviewer receives one shape element per mask;
+// - the element ids `image-occlusion-container`,
+//   `image-occlusion-canvas`, and `toggle`, and the CSS variable
+//   names declared on the canvas, which the reviewer looks up by
+//   name when it sizes the stage and paints the masks;
+// - the `anki.imageOcclusion.setup()` call: that is the entry point
+//   Anki's reviewer exposes to card templates for drawing masks, so
+//   a template that wants masks drawn in Anki has to call it by that
+//   name. It is an interface name, retained for interoperability.
+//
+// Everything else (markup structure, class names, wording, colours,
+// layout rules, script structure) is this app's own. This app strips
+// card scripts and draws the masks itself (CardView), so the script
+// only ever runs in Anki's reviewer; the ids and variables above are
+// also what CardView keys off, which is why imported Anki notes and
+// notes created here study the same way in both apps.
+const IMAGE_OCCLUSION_CSS = `${DEFAULT_CSS}
+.io-header { margin-bottom: .5em; font-weight: 600; }
+.io-stage { margin-inline: auto; }
+#image-occlusion-container { position: relative; margin-inline: auto; }
+#image-occlusion-container > img,
+#image-occlusion-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#image-occlusion-canvas {
+  --inactive-shape-color: #f9d976;
+  --active-shape-color: #ef7d7d;
+  --inactive-shape-border: 1px #3a3a3a;
+  --active-shape-border: 1px #3a3a3a;
+  --highlight-shape-color: rgba(192, 57, 43, 0);
+  --highlight-shape-border: 2px #c0392b;
 }
-${DEFAULT_CSS}`;
+.io-error { color: #b3261e; font-size: .85em; }
+.io-error:empty { display: none; }
+.io-controls { margin-top: .6em; }
+.io-controls button { padding: .45em 1.1em; font: inherit; font-size: .85em; border-radius: 999px; cursor: pointer; }
+.io-extra { margin-top: .6em; }`;
 
-const IMAGE_OCCLUSION_QFMT = `{{#Header}}<div>{{Header}}</div>{{/Header}}
-<div style="display: none">{{cloze:Occlusion}}</div>
-<div id="err"></div>
-<div id="image-occlusion-container">
+const IMAGE_OCCLUSION_QFMT = `{{#Header}}<header class="io-header">{{Header}}</header>{{/Header}}
+<section class="io-stage">
+  <div hidden>{{cloze:Occlusion}}</div>
+  <p class="io-error" id="io-error" role="alert"></p>
+  <div id="image-occlusion-container">
     {{Image}}
-    <canvas id="image-occlusion-canvas"></canvas>
-</div>
+    <canvas id="image-occlusion-canvas" aria-hidden="true"></canvas>
+  </div>
+</section>
 <script>
-try {
+(function () {
+  function report(problem) {
+    var slot = document.getElementById('io-error');
+    if (slot) slot.textContent = 'The masks for this image could not be drawn. ' + problem;
+  }
+  try {
+    if (!window.anki || !anki.imageOcclusion || typeof anki.imageOcclusion.setup !== 'function') {
+      report('This reviewer does not provide image-occlusion support; try a current Anki release.');
+      return;
+    }
     anki.imageOcclusion.setup();
-} catch (exc) {
-    document.getElementById("err").innerHTML = \`Error loading image occlusion. Is your Anki version up to date?<br><br>\${exc}\`;
-}
-</script>
-`;
+  } catch (problem) {
+    report('Details: ' + problem);
+  }
+})();
+</script>`;
 
 const IMAGE_OCCLUSION_AFMT = `${IMAGE_OCCLUSION_QFMT}
-<div><button id="toggle">Toggle Masks</button></div>
-{{#Back Extra}}<div>{{Back Extra}}</div>{{/Back Extra}}
-`;
+<div class="io-controls"><button id="toggle" type="button">Show/hide masks</button></div>
+{{#Back Extra}}<aside class="io-extra">{{Back Extra}}</aside>{{/Back Extra}}`;
+
+/**
+ * Fingerprint (FNV-1a over qfmt, afmt, and css) of the built-in
+ * Image Occlusion template this app shipped before the template was
+ * rewritten above. Collections created by earlier releases still
+ * hold that earlier template in their stored note type; on load, a
+ * stored built-in whose template still matches this fingerprint
+ * exactly (never customised) is updated to the current template, so
+ * exports stop carrying the old one. A customised template does not
+ * match and is left alone. Only the fingerprint is kept, not the
+ * old text.
+ */
+const PREVIOUS_IO_TEMPLATE_FINGERPRINT = 0x9e133c66;
+
+function templateFingerprint(qfmt: string, afmt: string, css: string): number {
+  const text = `${qfmt}\0${afmt}\0${css}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+
+/** True when a stored note type still carries the previous built-in IO template, untouched. */
+export function hasPreviousBuiltinIoTemplate(nt: Notetype): boolean {
+  if (nt.id !== NT_IMAGE_OCCLUSION || !isBuiltinNotetype(nt) || nt.templates.length !== 1) return false;
+  return templateFingerprint(nt.templates[0].qfmt, nt.templates[0].afmt, nt.css) === PREVIOUS_IO_TEMPLATE_FINGERPRINT;
+}
+
+/** The current built-in IO template and styling, for updating a stored note type in place. */
+export function currentBuiltinIoTemplate(): { templates: Notetype['templates']; css: string } {
+  return {
+    templates: [{ name: 'Image Occlusion', qfmt: IMAGE_OCCLUSION_QFMT, afmt: IMAGE_OCCLUSION_AFMT }],
+    css: IMAGE_OCCLUSION_CSS,
+  };
+}
 
 export function builtinNotetypes(now: number): Notetype[] {
   return [

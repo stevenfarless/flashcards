@@ -27,7 +27,13 @@ import {
 import { STORES, type Persistence, type StoreName } from './db';
 import { dayOf, dayStart } from './time';
 import { DEFAULT_CONFIG, LEGACY_SCHED_VERSIONS, LOAD_BALANCE_DAYS, nextStates, SCHED_VERSIONS, type LoadBalancerSnapshot, type Outcome, type SchedContext, elapsedDays, dueElapsedDays, currentMemory, memoryFromRevlog } from './scheduler';
-import { blankNotetype, builtinNotetypes, isBuiltinNotetype } from './notetypes';
+import {
+  blankNotetype,
+  builtinNotetypes,
+  currentBuiltinIoTemplate,
+  hasPreviousBuiltinIoTemplate,
+  isBuiltinNotetype,
+} from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { isImageOcclusionNotetype } from './imageOcclusion';
 import { compileNoteSearch, compileSearch, type SearchEnv } from './search';
@@ -512,6 +518,17 @@ export class Collection {
   private ensureDefaultsInner() {
     const now = this.clock();
     for (const nt of builtinNotetypes(now)) if (!this.notetypes.has(nt.id)) this.put('notetypes', nt);
+    // A stored built-in Image Occlusion type that still carries the
+    // previous built-in template untouched moves to the current
+    // template (see hasPreviousBuiltinIoTemplate); a customised
+    // template is user data and stays as it is. Low-priority journal
+    // like the other defaults: every device applies the same update
+    // on load, and a server copy never has to lose to it.
+    for (const nt of this.notetypes.values()) {
+      if (hasPreviousBuiltinIoTemplate(nt)) {
+        this.put('notetypes', { ...nt, ...currentBuiltinIoTemplate(), mod: now });
+      }
+    }
     if (!this.configs.has(DEFAULT_CONFIG_ID)) {
       this.put('configs', { ...CLONE(DEFAULT_CONFIG), id: DEFAULT_CONFIG_ID, uid: DEFAULT_CONFIG_UID, name: 'Default', mod: now });
     }

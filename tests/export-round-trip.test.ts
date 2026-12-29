@@ -591,6 +591,118 @@ describe('export round-trip: Anki-format invariants', () => {
   });
 });
 
+// The exported database layout is written by this app; what Anki's
+// importer depends on is the semantics: these tables, columns in this
+// order with these types/nullability/keys, and these indexes over
+// these columns. Pin the semantics so a future schema edit cannot
+// silently drift from the format contract.
+describe('export schema semantics', () => {
+  it('exported tables, columns, and indexes match the schema-11 contract', async () => {
+    const { col } = await seedSource();
+    const res = await exportColpkg(col);
+    const { db } = await openExportedDb(res.bytes);
+    try {
+      const tables = rows<{ name: string }>(
+        db,
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      ).map((r) => r.name);
+      expect(tables).toEqual(['cards', 'col', 'graves', 'notes', 'revlog']);
+
+      const columns = (table: string) =>
+        rows<{ name: string; type: string; notnull: number; pk: number }>(db, `PRAGMA table_info(${table})`).map(
+          (c) => [c.name, c.type.toLowerCase(), c.notnull, c.pk],
+        );
+      const int = (name: string) => [name, 'integer', 0, 0];
+      const text = (name: string) => [name, 'text', 0, 0];
+      expect(columns('notes')).toEqual([
+        ['id', 'integer', 0, 1],
+        text('guid'),
+        int('mid'),
+        int('mod'),
+        int('usn'),
+        text('tags'),
+        text('flds'),
+        int('sfld'),
+        int('csum'),
+        int('flags'),
+        text('data'),
+      ]);
+      expect(columns('cards')).toEqual([
+        ['id', 'integer', 0, 1],
+        int('nid'),
+        int('did'),
+        int('ord'),
+        int('mod'),
+        int('usn'),
+        int('type'),
+        int('queue'),
+        int('due'),
+        int('ivl'),
+        int('factor'),
+        int('reps'),
+        int('lapses'),
+        int('left'),
+        int('odue'),
+        int('odid'),
+        int('flags'),
+        text('data'),
+      ]);
+      expect(columns('revlog')).toEqual([
+        ['id', 'integer', 0, 1],
+        int('cid'),
+        int('usn'),
+        int('ease'),
+        int('ivl'),
+        int('lastIvl'),
+        int('factor'),
+        int('time'),
+        int('type'),
+      ]);
+      expect(columns('graves')).toEqual([int('usn'), int('oid'), int('type')]);
+      expect(columns('col')).toEqual([
+        ['id', 'integer', 0, 1],
+        ['crt', 'integer', 1, 0],
+        ['mod', 'integer', 1, 0],
+        ['scm', 'integer', 1, 0],
+        ['ver', 'integer', 1, 0],
+        ['dty', 'integer', 1, 0],
+        ['usn', 'integer', 1, 0],
+        ['ls', 'integer', 1, 0],
+        ['conf', 'text', 1, 0],
+        ['models', 'text', 1, 0],
+        ['decks', 'text', 1, 0],
+        ['dconf', 'text', 1, 0],
+        ['tags', 'text', 1, 0],
+      ]);
+
+      const indexes = rows<{ name: string; tbl_name: string }>(
+        db,
+        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' ORDER BY name",
+      );
+      expect(indexes.map((i) => [i.name, i.tbl_name])).toEqual([
+        ['ix_cards_nid', 'cards'],
+        ['ix_cards_sched', 'cards'],
+        ['ix_cards_usn', 'cards'],
+        ['ix_notes_csum', 'notes'],
+        ['ix_notes_usn', 'notes'],
+        ['ix_revlog_cid', 'revlog'],
+        ['ix_revlog_usn', 'revlog'],
+      ]);
+      const indexColumns = (index: string) =>
+        rows<{ name: string }>(db, `PRAGMA index_info(${index})`).map((c) => c.name);
+      expect(indexColumns('ix_cards_sched')).toEqual(['did', 'queue', 'due']);
+      expect(indexColumns('ix_notes_csum')).toEqual(['csum']);
+      expect(indexColumns('ix_cards_nid')).toEqual(['nid']);
+      expect(indexColumns('ix_revlog_cid')).toEqual(['cid']);
+      expect(indexColumns('ix_notes_usn')).toEqual(['usn']);
+      expect(indexColumns('ix_cards_usn')).toEqual(['usn']);
+      expect(indexColumns('ix_revlog_usn')).toEqual(['usn']);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('export round-trip: apkg vs colpkg agreement', () => {
   it('the shared deck is identical between the two packages', async () => {
     const { col } = await seedSource();

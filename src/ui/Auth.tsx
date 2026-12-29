@@ -8,12 +8,15 @@
  * no password field. The confirmation wording is neutral — it reads the
  * same whether or not an account exists for the address — and the copy
  * points Google sign-in users back to the Google button, since they have
- * no password to reset.
+ * no password to reset. Switching between sign-in, create-account, and
+ * reset modes moves focus to the email field, since the button that
+ * triggered the switch can unmount and would otherwise drop focus to
+ * the body (#288).
  *
  * A successful sign-in hands off to the account session, which opens that
  * account's collection; this screen never touches decks itself.
  */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { session } from './session';
 import { useSession } from './state';
 import { isValidEmail, passwordError } from '../core/accounts';
@@ -31,6 +34,7 @@ export function AuthScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [known, setKnown] = useState<{ uid: string; email: string | null }[]>([]);
+  const emailRef = useRef<HTMLInputElement>(null);
 
   // Refetch whenever the session snapshot changes, not only on mount:
   // account deletion shows this screen (via the auth-state listener)
@@ -46,6 +50,14 @@ export function AuthScreen() {
     setMode(next);
     setError(null);
     setNotice(null);
+    // The button that triggered the switch can unmount in the new
+    // mode ("Forgot password?", "Back to sign in"), which would drop
+    // keyboard/screen-reader focus to the body with no announcement of
+    // the new mode (#288). The email field is the first field in every
+    // mode and stays mounted across the switch, so move focus there;
+    // the NavBar title is transparent until scroll on a scrollable
+    // page, so the heading would be an invisible focus target.
+    emailRef.current?.focus();
   }
 
   async function submit(e: Event) {
@@ -123,6 +135,7 @@ export function AuthScreen() {
           <label class="field">
             <span>Email</span>
             <input
+              ref={emailRef}
               type="email"
               autoComplete="email"
               value={email}

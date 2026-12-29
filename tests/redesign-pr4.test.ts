@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
 import { Collection, DEFAULT_CONFIG_ID, DEFAULT_SETTINGS } from '../src/core/collection';
 import { MemoryPersistence } from '../src/core/db';
-import { NT_BASIC } from '../src/core/notetypes';
+import { NT_BASIC, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { col } from '../src/ui/state';
 import { Browse, resetBrowseSessionSearch } from '../src/ui/Browse';
 import { Stats } from '../src/ui/Stats';
@@ -153,6 +153,58 @@ describe('Browse structure (#115)', () => {
     (chips.find((c) => c.textContent === 'All') as HTMLButtonElement).click();
     await tick();
     expect(root.querySelectorAll('.card-row').length).toBe(3);
+  });
+
+  it('distinguishes image-occlusion rows by card position (#284)', async () => {
+    const deck = col.getOrCreateDeck('Anatomy');
+    // Three mask groups (c2 covers two shapes) plus a c0 annotation,
+    // which generates no card. Every card renders the same header and
+    // image, so without a detail line the rows are identical.
+    const masks =
+      '{{c1::image-occlusion:rect:left=.1:top=.1:width=.2:height=.1:oi=1}}<br>' +
+      '{{c2::image-occlusion:rect:left=.4:top=.1:width=.2:height=.1:oi=1}}<br>' +
+      '{{c2::image-occlusion:ellipse:left=.7:top=.6:rx=.05:ry=.03:oi=1}}<br>' +
+      '{{c3::image-occlusion:rect:left=.1:top=.8:width=.2:height=.1:oi=1}}<br>' +
+      '{{c0::image-occlusion:text:left=.05:top=.05:text=Heart:scale=.5:fs=.05:oi=1}}<br>';
+    col.addNote(
+      NT_IMAGE_OCCLUSION,
+      [masks, '<img src="heart.png">', 'Heart: name the structure', 'Aorta at the top.', ''],
+      [],
+      deck.id,
+    );
+    col.addNote(NT_BASIC, ['apple', 'back of apple'], [], deck.id);
+    render(h(Browse, null), root);
+    await tick();
+    await tick();
+    const rows = [...root.querySelectorAll('.card-row')];
+    expect(rows.length).toBe(4);
+    const fronts = rows.map((r) => r.querySelector('.front')?.textContent ?? '');
+    const backs = rows.map((r) => r.querySelector('.back')?.textContent ?? '');
+    expect(fronts.slice(0, 3).every((f) => f.includes('Heart: name the structure'))).toBe(true);
+    expect(backs.slice(0, 3)).toEqual([
+      'Card 1 of 3 · Aorta at the top.',
+      'Card 2 of 3 · 2 masks · Aorta at the top.',
+      'Card 3 of 3 · Aorta at the top.',
+    ]);
+    expect(new Set(backs.slice(0, 3)).size).toBe(3);
+    // Other note types keep their plain front/back preview.
+    expect(fronts[3]).toBe('apple');
+    expect(backs[3]).toBe('back of apple');
+  });
+
+  it('names the image file on occlusion rows without Back Extra, counting past cloze gaps (#284)', async () => {
+    const deck = col.getOrCreateDeck('Anatomy');
+    // Cloze numbers with a gap (a deleted mask): positions among the
+    // surviving groups are what the row reports.
+    const masks =
+      '{{c2::image-occlusion:rect:left=.1:top=.1:width=.2:height=.1}}<br>' +
+      '{{c5::image-occlusion:rect:left=.4:top=.1:width=.2:height=.1}}<br>';
+    col.addNote(NT_IMAGE_OCCLUSION, [masks, '<img src="lung%20diagram.png">', 'Name it', '', ''], [], deck.id);
+    render(h(Browse, null), root);
+    await tick();
+    await tick();
+    const backs = [...root.querySelectorAll('.card-row .back')].map((b) => b.textContent);
+    expect(backs).toEqual(['Card 1 of 2 · lung diagram.png', 'Card 2 of 2 · lung diagram.png']);
   });
 
   it('shows the empty state when nothing matches', async () => {

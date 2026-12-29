@@ -595,6 +595,14 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
   min-height: 46px; outline: none; padding: 0; box-shadow: none !important;
 }
 .search-field input::placeholder { color: var(--label3); }
+/* The field carries its own clear button (.clear-search); suppress the
+   native WebKit cancel/decoration so two x buttons never sit side by
+   side (#270). */
+.search-field input[type='search']::-webkit-search-cancel-button,
+.search-field input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
 .search-field:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 .clear-search {
   display: inline-flex; align-items: center; justify-content: center; flex: none;

@@ -562,6 +562,9 @@ export function CardView(props: {
       button.type = 'button';
       button.className = 'tts-btn';
       button.setAttribute('aria-label', spec.lang ? `Listen (${spec.lang})` : 'Listen');
+      // Speaker path: Feather Icons volume-2 (MIT, Cole Bemis), the
+      // same literal as `speaker` in components.tsx; see
+      // THIRD_PARTY_NOTICES.md ("Icons").
       button.innerHTML =
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
       button.addEventListener('click', (e) => {

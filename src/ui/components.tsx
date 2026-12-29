@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { render } from 'preact';
 import { back, openAddCard } from './state';
 
+// Icon path data (24x24, stroke style) from Feather Icons (MIT,
+// Copyright (c) 2013-present Cole Bemis) and Lucide (ISC, Copyright
+// (c) Lucide Icons and Contributors), in several cases merged into a
+// single path or simplified to fewer coordinates. Per-icon sources
+// are listed in THIRD_PARTY_NOTICES.md ("Icons").
 const paths: Record<string, string> = {
   decks: 'M4 6h16M4 12h16M4 18h10',
   add: 'M12 5v14M5 12h14',

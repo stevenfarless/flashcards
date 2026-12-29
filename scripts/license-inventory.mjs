@@ -98,8 +98,12 @@ optimizer worker, or the generated service worker). Their notices are in
 ${shipped.map((p) => `| ${p.name} | ${p.version} | ${p.license} |`).join('\n')}
 
 The \`sql.js\` package also ships \`sql-wasm.wasm\`, which embeds SQLite
-(public domain). The \`katex\` package also ships its bundled font files
-(woff2 precached for offline math; woff/ttf fallbacks emitted only).
+(public domain) and the Emscripten runtime (MIT/NCSA). The \`katex\`
+package's code is MIT (table above), but its bundled font files
+(woff2 precached for offline math; woff/ttf fallbacks emitted only)
+are SIL OFL 1.1, and the mhchem contrib extension it ships carries
+Apache-2.0 MathJax Consortium / Martin Hensel copyright; see
+\`THIRD_PARTY_NOTICES.md\`.
 
 ## Production dependency tree, not shipped (${productionNotShipped.length} entries)
 

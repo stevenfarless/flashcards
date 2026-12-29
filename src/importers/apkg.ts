@@ -924,6 +924,16 @@ export async function importApkg(
   data: Uint8Array,
   opts: { onProgress?: (msg: string) => void; limits?: Partial<ImportLimits> } = {},
 ): Promise<ImportResult> {
+  // One atomic unit (#272): a failure anywhere — including the final
+  // save — leaves no partial deck, notes, media, or journal entries.
+  return col.importAtomically(() => importApkgInner(col, data, opts));
+}
+
+async function importApkgInner(
+  col: Collection,
+  data: Uint8Array,
+  opts: { onProgress?: (msg: string) => void; limits?: Partial<ImportLimits> },
+): Promise<ImportResult> {
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...opts.limits };
   const log = new SkipLog(lim.maxSkippedReported);
   // Non-skipped notices (a diverged note type imported as a separate type):

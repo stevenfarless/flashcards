@@ -109,7 +109,12 @@ export interface CsvOptions {
   limits?: Partial<ImportLimits>;
 }
 
-export function importCsv(col: Collection, text: string, opts: CsvOptions): ImportResult {
+export async function importCsv(col: Collection, text: string, opts: CsvOptions): Promise<ImportResult> {
+  // One atomic unit (#272): a failed save leaves no partial import.
+  return col.importAtomically(async () => importCsvInner(col, text, opts));
+}
+
+function importCsvInner(col: Collection, text: string, opts: CsvOptions): ImportResult {
   const lim: ImportLimits = { ...IMPORT_LIMITS, ...opts.limits };
   if (text.length > lim.maxTextFileBytes) {
     throw new ImportLimitError(

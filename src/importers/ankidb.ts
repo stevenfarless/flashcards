@@ -67,7 +67,12 @@ export async function importCardStore(
  * on re-import, so importing the same file again updates in place
  * instead of duplicating.
  */
-export function importRows(col: Collection, list: CardStoreRow[]): ImportResult {
+export async function importRows(col: Collection, list: CardStoreRow[]): Promise<ImportResult> {
+  // One atomic unit (#272): a failed save leaves no partial import.
+  return col.importAtomically(async () => importRowsInner(col, list));
+}
+
+function importRowsInner(col: Collection, list: CardStoreRow[]): ImportResult {
   const deckNames = [...new Set(list.map((r) => r.deck))];
   const deckIds = new Map<string, number>();
   let added = 0;

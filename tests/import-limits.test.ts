@@ -389,13 +389,13 @@ describe('csv import limits', () => {
   it('rejects over-cap text and over-cap row counts', async () => {
     const { col } = await freshCol();
     const opts = { deckId: 1, notetypeId: NT_BASIC, html: false, hasHeader: false, tagsColumn: 0, extraTags: [] };
-    expect(() => importCsv(col, 'a\tb\n'.repeat(50), { ...opts, limits: { maxTextFileBytes: 10 } })).toThrow(/import limit/);
-    expect(() => importCsv(col, 'a\tb\nc\td\n', { ...opts, limits: { maxCsvRows: 1 } })).toThrow(/2 rows/);
+    await expect(importCsv(col, 'a\tb\n'.repeat(50), { ...opts, limits: { maxTextFileBytes: 10 } })).rejects.toThrow(/import limit/);
+    await expect(importCsv(col, 'a\tb\nc\td\n', { ...opts, limits: { maxCsvRows: 1 } })).rejects.toThrow(/2 rows/);
   });
 
   it('reports rows that produce no cards and still imports the good rows', async () => {
     const { col } = await freshCol();
-    const res = importCsv(col, '{{c1::cloze}}\textra\nno cloze here\textra\n', {
+    const res = await importCsv(col, '{{c1::cloze}}\textra\nno cloze here\textra\n', {
       deckId: 1,
       notetypeId: NT_CLOZE_TEXT,
       html: false,

@@ -172,30 +172,36 @@ export async function restoreBackup(
 
   // A replacement is built away from the live collection. Its records and
   // media are committed to the live database together in replaceWith().
+  // A merge writes into the live collection, so it runs as one atomic
+  // import instead (#272): a failed save leaves no partial merge behind.
   const target = replace ? new Collection(new MemoryPersistence(false)) : col;
   if (replace) await target.load();
 
-  target.bulk('Restore', (api) => {
-    for (const n of b.notetypes) api.putNotetype(n);
-    for (const c of b.configs) api.putConfig(c);
-    for (const d of b.decks) api.putDeck(d);
-    for (const n of b.notes) api.putNote(n);
-    for (const c of b.cards) api.putCard(c);
-    for (const r of b.revlog) api.putRevlog(r);
-    for (const e of b.events ?? []) api.putEvent(e);
-  });
-  if (replace) target.saveSettings(b.settings);
+  const apply = async (): Promise<number> => {
+    target.bulk('Restore', (api) => {
+      for (const n of b.notetypes) api.putNotetype(n);
+      for (const c of b.configs) api.putConfig(c);
+      for (const d of b.decks) api.putDeck(d);
+      for (const n of b.notes) api.putNote(n);
+      for (const c of b.cards) api.putCard(c);
+      for (const r of b.revlog) api.putRevlog(r);
+      for (const e of b.events ?? []) api.putEvent(e);
+    });
+    if (replace) target.saveSettings(b.settings);
 
-  let media = 0;
-  for (const item of mediaPlan) {
-    const bin = atob(item.base64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    await target.putMedia(item.name, new Blob([bytes], { type: item.mime }));
-    media++;
-  }
+    let count = 0;
+    for (const item of mediaPlan) {
+      const bin = atob(item.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      await target.putMedia(item.name, new Blob([bytes], { type: item.mime }));
+      count++;
+    }
 
-  await target.flush();
+    await target.flush();
+    return count;
+  };
+  const media = replace ? await apply() : await col.importAtomically(apply);
   if (replace) await col.replaceWith(target);
 
   return {

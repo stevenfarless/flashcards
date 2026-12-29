@@ -341,6 +341,16 @@ export class Collection {
   private dels = new Map<StoreName, Set<IDBValidKey>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> = Promise.resolve();
+  /**
+   * Depth of importAtomically() calls in progress (#272). While an import
+   * runs, scheduled and external flushes are held and listener emits are
+   * deferred, so no partial import can persist, sync, or render before
+   * the import commits as one write — or rolls back entirely.
+   */
+  private importDepth = 0;
+  /** True only for importAtomically's own commit flush. */
+  private importCommitting = false;
+  private emitDeferred = false;
   /** Last flush failure, if any; cleared by the next successful flush. The UI reads this to explain a failed save. */
   lastFlushError: Error | null = null;
   private flushErrorListeners = new Set<(err: Error) => void>();
@@ -584,8 +594,20 @@ export class Collection {
     return this.applyingRemote;
   }
 
+  /** True while an atomic import is in progress (#272); sync must not run. */
+  get isImporting(): boolean {
+    return this.importDepth > 0;
+  }
+
   emit() {
     this.version++;
+    // During an import, listeners (the UI, the sync push scheduler) hear
+    // about the change once, after commit or rollback — never mid-import,
+    // when the collection holds a partial deck (#272).
+    if (this.importDepth > 0) {
+      this.emitDeferred = true;
+      return;
+    }
     for (const l of this.listeners) l();
   }
 
@@ -991,6 +1013,10 @@ export class Collection {
   }
 
   private scheduleFlush() {
+    // Held during an import (#272): the import's commit flush writes
+    // everything in one transaction, so a timer flush mid-import can
+    // never persist a partial deck.
+    if (this.importDepth > 0) return;
     if (this.flushTimer) return;
     // A failure here is already recorded (lastFlushError) and reported to
     // onFlushError listeners; swallow the rejection so the timer path never
@@ -1017,6 +1043,17 @@ export class Collection {
    * propagates to this call's awaiter so the UI can explain it.
    */
   async flush(): Promise<void> {
+    if (this.importDepth > 0 && !this.importCommitting) {
+      // Held during an import (#272), including the page-hide flush and
+      // the importers' own end-of-import flush: only importAtomically's
+      // commit flush writes, once, so a failure cannot leave a partial
+      // import persisted. Queued writes (the import's and any unsaved
+      // work from before it) are written by that commit, or restored to
+      // the queue by the rollback.
+      if (this.flushTimer) clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+      return;
+    }
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     if (this.journalDirty) {
@@ -1037,7 +1074,11 @@ export class Collection {
         const err = e instanceof Error ? e : new Error(String(e));
         this.requeue(puts, dels);
         this.lastFlushError = err;
-        this.notifyFlushError(err);
+        // During an import the caller reports the failure itself, with
+        // the rollback outcome; the generic "changes are kept and will
+        // be retried" toast would be wrong for a rolled-back import and
+        // would double-report (#272).
+        if (this.importDepth === 0) this.notifyFlushError(err);
         throw err;
       }
     };
@@ -4916,6 +4957,124 @@ export class Collection {
       return result;
     } finally {
       this.journalAt = undefined;
+    }
+  }
+
+  /**
+   * Runs an import as one atomic unit (#272). Importers mutate the live
+   * collection across many steps — decks created before the bulk write,
+   * notes/cards inside it, media queued one file at a time — and only
+   * flush at the end, so a save failure (the reported case: the browser
+   * aborted the IndexedDB transaction) used to leave the partial deck,
+   * its journal entries, and the re-queued writes behind until reload,
+   * and a later flush could persist the failed import silently.
+   *
+   * Here the pre-import state is snapshotted, flushes and emits are held
+   * for the duration (so nothing persists, syncs, or renders mid-import),
+   * and the whole import commits in the single flush at the end — one
+   * IndexedDB transaction across every store it touched. Any failure,
+   * in the importer or in that commit, restores the snapshot exactly,
+   * including unsaved work queued before the import started, which is
+   * then scheduled to flush as it would have without the import.
+   *
+   * The snapshot is shallow: importers replace records rather than
+   * mutating stored ones in place, so copying the maps is enough.
+   * Concurrent edits made by hand during a long import are not
+   * protected — the import screen is busy for the duration, and a
+   * rollback restores the pre-import queue over theirs.
+   */
+  async importAtomically<T>(fn: () => Promise<T>): Promise<T> {
+    // Nested (or inside a transaction): the outer unit owns atomicity.
+    if (this.importDepth > 0 || this.op) return fn();
+    this.importDepth++;
+    try {
+      // Let a flush already in flight settle first, so its batch is
+      // either persisted or re-queued before the snapshot is taken and
+      // the rollback can never discard it. Its failure is not reported
+      // here: the commit flush retries those writes, and a rollback
+      // re-schedules them, when a failure notifies as usual.
+      await this.flushing.catch(() => {});
+      const snapshot = {
+        cards: new Map(this.cards),
+        notes: new Map(this.notes),
+        notetypes: new Map(this.notetypes),
+        decks: new Map(this.decks),
+        configs: new Map(this.configs),
+        revlog: new Map(this.revlog),
+        events: new Map(this.events),
+        settings: this.settings,
+        mediaNames: new Set(this.mediaNames),
+        syncJournal: new Map(this.syncJournal),
+        journalDirty: this.journalDirty,
+        noteBases: new Map(this.noteBases),
+        deletedUids: new Map(this.deletedUids),
+        firestoreSyncState: this.firestoreSyncState,
+        syncConflicts: this.syncConflicts,
+        schedVersionBlockedCards: new Set(this.schedVersionBlockedCards),
+        answeredIntents: new Map(this.answeredIntents),
+        pendingDeckDeletes: new Map(this.pendingDeckDeletes),
+        undoStack: [...this.undoStack],
+        lastId: this.lastId,
+        deviceId: this.deviceId,
+        deviceSequence: this.deviceSequence,
+        lamport: this.lamport,
+        lastFlushError: this.lastFlushError,
+        puts: new Map(
+          [...this.puts].map(([store, values]) => [
+            store,
+            new Map([...values].map(([key, value]) => [key, CLONE(value)])),
+          ]),
+        ),
+        dels: new Map([...this.dels].map(([store, keys]) => [store, new Set(keys)])),
+      };
+      try {
+        const result = await fn();
+        this.importCommitting = true;
+        try {
+          await this.flush();
+        } finally {
+          this.importCommitting = false;
+        }
+        return result;
+      } catch (error) {
+        this.cards = snapshot.cards;
+        this.notes = snapshot.notes;
+        this.notetypes = snapshot.notetypes;
+        this.decks = snapshot.decks;
+        this.configs = snapshot.configs;
+        this.revlog = snapshot.revlog;
+        this.events = snapshot.events;
+        this.settings = snapshot.settings;
+        this.mediaNames = snapshot.mediaNames;
+        this.syncJournal = snapshot.syncJournal;
+        this.journalDirty = snapshot.journalDirty;
+        this.noteBases = snapshot.noteBases;
+        this.deletedUids = snapshot.deletedUids;
+        this.firestoreSyncState = snapshot.firestoreSyncState;
+        this.syncConflicts = snapshot.syncConflicts;
+        this.schedVersionBlockedCards = snapshot.schedVersionBlockedCards;
+        this.answeredIntents = snapshot.answeredIntents;
+        this.pendingDeckDeletes = snapshot.pendingDeckDeletes;
+        this.undoStack = snapshot.undoStack;
+        this.lastId = snapshot.lastId;
+        this.deviceId = snapshot.deviceId;
+        this.deviceSequence = snapshot.deviceSequence;
+        this.lamport = snapshot.lamport;
+        this.lastFlushError = snapshot.lastFlushError;
+        this.puts = snapshot.puts;
+        this.dels = snapshot.dels;
+        this.queueGeneration++;
+        this.reindex();
+        throw error;
+      }
+    } finally {
+      this.importDepth--;
+      // Unsaved work from before a failed import still needs its flush.
+      if (this.puts.size || this.dels.size || this.journalDirty) this.scheduleFlush();
+      if (this.emitDeferred) {
+        this.emitDeferred = false;
+        this.emit();
+      }
     }
   }
 

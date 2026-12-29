@@ -317,6 +317,11 @@ export class FirestoreSyncClient implements SyncClientLike {
   /** Runs a sync; concurrent calls coalesce into one follow-up run. */
   sync(): Promise<void> {
     if (this.stopped) return Promise.resolve();
+    // Never sync mid-import (#272): the journal holds a partial deck
+    // until the import commits, and a pull applying over it would be
+    // clobbered by a rollback. The emit after commit or rollback
+    // schedules the next push, and the interval rescues the pull.
+    if (this.col.isImporting) return Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;

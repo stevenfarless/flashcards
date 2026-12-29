@@ -137,10 +137,36 @@ describe('Decks screen CSS', () => {
     expect(css).toContain('.deck-progress { display: block; height: 6px;');
     expect(css).toContain('.deck-study {');
     expect(css).toContain('min-height: 44px; border-radius: 13px; background: var(--accent-tint);');
-    expect(css).toContain('.deck-row .chev, .deck-row .due-pill, .deck-row .twisty { display: none; }');
+    expect(css).toContain('.deck-row .due-pill, .deck-row .twisty { display: none; }');
     expect(css).toContain('.summary { grid-template-columns: 1fr auto;');
     expect(css).toContain('.large-head { display: none; }');
     expect(css).toContain('.detail-wrap { max-width: 760px; margin: 0 auto; }');
+  });
+
+  it('gives deck names two lines and the reclaimed row width before ellipsizing (#283)', () => {
+    // At 390px the tile, due pill and chevron left a one-line name so
+    // little width that even short names ellipsized and sibling decks
+    // differing only past the cut looked identical. The name now wraps
+    // to two lines, and the row chrome gives width back: tighter gaps
+    // and right padding, a smaller pill, and no trailing chevron.
+    const name = css.match(/^\.deck-name \{[^}]*\}/m)?.[0] ?? '';
+    expect(name).toContain('-webkit-line-clamp: 2');
+    expect(name).toContain('line-clamp: 2');
+    expect(name).not.toContain('white-space: nowrap');
+    expect(css).toContain('.deck-meta { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }');
+    const row = css.match(/^\.deck-row \{[^}]*\}/m)?.[0] ?? '';
+    expect(row).toContain('gap: 10px');
+    expect(row).toContain('padding: 12px 12px 12px 16px');
+    expect(css).toContain('border-radius: 999px; padding: 4px 8px;');
+    expect(decks).not.toContain('class="chev"');
+    expect(css).not.toContain('.deck-row .chev');
+    // The separator still starts at the name: 16 padding + 44 tile + 10
+    // gap, plus 28 twisty + 10 gap on a parent row.
+    expect(decks).toContain('const sep = 70 + depth * 18 + (hasKids ? 38 : 0);');
+    // Desktop cards keep the full, unclamped name they had before.
+    expect(css).toContain(
+      '.deck-row .deck-name { font-size: 18.5px; display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }',
+    );
   });
 
   it('pushes the detail screen in from the right', () => {
@@ -216,6 +242,20 @@ describe('Decks screen (rendered)', () => {
     const french = rowNamed('French')!;
     expect(french.querySelector('.deck-sub')?.textContent).toContain('2 new');
     expect(french.querySelector('.due-pill')?.textContent).toBe('2 due');
+  });
+
+  it('keeps long sibling deck names whole in the row and its label (#283)', async () => {
+    seedDeck('Anatomy: upper limb and thorax', 1);
+    seedDeck('Anatomy: upper limb and abdomen', 1);
+    seedDeck('Step 1 style (renal, IBD, thyroid)', 1);
+    render(h(DeckList, {}), root);
+    await tick();
+    for (const name of ['Anatomy: upper limb and thorax', 'Anatomy: upper limb and abdomen', 'Step 1 style (renal, IBD, thyroid)']) {
+      const row = rowNamed(name)!;
+      expect(row).toBeDefined();
+      expect(row.getAttribute('aria-label')).toBe(`${name}, 1 due`);
+      expect(row.querySelector('.due-pill')?.textContent).toBe('1 due');
+    }
   });
 
   it('lists an empty deck with "No cards yet" and an "Add cards" pill (#114)', async () => {

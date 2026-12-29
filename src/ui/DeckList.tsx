@@ -59,7 +59,7 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
         const progress = due === 0 && studyDue > 0 ? 0 : deckProgress(n.deck.id, due);
         // Separator lines up with the start of the deck name: row padding +
         // tile + gap, plus the twisty and the nesting indent when present.
-        const sep = 74 + depth * 18 + (hasKids ? 42 : 0);
+        const sep = 70 + depth * 18 + (hasKids ? 38 : 0);
         return (
           <>
             <div
@@ -108,9 +108,9 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
               ) : (
                 <span class={`due-pill${due === 0 ? ' zero' : ''}`}>{due} due</span>
               )}
-              <span class="chev">
-                <Icon name="chevron" />
-              </span>
+              {/* No trailing chevron (#283): its width came straight out
+                  of the deck name, which truncated first. The pill and
+                  the row's own tap target carry the affordance. */}
               <span class="deck-progress">
                 <i style={`width:${progress}%;background:${deckColor(n.deck)}`} />
               </span>

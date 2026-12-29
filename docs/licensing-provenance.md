@@ -28,10 +28,14 @@ under the root [LICENSE](../LICENSE).
 The comparison uses Git tree blob identifiers, which identify exact file contents.
 
 - **This repository:** `stevenfarless/flashcards`, branch `main` at
-  `273155a` with the #38 Cloudflare-sync retirement applied, compared
-  2026-12-28. (The previous comparison was against tree
-  `f4a33795d81ef51130c52cdc7bbe3c38fdfcb177`; the upstream reference is
-  unchanged.) The retirement removed the retained upstream files
+  `9663d52` (180 tracked files) plus the two license texts added with
+  this refresh, `licenses/OFL-1.1.txt` and `licenses/PSF-2.0.txt`,
+  for the 182-file snapshot counted below; compared 2026-12-29. (The
+  previous comparison was against `273155a` with the #38
+  Cloudflare-sync retirement applied; the
+  upstream reference is unchanged, and the exact-match files below are
+  unchanged since that comparison.) The retirement removed the
+  retained upstream files
   `worker/access.ts`, `worker/index.ts`, `worker/syncStore.ts`,
   `worker/tsconfig.json`, `wrangler.jsonc`, `schema.sql`,
   `src/sync/protocol.ts`, and `tests/sync.test.ts`, so they no longer
@@ -41,13 +45,13 @@ The comparison uses Git tree blob identifiers, which identify exact file content
 - The upstream reference is the snapshot immediately after the upstream project added cross-subdeck review ordering. It is used as a reproducible comparison point, not as a claim that no earlier or later upstream material exists.
 - The comparison covers tracked regular files in the two Git trees. It does not classify untracked local files, generated build output, dependency package contents, or code copied from sources other than this upstream repository.
 
-At the compared snapshots, this repository contains **177 tracked files** and the upstream reference contains **70**. The path-and-blob comparison produces:
+At the compared snapshots, this repository contains **182 tracked files** and the upstream reference contains **70**. The path-and-blob comparison produces:
 
 | Classification | Files | Meaning |
 |---|---:|---|
 | Exact same path and content | 6 | The current file is byte-for-byte identical to the upstream reference file. |
 | Same path, different content | 54 | The path existed upstream, but the current file has changed. Its retained upstream portions and later additions require line-level review. |
-| No same-path upstream file | 117 | No file at that path exists in the upstream reference. This alone does not prove that every line was independently written. |
+| No same-path upstream file | 122 | No file at that path exists in the upstream reference. This alone does not prove that every line was independently written. |
 | Exact content moved to a new path | 1 | A file has the same blob as an upstream file but a different path. This is also counted under “No same-path upstream file.” |
 
 ## Exact upstream matches
@@ -131,7 +135,7 @@ The following paths existed in the upstream reference but have different content
 
 These files have upstream lineage. The current versions may contain retained MIT-licensed material, GPL-licensed project changes, or both. A path-level hash comparison cannot establish the exact line-by-line boundary. Do not interpret the whole current file as newly written GPL-only code merely because its blob differs from upstream.
 
-The existing FSRS audit in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) provides a more detailed function-level analysis for `src/core/fsrs.ts` and identifies 142 of its current 211 lines as retained MIT-licensed code. That specific analysis should be maintained when the file changes.
+The existing FSRS audit in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) provides a more detailed function-level analysis for `src/core/fsrs.ts` and identifies 142 of its current 212 lines as retained MIT-licensed code. That specific analysis should be maintained when the file changes.
 
 ## Files with no same-path upstream counterpart
 
@@ -145,6 +149,7 @@ The following current paths do not exist at the same path in the pinned upstream
 - `src/core/event-order.ts`
 - `src/core/imageOcclusion.ts`
 - `src/core/noteMerge.ts`
+- `src/core/pendingDeletion.ts`
 - `src/core/replay.ts`
 - `src/core/simulator.ts`
 - `src/core/storage.ts`
@@ -196,10 +201,12 @@ The following current paths do not exist at the same path in the pinned upstream
 - `tests/image-occlusion-ui.test.ts`
 - `tests/image-occlusion.test.ts`
 - `tests/import-limits.test.ts`
+- `tests/io-template-migration.test.ts`
 - `tests/load-balancer.test.ts`
 - `tests/math.test.ts`
 - `tests/notetypes.test.ts`
 - `tests/number-row.test.ts`
+- `tests/pending-deletion-ui.test.ts`
 - `tests/pwa.test.ts`
 - `tests/queue-order.test.ts`
 - `tests/quota-banner.test.ts`
@@ -263,6 +270,8 @@ The following current paths do not exist at the same path in the pinned upstream
 - `licenses/BSD-3-Clause.txt`
 - `licenses/ISC.txt`
 - `licenses/MIT.txt`
+- `licenses/OFL-1.1.txt`
+- `licenses/PSF-2.0.txt`
 - `scripts/check-licenses.mjs`
 - `scripts/license-inventory.mjs`
 

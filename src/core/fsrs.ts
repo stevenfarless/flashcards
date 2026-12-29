@@ -1,8 +1,9 @@
 /**
  * FSRS-6 TypeScript port retained from the original MIT-licensed upstream.
  * The model adapts FSRS implementation code from ts-fsrs v5.4.2 (MIT) and
- * fsrs-rs v6.6.2 (BSD-3-Clause). memoryFromSm2 follows fsrs-rs v6.6.2's
- * memory_state_from_sm2 implementation. See THIRD_PARTY_NOTICES.md.
+ * fsrs-rs v6.6.2 (BSD-3-Clause); the 17-weight migration also follows
+ * go-fsrs (MIT; test fixture only). memoryFromSm2 follows fsrs-rs
+ * v6.6.2's memory_state_from_sm2. See THIRD_PARTY_NOTICES.md.
  *
  * Pure functions of the weight vector allow the optimizer to evaluate arbitrary parameters.
  */

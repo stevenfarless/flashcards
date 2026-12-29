@@ -41,6 +41,8 @@ for (const required of [
   'dist/licenses/Apache-2.0.txt',
   'dist/licenses/BSD-3-Clause.txt',
   'dist/licenses/0BSD.txt',
+  'dist/licenses/OFL-1.1.txt',
+  'dist/licenses/PSF-2.0.txt',
 ]) {
   if (!existsSync(required)) {
     console.error(`Refusing to ship without ${required}.`);

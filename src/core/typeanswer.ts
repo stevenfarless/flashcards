@@ -10,6 +10,15 @@ import { escapeHtml, stripHtml } from './template';
  * match collapses to the expected text alone; empty input shows the
  * expected text with no highlighting. The comparison never grades the
  * card; the user still picks Again/Hard/Good/Easy.
+ *
+ * The SequenceMatcher below is a close TypeScript port of CPython's
+ * `difflib` module (Python Software Foundation License Version 2;
+ * Copyright © 2001 Python Software Foundation; All Rights Reserved),
+ * adapted to character arrays with Anki's token alignment on top.
+ * Changes from difflib: `find_longest_match`/`get_opcodes` are
+ * reimplemented as `longestMatch`/`opcodes` without the junk heuristic
+ * or autojunk, and matching blocks are rendered as typeGood/typeBad/
+ * typeMissed spans. See THIRD_PARTY_NOTICES.md and licenses/PSF-2.0.txt.
  */
 
 /** Expected field HTML to the plain text Anki compares against. */

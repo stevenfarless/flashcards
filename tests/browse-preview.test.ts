@@ -8,7 +8,7 @@ import { DEFAULT_DECK_ID } from '../src/core/collection';
 import { NT_BASIC, NT_CLOZE } from '../src/core/notetypes';
 import { previewText } from '../src/core/template';
 import { col } from '../src/ui/state';
-import { Browse } from '../src/ui/Browse';
+import { Browse, resetBrowseSessionSearch } from '../src/ui/Browse';
 import { DeckDetail } from '../src/ui/DeckDetail';
 
 // #268: Browse previews showed raw [sound:file.mp3] markup. Preview
@@ -25,6 +25,7 @@ beforeEach(async () => {
   await col.wipe();
   location.hash = '#/';
   localStorage.clear();
+  resetBrowseSessionSearch();
   root = document.createElement('div');
   document.body.appendChild(root);
 });

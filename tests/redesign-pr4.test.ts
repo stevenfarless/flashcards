@@ -10,7 +10,7 @@ import { Collection, DEFAULT_CONFIG_ID, DEFAULT_SETTINGS } from '../src/core/col
 import { MemoryPersistence } from '../src/core/db';
 import { NT_BASIC } from '../src/core/notetypes';
 import { col } from '../src/ui/state';
-import { Browse } from '../src/ui/Browse';
+import { Browse, resetBrowseSessionSearch } from '../src/ui/Browse';
 import { Stats } from '../src/ui/Stats';
 import { SettingsScreen, ShortcutsHelp } from '../src/ui/Settings';
 import { CardSheet, DeckPromptSheet } from '../src/ui/sheets';
@@ -62,6 +62,7 @@ beforeEach(async () => {
   col.clock = () => now;
   location.hash = '#/';
   localStorage.clear();
+  resetBrowseSessionSearch();
   root = document.createElement('div');
   document.body.appendChild(root);
 });
@@ -164,6 +165,49 @@ describe('Browse structure (#115)', () => {
     expect(root.querySelector('.card-row')).toBeNull();
     expect(root.querySelector('.empty-state h4')?.textContent).toBe('No cards match');
     expect(root.querySelector('.empty-state p')?.textContent).toBe('Try a shorter search, or clear the filter.');
+  });
+
+  it('ignores a search persisted by a previous session (#271)', async () => {
+    seedDeck('Words', ['apple', 'banana', 'cherry']);
+    // Older versions stored the search in localStorage; opening Browse
+    // in a new session must show the fresh all-cards view, not the
+    // stale query and its single result.
+    localStorage.setItem('browse.q', 'banana');
+    localStorage.setItem('browse.filter', 'new');
+    render(h(Browse, null), root);
+    await tick();
+    await tick();
+    expect((root.querySelector('#browse-search') as HTMLInputElement).value).toBe('');
+    expect(root.querySelector('.chip[aria-pressed="true"]')?.textContent).toBe('All');
+    expect(root.querySelectorAll('.card-row').length).toBe(3);
+    expect(root.querySelector('.browse-count')?.textContent).toBe('3 cards shown');
+    // The legacy keys are dropped so the stale search cannot resurface.
+    expect(localStorage.getItem('browse.q')).toBeNull();
+    expect(localStorage.getItem('browse.filter')).toBeNull();
+  });
+
+  it('keeps the search across tab switches within a session, without persisting it (#271)', async () => {
+    seedDeck('Words', ['apple', 'banana', 'cherry']);
+    render(h(Browse, null), root);
+    await tick();
+    await tick();
+    input(root.querySelector('#browse-search')!, 'banana');
+    await tick();
+    expect(root.querySelectorAll('.card-row').length).toBe(1);
+    // Typing must not write the search to localStorage, or it would
+    // outlive the session; sort preferences still persist.
+    expect(localStorage.getItem('browse.q')).toBeNull();
+    expect(localStorage.getItem('browse.filter')).toBeNull();
+    expect(localStorage.getItem('browse.sort')).toBe('added');
+    // Leaving Browse unmounts it; coming back in the same session
+    // restores the search instead of resetting it.
+    render(null, root);
+    render(h(Browse, null), root);
+    await tick();
+    await tick();
+    expect((root.querySelector('#browse-search') as HTMLInputElement).value).toBe('banana');
+    expect(root.querySelectorAll('.card-row').length).toBe(1);
+    expect(root.querySelector('.browse-count')?.textContent).toBe('1 card matching');
   });
 
   it('opens the Edit-card sheet from a row tap for a plain Basic note', async () => {

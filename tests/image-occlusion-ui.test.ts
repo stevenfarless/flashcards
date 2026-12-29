@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { h, render } from 'preact';
 import { builtinNotetypes, NT_IMAGE_OCCLUSION } from '../src/core/notetypes';
 import { renderCard } from '../src/core/template';
-import { CardView, OCCLUSION_ANSWER_RESERVE, occlusionMaxHeight, sanitize } from '../src/ui/CardView';
+import { CardView, OCCLUSION_ANSWER_RESERVE, occlusionAboveHeight, occlusionMaxHeight, sanitize } from '../src/ui/CardView';
 import { ImageOcclusionEditor } from '../src/ui/ImageOcclusionEditor';
 import { NoteEditor } from '../src/ui/Editor';
 import { DEFAULT_DECK_ID } from '../src/core/collection';
@@ -44,7 +44,7 @@ describe('image occlusion answer fold (#214)', () => {
     const cap = occlusionMaxHeight(959, 412, 46);
     expect(cap).toBe(268);
     expect(46 + cap + OCCLUSION_ANSWER_RESERVE).toBe(412);
-    // The reserve covers the 44px the mask toggle button with its
+    // The reserve covers the 44px mask-toggle button with its
     // margins (about 68px) and a line of Back Extra.
     expect(OCCLUSION_ANSWER_RESERVE).toBeGreaterThanOrEqual(68 + 24);
   });
@@ -66,6 +66,50 @@ describe('image occlusion answer fold (#214)', () => {
 
   it('a very short host still leaves a recognisable image', () => {
     expect(occlusionMaxHeight(400, 200, 46)).toBe(80);
+  });
+});
+
+// The built-in template puts the Header outside the stage section
+// wrapping the container; the height cap's 'above' measurement must
+// still count it (#214), or the image grows by the header's height
+// and pushes the answer controls below the fold.
+describe('occlusion above-height measurement (#214)', () => {
+  const stubHeight = (el: Element, height: number) =>
+    Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height });
+
+  it('counts the Header outside the stage section in the built-in markup', () => {
+    const rendered = renderCard(ioNt, FIELDS, 0, { tags: [], deck: '' });
+    const card = document.createElement('div');
+    card.style.paddingTop = '22px';
+    document.body.appendChild(card);
+    card.innerHTML = sanitize(rendered.question);
+    const container = card.querySelector<HTMLElement>('#image-occlusion-container')!;
+    const header = card.querySelector<HTMLElement>('.io-header')!;
+    expect(header.parentElement).toBe(card);
+    expect(container.parentElement?.className).toBe('io-stage');
+    stubHeight(header, 24);
+    header.style.marginBottom = '10px';
+    const error = card.querySelector<HTMLElement>('#io-error')!;
+    stubHeight(error, 0);
+    error.style.margin = '0';
+    // Card top padding + header height + header bottom margin; the
+    // hidden cloze div and empty error slot contribute nothing.
+    expect(occlusionAboveHeight(card, container)).toBe(22 + 24 + 10);
+    // And the cap that follows from it leaves the answer reserve.
+    const cap = occlusionMaxHeight(959, 412, occlusionAboveHeight(card, container));
+    expect(occlusionAboveHeight(card, container) + cap + OCCLUSION_ANSWER_RESERVE).toBeLessThanOrEqual(412);
+  });
+
+  it('counts a Header beside the container in imported markup', () => {
+    const card = document.createElement('div');
+    card.style.paddingTop = '22px';
+    document.body.appendChild(card);
+    card.innerHTML =
+      '<div class="imported-header">Label</div>' +
+      '<div id="image-occlusion-container"><img src="heart.png"><canvas id="image-occlusion-canvas"></canvas></div>';
+    const container = card.querySelector<HTMLElement>('#image-occlusion-container')!;
+    stubHeight(card.querySelector('.imported-header')!, 24);
+    expect(occlusionAboveHeight(card, container)).toBe(22 + 24);
   });
 });
 

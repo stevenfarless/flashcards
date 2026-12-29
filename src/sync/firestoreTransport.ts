@@ -39,7 +39,7 @@
  *   the §11 headHash transaction protocol is future work, not silent LWW
  *   by wall clock.
  */
-import { DEFAULT_CONFIG_ID, DEFAULT_DECK_ID, type Collection } from '../core/collection';
+import type { Collection } from '../core/collection';
 import { SCHEMA_VERSION, type Note, type ReviewEvent, type SyncConflict } from '../core/types';
 import type { SyncClientLike, SyncStatus } from './client';
 import {
@@ -388,6 +388,13 @@ export class FirestoreSyncClient implements SyncClientLike {
       this.quotaUntil = 0;
       this.state.lastSyncAt = this.now();
       this.saveState();
+      // The pull may have adopted a server copy of the built-in Image
+      // Occlusion type that still carries the previous built-in
+      // template: migrate it locally now, before the release push
+      // below, so what pushes is the current template. A customised
+      // server copy does not match the migration fingerprint and is
+      // pushed back unchanged.
+      this.col.migratePreviousBuiltinIoTemplate();
       // Push again before finishing (#245). A run is push-then-pull,
       // and the pull side is many sequential round trips: a record
       // created while it ran (a new deck, say) would otherwise wait
@@ -404,7 +411,7 @@ export class FirestoreSyncClient implements SyncClientLike {
         const before = this.pendingCount();
         await this.pushEvents(backend);
         if (generation !== this.generation) return;
-        await this.pushRecords(backend);
+        await this.pushRecords(backend, { releasePristine: true });
         if (generation !== this.generation) return;
         if (this.pendingCount() >= before) break;
       }
@@ -581,18 +588,29 @@ export class FirestoreSyncClient implements SyncClientLike {
    * uid stashed at deletion time; the journal entry is dropped only after
    * the batch lands, never before (§4).
    */
-  private async pushRecords(backend: FirestoreBackend): Promise<SyncAck[]> {
+  private async pushRecords(
+    backend: FirestoreBackend,
+    opts: { releasePristine?: boolean } = {},
+  ): Promise<SyncAck[]> {
     const acks: SyncAck[] = [];
     const pending = this.col
       .pendingChanges(1000)
       .filter((entry) => isRecordStore(entry.store) || entry.store === 'settings')
+      // A pristine note type (low-priority journal entry, changedAt 1:
+      // a built-in this device minted and never edited) is held out of
+      // the pre-pull push on every sync, not just the first. Pushing
+      // it first would overwrite the account's copy of that note type
+      // — including a customised built-in Image Occlusion template —
+      // before the pull could adopt it. The release push after the
+      // pull (releasePristine) pushes whatever the pull
+      // settled on, after the local template migration re-runs.
       // A pristine Default deck/config (low-priority journal entry,
       // changedAt 1) is not pushed on this device's first sync (#244):
       // the pull that follows adopts the account's existing Default
       // records — including ones minted with a random uid before the
       // deterministic builtin uids — by overwriting the local id-1 rows,
-      // and the next sync pushes the adopted rows back as upserts of the
-      // same server documents. Pushing first would mint a duplicate
+      // and the release push after the pull pushes the adopted rows
+      // back as upserts of the same server documents. Pushing first would mint a duplicate
       // Default deck/config document on every new device. Studying
       // before the first sync keeps the entry at 1: today-counter writes
       // are local-only and never journal (Collection.put). A genuinely
@@ -600,12 +618,13 @@ export class FirestoreSyncClient implements SyncClientLike {
       // immediately — local edits win, push-before-pull.
       .filter(
         (entry) =>
-          this.state.lastSyncAt > 0 ||
           entry.changedAt !== 1 ||
-          !(
-            (entry.store === 'decks' && entry.id === String(DEFAULT_DECK_ID)) ||
-            (entry.store === 'configs' && entry.id === String(DEFAULT_CONFIG_ID))
-          ),
+          // Post-pull release: everything pristine may push now.
+          opts.releasePristine ||
+          // After the first sync, pristine entries other than note
+          // types push pre-pull as before; pristine note types stay
+          // held until the release push on every sync.
+          (this.state.lastSyncAt > 0 && entry.store !== 'notetypes'),
       );
     if (!pending.length) return acks;
     const byStore = new Map<string, { key: string; changedAt: number; id: string; data: unknown | null }[]>();

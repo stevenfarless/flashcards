@@ -134,9 +134,10 @@ const IMAGE_OCCLUSION_AFMT = `${IMAGE_OCCLUSION_QFMT}
  * match and is left alone. Only the fingerprint is kept, not the
  * old text.
  */
-const PREVIOUS_IO_TEMPLATE_FINGERPRINT = 0x9e133c66;
+export const PREVIOUS_IO_TEMPLATE_FINGERPRINT = 0x9e133c66;
 
-function templateFingerprint(qfmt: string, afmt: string, css: string): number {
+/** FNV-1a fingerprint of a note type's template text and styling. */
+export function templateFingerprint(qfmt: string, afmt: string, css: string): number {
   const text = `${qfmt}\0${afmt}\0${css}`;
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -147,15 +148,20 @@ function templateFingerprint(qfmt: string, afmt: string, css: string): number {
 }
 
 /** True when a stored note type still carries the previous built-in IO template, untouched. */
-export function hasPreviousBuiltinIoTemplate(nt: Notetype): boolean {
+export function hasPreviousBuiltinIoTemplate(
+  nt: Notetype,
+  fingerprint: number = PREVIOUS_IO_TEMPLATE_FINGERPRINT,
+): boolean {
   if (nt.id !== NT_IMAGE_OCCLUSION || !isBuiltinNotetype(nt) || nt.templates.length !== 1) return false;
-  return templateFingerprint(nt.templates[0].qfmt, nt.templates[0].afmt, nt.css) === PREVIOUS_IO_TEMPLATE_FINGERPRINT;
+  return templateFingerprint(nt.templates[0].qfmt, nt.templates[0].afmt, nt.css) === fingerprint;
 }
 
 /** The current built-in IO template and styling, for updating a stored note type in place. */
-export function currentBuiltinIoTemplate(): { templates: Notetype['templates']; css: string } {
+export function currentBuiltinIoTemplate(
+  templateName = 'Image Occlusion',
+): { templates: Notetype['templates']; css: string } {
   return {
-    templates: [{ name: 'Image Occlusion', qfmt: IMAGE_OCCLUSION_QFMT, afmt: IMAGE_OCCLUSION_AFMT }],
+    templates: [{ name: templateName, qfmt: IMAGE_OCCLUSION_QFMT, afmt: IMAGE_OCCLUSION_AFMT }],
     css: IMAGE_OCCLUSION_CSS,
   };
 }

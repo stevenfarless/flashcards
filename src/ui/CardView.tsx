@@ -246,6 +246,32 @@ export function occlusionMaxHeight(viewportHeight: number, hostHeight: number | 
 }
 
 /**
+ * Height taken up above the occlusion image inside the card: the
+ * card's top padding plus every preceding sibling of the container
+ * and of each ancestor up to the card. The built-in template puts
+ * the Header outside the stage section that wraps the container, so
+ * counting only the container's own siblings would miss it and the
+ * image cap would push the answer controls below the fold (#214).
+ * Imported templates that place the Header beside the container are
+ * counted the same way. Hidden siblings (the cloze shape divs) and
+ * empty ones (the error slot) contribute nothing.
+ */
+export function occlusionAboveHeight(card: HTMLElement, container: HTMLElement): number {
+  let above = parseFloat(getComputedStyle(card).paddingTop) || 0;
+  for (let node: HTMLElement | null = container; node && node !== card; node = node.parentElement) {
+    for (let el = node.previousElementSibling; el; el = el.previousElementSibling) {
+      const siblingStyle = getComputedStyle(el);
+      if (siblingStyle.display === 'none') continue;
+      above +=
+        (el as HTMLElement).offsetHeight +
+        (parseFloat(siblingStyle.marginTop) || 0) +
+        (parseFloat(siblingStyle.marginBottom) || 0);
+    }
+  }
+  return above;
+}
+
+/**
  * Draws image-occlusion masks over the card image, as Anki's reviewer
  * does (anki.imageOcclusion.setup): active masks in the active colour,
  * inactive masks covered only in Hide All mode, the answer side's
@@ -336,18 +362,7 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
       (hostOverflow === 'auto' || hostOverflow === 'scroll') && host.clientHeight > 0
         ? host.clientHeight / zoom
         : undefined;
-    // What sits above the image: card top padding plus preceding
-    // siblings (the Header; the hidden cloze div and empty error div
-    // contribute nothing).
-    let above = parseFloat(cardStyle.paddingTop) || 0;
-    for (let el = container.previousElementSibling; el; el = el.previousElementSibling) {
-      const siblingStyle = getComputedStyle(el);
-      if (siblingStyle.display === 'none') continue;
-      above +=
-        (el as HTMLElement).offsetHeight +
-        (parseFloat(siblingStyle.marginTop) || 0) +
-        (parseFloat(siblingStyle.marginBottom) || 0);
-    }
+    const above = occlusionAboveHeight(card, container);
     const maxHeight = occlusionMaxHeight(window.innerHeight, hostHeight, above);
     const ratio = Math.min(available / img.naturalWidth, maxHeight / img.naturalHeight);
     const width = Math.floor(img.naturalWidth * ratio);

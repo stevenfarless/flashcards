@@ -158,7 +158,7 @@ work touches terms; scheduler terms first (#87).
   Occlusion/Image field pair; another stock kind (e.g. Cloze, whose
   fields are also tagged 0/1) vetoes recognition. Rendering follows Anki: active masks
   covered in the active colour, the answer side reveals them with a
-  highlight outline and a Toggle Masks button.
+  highlight outline and a Show/hide masks button.
 - **Orphan card / card reconciliation**: a cloze-kind card (cloze or
   image occlusion) whose cloze number no longer exists in the note's
   fields, e.g. after deleting a mask. Saving the note reconciles its

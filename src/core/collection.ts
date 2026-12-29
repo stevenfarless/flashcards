@@ -33,6 +33,7 @@ import {
   currentBuiltinIoTemplate,
   hasPreviousBuiltinIoTemplate,
   isBuiltinNotetype,
+  PREVIOUS_IO_TEMPLATE_FINGERPRINT,
 } from './notetypes';
 import { cardOrdinals, stripFieldReferences } from './template';
 import { isImageOcclusionNotetype } from './imageOcclusion';
@@ -400,6 +401,12 @@ export class Collection {
   private journalAt: number | undefined;
   /** Overridable clock for tests. */
   clock: () => number = () => Date.now();
+  /**
+   * Fingerprint of the previous built-in Image Occlusion template,
+   * matched by migratePreviousBuiltinIoTemplate. Overridable for
+   * tests, which cannot embed the previous template text.
+   */
+  previousIoTemplateFingerprint = PREVIOUS_IO_TEMPLATE_FINGERPRINT;
 
   constructor(private persistence: Persistence) {}
 
@@ -518,22 +525,35 @@ export class Collection {
   private ensureDefaultsInner() {
     const now = this.clock();
     for (const nt of builtinNotetypes(now)) if (!this.notetypes.has(nt.id)) this.put('notetypes', nt);
-    // A stored built-in Image Occlusion type that still carries the
-    // previous built-in template untouched moves to the current
-    // template (see hasPreviousBuiltinIoTemplate); a customised
-    // template is user data and stays as it is. Low-priority journal
-    // like the other defaults: every device applies the same update
-    // on load, and a server copy never has to lose to it.
-    for (const nt of this.notetypes.values()) {
-      if (hasPreviousBuiltinIoTemplate(nt)) {
-        this.put('notetypes', { ...nt, ...currentBuiltinIoTemplate(), mod: now });
-      }
-    }
+    this.migratePreviousBuiltinIoTemplate();
     if (!this.configs.has(DEFAULT_CONFIG_ID)) {
       this.put('configs', { ...CLONE(DEFAULT_CONFIG), id: DEFAULT_CONFIG_ID, uid: DEFAULT_CONFIG_UID, name: 'Default', mod: now });
     }
     if (!this.decks.has(DEFAULT_DECK_ID)) {
       this.put('decks', { id: DEFAULT_DECK_ID, uid: DEFAULT_DECK_UID, name: 'Default', configId: DEFAULT_CONFIG_ID, mod: now });
+    }
+  }
+
+  /**
+   * A stored built-in Image Occlusion type that still carries the
+   * previous built-in template untouched moves to the current
+   * template; a customised template is user data and stays as it is.
+   * The update is local-only: it neither journals nor bumps rev, so
+   * it can never push over another device's customised server copy
+   * before this device pulls it. Sync re-runs this after the pull
+   * (FirestoreSyncClient), so a server copy that still holds the
+   * previous template is adopted, migrated locally, and only then
+   * released to push; a customised server copy is adopted and does
+   * not match, so it survives. The card template's name is kept: a
+   * renamed template with untouched text keeps its rename.
+   */
+  migratePreviousBuiltinIoTemplate() {
+    for (const nt of this.notetypes.values()) {
+      if (!hasPreviousBuiltinIoTemplate(nt, this.previousIoTemplateFingerprint)) continue;
+      const migrated = { ...nt, ...currentBuiltinIoTemplate(nt.templates[0].name) };
+      this.record('notetypes', nt.id);
+      this.notetypes.set(nt.id, migrated);
+      this.queuePut('notetypes', nt.id, migrated);
     }
   }
 

@@ -323,6 +323,27 @@ export class AccountSession {
     return user;
   }
 
+  /**
+   * Requests a password-reset email for an address (#276). Resolves
+   * both when Firebase accepts the request and when it reports that no
+   * account exists for the address (auth/user-not-found, returned only
+   * when the project's email-enumeration protection is off): the caller
+   * shows one neutral confirmation either way, so the flow never
+   * reveals whether an account exists. Every other failure — network,
+   * rate limiting, a malformed address Firebase rejects — propagates
+   * so the caller can say the email was not sent. Signed-out state is
+   * untouched; following the emailed link and choosing a new password
+   * happens on Firebase's hosted page, then the user signs in here.
+   */
+  async requestPasswordReset(email: string): Promise<void> {
+    try {
+      await this.requireProvider().sendPasswordReset(email.trim());
+    } catch (e) {
+      if ((e as { code?: string })?.code === 'auth/user-not-found') return;
+      throw e;
+    }
+  }
+
   /** Starts the Google redirect flow; the page navigates away on success. */
   async signInWithGoogle(): Promise<void> {
     await this.requireProvider().signInWithGoogle();

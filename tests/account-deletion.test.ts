@@ -310,6 +310,7 @@ class FakeAuthProvider implements AuthProvider {
   async signInWithGoogle() {
     throw new Error('Google sign-in is not available in tests');
   }
+  async sendPasswordReset() {}
   async signOut() {
     this.current = null;
     this.emit();

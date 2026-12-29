@@ -3,6 +3,13 @@
  * no account is signed in. Email/password and Google (redirect flow) are
  * offered, plus "Continue without an account" for local-only mode.
  *
+ * "Forgot password?" (#276) switches the same screen to a reset mode:
+ * the email field (prefilled with whatever was typed) and a send button,
+ * no password field. The confirmation wording is neutral — it reads the
+ * same whether or not an account exists for the address — and the copy
+ * points Google sign-in users back to the Google button, since they have
+ * no password to reset.
+ *
  * A successful sign-in hands off to the account session, which opens that
  * account's collection; this screen never touches decks itself.
  */
@@ -13,12 +20,15 @@ import { isValidEmail, passwordError } from '../core/accounts';
 import { friendlyAuthError } from '../core/auth';
 import { NavBar } from './components';
 
+type AuthMode = 'signin' | 'signup' | 'reset';
+
 export function AuthScreen() {
   const snap = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<AuthMode>('signin');
   const [error, setError] = useState<string | null>(snap.authError);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [known, setKnown] = useState<{ uid: string; email: string | null }[]>([]);
 
@@ -32,10 +42,37 @@ export function AuthScreen() {
     void session.getKnownAccounts().then(setKnown);
   }, [snap]);
 
+  function switchMode(next: AuthMode) {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+  }
+
   async function submit(e: Event) {
     e.preventDefault();
     if (!isValidEmail(email)) {
       setError('Enter a valid email address.');
+      setNotice(null);
+      return;
+    }
+    if (mode === 'reset') {
+      setBusy(true);
+      setError(null);
+      setNotice(null);
+      try {
+        await session.requestPasswordReset(email);
+        // Neutral on purpose (#276): the session resolves the same way
+        // for an unknown address, so this wording must not claim an
+        // account exists or that an email definitely arrived.
+        setNotice(
+          `If an account exists for ${email.trim()}, a password reset email is on its way. ` +
+            'Check your inbox, and your spam folder if it does not arrive in a few minutes.',
+        );
+      } catch (err) {
+        setError(friendlyAuthError(err));
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     const pwErr = passwordError(password);
@@ -70,11 +107,14 @@ export function AuthScreen() {
   const knownWithEmail = known.filter((a) => a.email);
   return (
     <div class="screen">
-      <NavBar title="Sign in" add={false} />
+      <NavBar title={mode === 'reset' ? 'Reset password' : 'Sign in'} add={false} />
       <div class="content">
         <p class="muted" style="font-size:15px;line-height:1.5">
-          Sign in to keep your collection under your account. Your decks stay on this device until sync
-          arrives; signing in just separates them per account.
+          {mode === 'reset'
+            ? 'Enter the email address for your account and we will send a link to choose a new password. ' +
+              'If you usually sign in with Google, you do not need a password — go back and use Continue with Google.'
+            : 'Sign in to keep your collection under your account. Your decks stay on this device until sync ' +
+              'arrives; signing in just separates them per account.'}
         </p>
         <form
           onSubmit={submit}
@@ -90,41 +130,76 @@ export function AuthScreen() {
               onInput={(e) => {
                 setEmail((e.target as HTMLInputElement).value);
                 setError(null);
+                setNotice(null);
               }}
             />
           </label>
-          <label class="field">
-            <span>Password</span>
-            <input
-              type="password"
-              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-              value={password}
+          {mode !== 'reset' && (
+            <label class="field">
+              <span>Password</span>
+              <input
+                type="password"
+                autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                value={password}
+                disabled={busy}
+                onInput={(e) => {
+                  setPassword((e.target as HTMLInputElement).value);
+                  setError(null);
+                }}
+              />
+            </label>
+          )}
+          {mode === 'signin' && (
+            <button
+              type="button"
+              class="text-btn"
+              style="align-self:flex-end;min-height:44px"
               disabled={busy}
-              onInput={(e) => {
-                setPassword((e.target as HTMLInputElement).value);
-                setError(null);
-              }}
-            />
-          </label>
+              onClick={() => switchMode('reset')}
+            >
+              Forgot password?
+            </button>
+          )}
           {error && (
             <p role="alert" style="color:var(--danger);font-size:14px;margin:0">
               {error}
             </p>
           )}
+          {notice && (
+            <p role="status" style="font-size:14px;line-height:1.5;margin:0">
+              {notice}
+            </p>
+          )}
           <button type="submit" class="btn primary block" disabled={busy}>
-            {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
+            {busy
+              ? 'Please wait…'
+              : mode === 'reset'
+                ? notice
+                  ? 'Send again'
+                  : 'Send reset email'
+                : mode === 'signin'
+                  ? 'Sign in'
+                  : 'Create account'}
           </button>
-          <button
-            type="button"
-            class="btn block"
-            disabled={busy}
-            onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
-          >
-            {mode === 'signin' ? 'No account yet? Create one' : 'Already have an account? Sign in'}
-          </button>
-          <button type="button" class="btn block" disabled={busy} onClick={() => void google()}>
-            Continue with Google
-          </button>
+          {mode === 'reset' ? (
+            <button type="button" class="btn block" disabled={busy} onClick={() => switchMode('signin')}>
+              Back to sign in
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                class="btn block"
+                disabled={busy}
+                onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
+              >
+                {mode === 'signin' ? 'No account yet? Create one' : 'Already have an account? Sign in'}
+              </button>
+              <button type="button" class="btn block" disabled={busy} onClick={() => void google()}>
+                Continue with Google
+              </button>
+            </>
+          )}
         </form>
         {knownWithEmail.length > 0 && (
           <>
@@ -137,7 +212,11 @@ export function AuthScreen() {
                   type="button"
                   onClick={() => {
                     setEmail(a.email!);
-                    setMode('signin');
+                    setError(null);
+                    setNotice(null);
+                    // In reset mode the tap just fills the address to
+                    // reset; elsewhere it returns to sign-in as before.
+                    if (mode !== 'reset') setMode('signin');
                   }}
                 >
                   <div class="grow">{a.email}</div>

@@ -47,9 +47,21 @@ function buildCommit(): string {
 }
 const BUILD_COMMIT = buildCommit();
 
+// package.json is the single source of truth for the app version
+// (issue #324): it is bumped in the commit that gets tagged
+// vX.Y.Z for a release, and injected here so Settings can show the
+// exact version a user is running.
+const APP_VERSION = (
+  JSON.parse(readFileSync('package.json', 'utf8')) as { version?: unknown }
+).version;
+if (typeof APP_VERSION !== 'string' || !/^\d+\.\d+\.\d+$/.test(APP_VERSION)) {
+  throw new Error(`package.json version must be X.Y.Z, got ${String(APP_VERSION)}`);
+}
+
 export default defineConfig({
   base: isGitHubActions ? '/flashcards/' : '/',
   define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
     __BUILD_COMMIT__: JSON.stringify(BUILD_COMMIT),
     __CORRESPONDING_SOURCE_URL__: JSON.stringify(
       `https://github.com/stevenfarless/flashcards/tree/${BUILD_COMMIT}`,

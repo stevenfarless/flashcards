@@ -1,6 +1,6 @@
 {
   "name": "flashcards-pwa",
-  "version": "0.1.0",
+  "version": "0.14.6",
   "private": true,
   "description": "Open-source, mobile-first spaced-repetition PWA with Anki package compatibility. Bring your own decks.",
   "license": "GPL-3.0-only",

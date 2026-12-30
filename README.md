@@ -261,6 +261,11 @@ Signed out, the app runs entirely from IndexedDB: study, import, and review hist
 from static hosting with no backend. Sync between devices is live for signed-in accounts; see
 Sync above.
 
+Version identity: the `version` in `package.json` is the release version. It is bumped in the
+commit that gets tagged `vX.Y.Z` for a release (so builds between releases still report the
+last release version, distinguished by their build commit), injected at build time, and shown
+with the build commit in Settings under "App version". Bug reports should quote both.
+
 There is no server component to deploy besides the optional Firebase
 project: the upstream Cloudflare Worker, its D1 deck-content database, and
 its Durable Object sync store were removed in #38, and no code path

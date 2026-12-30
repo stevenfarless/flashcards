@@ -296,6 +296,10 @@ describe('Study tour integration', () => {
   it('does not autoplay card audio while the tour jumps across the front/back boundary, and resumes after the tour ends', async () => {
     const deck = col.getOrCreateDeck('Tour Audio Test');
     col.addNote(NT_BASIC, ['Front? [sound:word.mp3]', 'Back!'], [], deck.id);
+    // The recording is on this device, as after an import; without it
+    // the card shows the missing-media placeholder (#327).
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
     // jsdom has no media playback; count play() calls instead.
     const play = vi.spyOn(window.HTMLAudioElement.prototype, 'play').mockImplementation(() => Promise.resolve());
     try {

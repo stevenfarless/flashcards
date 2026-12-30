@@ -12,8 +12,11 @@ import { CardView, missingMediaPlaceholder } from '../src/ui/CardView';
 // broken image or a dead audio control.
 const tick = () => new Promise<void>((r) => setTimeout(r, 50));
 
+const roots: HTMLElement[] = [];
+
 async function renderCard(html: string): Promise<ShadowRoot> {
   const root = document.createElement('div');
+  roots.push(root);
   document.body.appendChild(root);
   render(h(CardView, { html, css: '' }), root);
   // Poll instead of a fixed delay: under full-suite parallel load the
@@ -31,6 +34,7 @@ async function renderCard(html: string): Promise<ShadowRoot> {
 
 describe('missing media placeholder (#327)', () => {
   afterEach(() => {
+    for (const root of roots.splice(0)) render(null, root);
     document.body.replaceChildren();
   });
 
@@ -38,7 +42,7 @@ describe('missing media placeholder (#327)', () => {
     const shadow = await renderCard('<div>Front</div><img src="diagram.png">');
     const note = shadow.querySelector('.missing-media');
     expect(note?.textContent).toContain('Image not on this device: diagram.png');
-    expect(note?.textContent).toContain('Images and audio do not sync');
+    expect(note?.textContent).toContain('Images, audio and fonts do not sync');
     expect(note?.textContent).toContain('export the deck');
     expect(shadow.querySelector('img')).toBeNull();
   });
@@ -54,6 +58,28 @@ describe('missing media placeholder (#327)', () => {
     const shadow = await renderCard('<img src="https://example.com/diagram.png">');
     expect(shadow.querySelector('.missing-media')).toBeNull();
     expect(shadow.querySelector('img')).not.toBeNull();
+  });
+
+  it('explains a missing video file', async () => {
+    const shadow = await renderCard('<video src="clip.mp4" controls></video>');
+    expect(shadow.querySelector('.missing-media')?.textContent).toContain(
+      'Video not on this device: clip.mp4',
+    );
+    expect(shadow.querySelector('video')).toBeNull();
+  });
+
+  it('leaves protocol-relative remote media alone', async () => {
+    const shadow = await renderCard('<img src="//example.com/diagram.png">');
+    expect(shadow.querySelector('.missing-media')).toBeNull();
+    expect(shadow.querySelector('img')).not.toBeNull();
+  });
+
+  it('does not reveal media the template hides on purpose', async () => {
+    const shadow = await renderCard(
+      '<div style="display:none"><img src="spoiler.png"></div><img src="gone.png" hidden>',
+    );
+    expect(shadow.querySelector('.missing-media')).toBeNull();
+    expect(shadow.querySelectorAll('img').length).toBe(2);
   });
 
   it('never parses the file name as markup', () => {

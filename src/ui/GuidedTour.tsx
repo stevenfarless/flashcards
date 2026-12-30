@@ -84,7 +84,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'loop',
     title: 'That is the whole loop',
-    body: 'Recall, reveal, grade. Repeat until the counts hit zero. You can replay this tour any time from Settings.',
+    body: 'Recall, reveal, grade. Repeat until the counts hit zero. You can replay this tour any time from Settings. One limit to know: signing in syncs decks and review history between devices, but images and audio stay on the device that imported them.',
     target: 'card',
     cardState: 'front',
     placement: 'below',

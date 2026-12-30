@@ -683,6 +683,35 @@ describe('Listen button', () => {
     expect(root.querySelector('.listen-btn')).toBeNull();
   });
 
+  it('does not speak Spanish TTS when a non-Spanish recording is missing (#327)', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    // No putMedia: the recording stayed on the importing device, so
+    // the card shows the placeholder and Listen must explain, not
+    // read the front aloud in a Spanish voice.
+    const deck = seedDeck('Anatomy', ['Front? [sound:missing-recording.mp3]']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    const btn = root.querySelector('.card-front .listen-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    btn.click();
+    await tick();
+    expect(speak).not.toHaveBeenCalled();
+    expect(toasts.join(' ')).toContain('not on this device');
+  });
+
   it('stays reachable on the answer side after flipping (#264)', async () => {
     const speak = vi.fn();
     class FakeUtterance {

@@ -217,7 +217,7 @@ describe('AuthScreen', () => {
     document.body.appendChild(root);
     render(h(AuthScreen, null), root);
     await tick();
-    expect(root.textContent).toContain('images and audio do not');
+    expect(root.textContent).toContain('images, audio and fonts do not');
     expect(root.textContent).toContain('stay on the device that imported them');
     expect(root.textContent).toContain('export the deck');
     render(null, root);

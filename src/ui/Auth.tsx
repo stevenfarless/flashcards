@@ -125,8 +125,10 @@ export function AuthScreen() {
           {mode === 'reset'
             ? 'Enter the email address for your account and we will send a link to choose a new password. ' +
               'If you usually sign in with Google, you do not need a password — go back and use Continue with Google.'
-            : 'Sign in to keep your collection under your account. Your decks stay on this device until sync ' +
-              'arrives; signing in just separates them per account.'}
+            : 'Sign in to keep your collection under your account and sync it between devices. ' +
+              'Decks, cards and review history sync; images and audio do not — they stay on the ' +
+              'device that imported them. To move media to another device, export the deck there ' +
+              'and import the package here.'}
         </p>
         <form
           onSubmit={submit}

@@ -88,6 +88,7 @@ const BASE_CSS = `
 .card .math-display { display: block; overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
 .card .math-error { color: #c00; white-space: pre-wrap; }
 .card .io-missing { padding: 18px 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; opacity: .8; }
+.card .missing-media { display: block; margin: .5em auto; padding: 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; line-height: 1.45; opacity: .85; }
 `;
 
 const OVERRIDES_LIGHT = `.card { background: transparent !important; }`;
@@ -105,6 +106,25 @@ async function mediaUrl(name: string): Promise<string | undefined> {
   const url = URL.createObjectURL(blob);
   mediaUrls.set(name, url);
   return url;
+}
+
+/**
+ * Placeholder for card media that is not stored on this device (#327).
+ * Media is local-only by design, so a deck synced from another device
+ * arrives with image/audio references whose files stayed behind; a
+ * broken-image icon or a dead audio control explains none of that.
+ * Built with DOM APIs and textContent: the file name comes from card
+ * HTML and must never be parsed as markup.
+ */
+export function missingMediaPlaceholder(kind: string, name: string): HTMLElement {
+  const note = document.createElement('span');
+  note.className = 'missing-media';
+  note.setAttribute('role', 'note');
+  note.textContent =
+    `${kind} not on this device: ${name}. Images and audio do not sync — ` +
+    'they stay on the device that imported them. To bring this file here, ' +
+    'export the deck from that device and import the package on this one.';
+  return note;
 }
 
 const installedFontFaces = new Set<string>();
@@ -759,7 +779,7 @@ export function CardView(props: {
     let firstAudio: HTMLAudioElement | null = null;
     media.forEach((m) => {
       const src = m.getAttribute('src') ?? '';
-      if (/^(https?:|data:|blob:)/i.test(src)) return;
+      if (!src || /^(https?:|data:|blob:)/i.test(src)) return;
       let name = src;
       try {
         name = decodeURIComponent(src);
@@ -767,7 +787,26 @@ export function CardView(props: {
         // Bare % in an imported filename; try the raw name.
       }
       void mediaUrl(name).then((url) => {
-        if (!cancelled && url) m.setAttribute('src', url);
+        if (cancelled) return;
+        if (url) {
+          m.setAttribute('src', url);
+          return;
+        }
+        // Not stored here (#327): explain instead of leaving a broken
+        // image or dead audio control. The occlusion image already
+        // gets its own explanation from setupImageOcclusion. A
+        // <source> is replaced through its player element, once.
+        if (m.closest('#image-occlusion-container')) return;
+        const target =
+          m instanceof HTMLSourceElement ? m.parentElement : m;
+        if (!target || !target.isConnected) return;
+        const kind =
+          target instanceof HTMLImageElement
+            ? 'Image'
+            : target instanceof HTMLVideoElement
+              ? 'Video'
+              : 'Audio';
+        target.replaceWith(missingMediaPlaceholder(kind, name));
       });
       if (m instanceof HTMLAudioElement && !firstAudio) firstAudio = m;
     });

@@ -669,6 +669,8 @@ describe('Listen button', () => {
 
   it('shows for recorded audio on a non-Spanish deck, and hides otherwise', async () => {
     const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
     mount(deck.id);
     await tick();
     await tick();
@@ -740,6 +742,10 @@ describe('Listen button', () => {
     HTMLMediaElement.prototype.play = play as typeof origPlay;
     try {
       const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+      // The recording is on this device, as after an import; without
+      // it the card shows the missing-media placeholder (#327).
+      URL.createObjectURL = () => 'blob:mock-audio';
+      await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
       mount(deck.id);
       await tick();
       await tick();
@@ -844,6 +850,8 @@ describe('Listen button', () => {
 
   it('never renders a native audio player on a study card', async () => {
     const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
     mount(deck.id);
     await tick();
     await tick();

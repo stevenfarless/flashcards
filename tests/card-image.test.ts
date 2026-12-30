@@ -153,7 +153,9 @@ describe('card image plate cleanup (#263)', () => {
   });
 
   it('renders without a plate before the image size is known', async () => {
-    render(h(CardView, { html: '<img src="diagram.png">', css: '' }), root);
+    // Inline image: a local file name not stored on this device now
+    // renders the missing-media placeholder instead (#327).
+    render(h(CardView, { html: '<img src="data:image/png;base64,iVBORw0KGgo=">', css: '' }), root);
     await tick();
     const img = root.querySelector('.card-host')!.shadowRoot!.querySelector('img')!;
     expect(img.classList.contains('app-card-image')).toBe(false);

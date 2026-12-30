@@ -302,6 +302,10 @@ describe('study screen text-to-speech', () => {
     });
     const deck = col.getOrCreateDeck('Audio TTS deck');
     col.addNote(nt.id, ['hola', 'Buenos días'], [], deck.id);
+    // The recording is on this device, as after an import; without it
+    // the card shows the missing-media placeholder (#327).
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
     render(h(Study, { deckId: deck.id }), root);
     await tick();
     await tick();

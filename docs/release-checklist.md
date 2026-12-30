@@ -10,13 +10,13 @@ below is checked. Nothing in this document should be read as a claim
 that the public release is signed off.
 
 Last audited against the repository and issue history on 2026-12-29,
-at main `a6a69f8` (v0.14.2; CI and Pages green, live site
+at main `9657121` (v0.14.6; CI and Pages green, live site
 HTTP 200).
 
 ## Already verified
 
 - [x] **CI and Pages deploy green on main.** The CI workflow and the
-  "Deploy to GitHub Pages" workflow both succeeded on `f0d0088`, and
+  "Deploy to GitHub Pages" workflow both succeeded on `9657121`, and
   the live site at https://stevenfarless.github.io/flashcards/ returns
   HTTP 200.
 - [x] **Live fresh-user acceptance legs (#47).** Verified 2026-12-28
@@ -156,6 +156,13 @@ HTTP 200).
   2026-12-29; #80 and #242 are closed. The research was not
   qualified legal review, and the record on #242 says so.
 
+- [x] **Account-management gaps closed (#276-#279).** Password reset
+  (#276), password change while signed in (#277), email address
+  change (#278), and sign-out scope with the other-device path
+  (#279) are implemented and their issues closed. Sign-in method
+  linking (#280) is also implemented and merged (PR #311, live in
+  v0.14.6); only its live verification remains, below.
+
 ## Blocked or owed
 
 Each item stays unchecked until its "done" condition is met and
@@ -179,8 +186,12 @@ recorded on the linked issue.
   closed; unit-tested). Done looks like: Google sign-in verified
   live, and a Google account in the installed iOS app completing
   deletion end to end via redirect re-authentication on a real
-  iPhone, with the half-deleted state still impossible. Unblocked
-  by: a Google account test pass on a real iPhone.
+  iPhone, with the half-deleted state still impossible. The same
+  pass covers sign-in method linking (#280): a password account
+  adds Google and a Google account adds a password, both methods
+  then reaching the same account and collection, including the
+  installed-iOS redirect round trip. Unblocked by: a Google
+  account test pass on a real iPhone.
 - [ ] **Audible sound confirmation (Anki Desktop).** Backend and GUI
   import are verified (Anki 26.11, 2026-12-25 and 2026-12-26; see
   [export-round-trip.md](export-round-trip.md)): both formats import

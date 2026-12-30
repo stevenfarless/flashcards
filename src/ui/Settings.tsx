@@ -12,7 +12,7 @@ import { syncClient, useSyncStatus } from './sync';
 import { syncStatusLabel } from '../sync/client';
 import { applyUpdate, updateStatusText, useUpdateCheck } from './swUpdate';
 import { isStandaloneIos, promptInstall, useInstallState } from './install';
-import { BUILD_COMMIT, CORRESPONDING_SOURCE_URL } from '../buildInfo';
+import { APP_VERSION, BUILD_COMMIT, CORRESPONDING_SOURCE_URL } from '../buildInfo';
 
 // Redesign PR 4 — Settings (spec section 8).
 //
@@ -1519,6 +1519,14 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
             <SetRow
               title="Portions copyright © 2026 Steven Farless, Mark Lynch and other contributors"
               sub="This application is provided without warranty. You may copy, modify, and convey GPL-licensed portions under GPL-3.0-only. Retained upstream portions remain under the MIT license; see the third-party notices below. Anki is a trademark of Ankitects Pty Ltd. This independent project is not affiliated with or endorsed by Ankitects."
+            />
+            <SetRow
+              title="App version"
+              sub={
+                BUILD_COMMIT === 'main'
+                  ? `Flashcards ${APP_VERSION} (exact build commit unavailable). Include this in bug reports.`
+                  : `Flashcards ${APP_VERSION}, build commit ${BUILD_COMMIT.slice(0, 12)}. Include this in bug reports.`
+              }
             />
             <SetRow
               title="Corresponding Source"

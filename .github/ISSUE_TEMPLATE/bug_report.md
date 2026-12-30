@@ -18,6 +18,6 @@ labels: bug
 
 ## Environment
 
-- App version / commit:
+- App version and build commit (Settings, near the bottom, under "App version"):
 - Browser and device (e.g. iPhone Safari, desktop Chrome):
 - Deck or file involved (if any):

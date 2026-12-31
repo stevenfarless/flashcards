@@ -217,6 +217,12 @@ export function ImportScreen() {
               <div class="sub">Sentences with native audio, sorted easy to hard. Free on AnkiWeb. Best after the first 1,000 words.</div>
             </div>
           </a>
+          <a class="row" href="https://ankiweb.net/shared/decks" target="_blank" rel="noopener">
+            <div class="grow">
+              Browse all shared decks on AnkiWeb
+              <div class="sub">Free decks for languages, medicine, exams and more. Download one, then import the .apkg file here.</div>
+            </div>
+          </a>
         </div>
         <p class="hint-text">Downloads open in your browser. Then import the .apkg file here. AnkiWeb and these decks are not affiliated with or endorsed by this project.</p>
 

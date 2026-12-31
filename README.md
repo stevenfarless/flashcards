@@ -21,7 +21,8 @@ as a PWA on iPhone and Android and runs in the browser on desktop.
 
 - Studying Anki decks on an iPhone without paying for an app, or on
   Android or in a desktop browser with nothing to install.
-- Starting out: simple defaults, a short guided tour, and starter decks
+- Starting out: simple defaults, a built-in sample deck you can study
+  right away and delete any time, a short guided tour, and starter decks
   linked from the import screen.
 - Keeping your cards on your own device, with optional sign-in sync and
   a full backup export any time.
@@ -114,9 +115,13 @@ mode, and everything else appears. The defaults come from what long-term
 Anki users actually settle on: FSRS on, 90% desired retention, 10 new cards
 a day, reviews uncapped, learning steps of 1 and 10 minutes.
 
-A short guided tour walks you through the first run, and the import screen
-links starter decks if you're starting from scratch, including a free
-1,000-card Spanish core deck and a 9,000-sentence follow-up.
+On first run you can study a small built-in sample deck that teaches how
+grading works, import a deck, or create your own cards; a short guided tour
+walks you through your first study session. The import screen also links
+starter decks if you're starting from scratch, including a free 1,000-card
+Spanish core deck and a 9,000-sentence follow-up, plus the full AnkiWeb
+shared-deck library. The sample deck is a normal deck: delete it whenever
+you like and it will not come back.
 
 ## Features
 

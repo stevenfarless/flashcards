@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
-import { col, navigate, openAddCard, useCol } from './state';
+import { col, navigate, openAddCard, toast, useCol } from './state';
+import { SAMPLE_CARDS, addSampleDeck, dismissOnboarding, shouldShowOnboarding } from '../core/sampleDeck';
 import { useSyncStatus } from './sync';
 import { Icon, NavBar } from './components';
 import { DeckPromptSheet } from './sheets';
@@ -151,6 +152,7 @@ export function DeckList() {
   const [deckPrompt, setDeckPrompt] = useState(false);
   const tree = col.deckTree();
   const empty = col.cards.size === 0;
+  const onboarding = shouldShowOnboarding(col);
   // Roots aggregate their subdecks, so summing roots counts every card
   // once. Filtered decks are excluded, as in the tab badge.
   let totalDue = 0;
@@ -181,6 +183,58 @@ export function DeckList() {
           <p class="date-line">{dateLine}</p>
           <h2>Decks</h2>
         </div>
+        {onboarding ? (
+          <section class="onboarding" aria-label="Get started">
+            <h3>New here? Start studying in under a minute.</h3>
+            <p>
+              Try the sample deck to see how grading works, import a deck you already have, or create your own
+              cards.
+            </p>
+            <button
+              class="primary-btn"
+              onClick={() => {
+                try {
+                  const deck = addSampleDeck(col);
+                  navigate(`study/${deck.id}`);
+                } catch {
+                  toast('The sample deck could not be added. Please try again.');
+                }
+              }}
+            >
+              <Icon name="play" />
+              Study the sample deck
+            </button>
+            <p class="onboarding-sub">
+              {SAMPLE_CARDS.length} short cards. It is a normal deck — delete it whenever you like, and it will
+              not come back.
+            </p>
+            <div class="onboarding-choices">
+              <button class="secondary-btn onboarding-choice" onClick={() => navigate('import')}>
+                Import a deck
+                <small>An Anki file, or a free shared deck</small>
+              </button>
+              <button class="secondary-btn onboarding-choice" onClick={() => openAddCard()}>
+                Create your own cards
+                <small>Write a front and a back</small>
+              </button>
+            </div>
+            <button
+              class="text-btn onboarding-dismiss"
+              onClick={() => {
+                dismissOnboarding(col);
+                // The panel unmounts; move focus to the empty state's
+                // Import button instead of dropping keyboard/screen-reader
+                // focus to body. (The summary button is disabled here —
+                // nothing is due — and disabled buttons cannot take focus.)
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLElement>('.no-cards .btn.primary')?.focus(),
+                );
+              }}
+            >
+              Not now
+            </button>
+          </section>
+        ) : (
         <div class="summary">
           <div class="summary-top">
             <div>
@@ -223,6 +277,7 @@ export function DeckList() {
             {totalDue === 0 ? 'All caught up' : 'Study now'}
           </button>
         </div>
+        )}
 
         <div class="section-head">
           <h3>Your decks</h3>
@@ -235,7 +290,7 @@ export function DeckList() {
           <DeckRows nodes={tree} depth={0} />
         </div>
 
-        {empty && (
+        {empty && !onboarding && (
           <div class="no-cards">
             <div class="row-actions" style="justify-content:center">
               <button class="btn primary" onClick={() => navigate('import')}>

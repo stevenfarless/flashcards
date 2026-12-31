@@ -256,8 +256,22 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       if (p && typeof p.catch === 'function') p.catch(() => undefined);
       return;
     }
+    // No audio element on a card with a recording: either the file is
+    // not on this device (#327 placeholder replaced it) or the
+    // recording sits on the other face. Speaking the front in a
+    // Spanish voice is only the intended fallback on Spanish decks;
+    // anywhere else, say which case it is instead.
+    if (hasSound && !isSpanish) {
+      const faceHtml = showRef.current ? rendered?.answer : rendered?.question;
+      toast(
+        faceHtml && /\[sound:/.test(faceHtml)
+          ? 'That recording is not on this device. Audio does not sync; import the deck package here to bring it over.'
+          : 'The recording is on the other side of this card.',
+      );
+      return;
+    }
     speak();
-  }, [speak]);
+  }, [speak, hasSound, isSpanish, rendered]);
 
   /**
    * Speaks template TTS for a face, sequenced after any recorded audio

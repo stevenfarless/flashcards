@@ -21,6 +21,11 @@ describe('guided tour steps', () => {
     expect(grade.body).toContain("Good is the button you'll use most.");
   });
 
+  it('discloses in onboarding that images and audio do not sync (#327)', () => {
+    const body = TOUR_STEPS.map((s) => s.body).join(' ');
+    expect(body).toContain('images, audio and fonts stay on the device that imported them');
+  });
+
   it('shows the question for steps 1, 2 and 7 and the answer for steps 3-6', () => {
     expect(TOUR_STEPS.map((s) => s.cardState)).toEqual([
       'front',

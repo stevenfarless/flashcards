@@ -174,8 +174,15 @@ See [iOS Safari storage and backup guidance](docs/ios-storage.md) for the instal
 Device sync over Firestore is live, and Firestore is the only sync
 transport. Sign in with email and password or with Google, and review
 events and collection data sync between devices through the app's Firebase
-project (`flashcards-ab977`). Sync covers text and data only: images and
-audio stay on the device that imported them. Each account keeps a separate
+project (`flashcards-ab977`). **Sync covers text and data only — images,
+audio and fonts do not sync.** They stay on the device that imported
+them, so a second device that signs in sees the same decks, cards and
+review history, but cards that reference media show a placeholder
+naming the missing file instead of the image or audio itself. To move
+media to another device, export the deck (`.apkg`) or a full backup
+(`.colpkg`) on the device that has the files and import that package on
+the other device; the imported media then lives on that device too.
+Each account keeps a separate
 collection on the device, and using the app signed out keeps everything
 local. There is no server deck-content source: deck content arrives by
 import or local creation, then syncs through Firestore like the rest of

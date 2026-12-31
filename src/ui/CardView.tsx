@@ -88,6 +88,7 @@ const BASE_CSS = `
 .card .math-display { display: block; overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
 .card .math-error { color: #c00; white-space: pre-wrap; }
 .card .io-missing { padding: 18px 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; opacity: .8; }
+.card .missing-media { display: block; margin: .5em auto; padding: 14px; border: 1px dashed #8889; border-radius: 10px; font-size: .85em; line-height: 1.45; opacity: .85; }
 `;
 
 const OVERRIDES_LIGHT = `.card { background: transparent !important; }`;
@@ -105,6 +106,25 @@ async function mediaUrl(name: string): Promise<string | undefined> {
   const url = URL.createObjectURL(blob);
   mediaUrls.set(name, url);
   return url;
+}
+
+/**
+ * Placeholder for card media that is not stored on this device (#327).
+ * Media is local-only by design, so a deck synced from another device
+ * arrives with image/audio references whose files stayed behind; a
+ * broken-image icon or a dead audio control explains none of that.
+ * Built with DOM APIs and textContent: the file name comes from card
+ * HTML and must never be parsed as markup.
+ */
+export function missingMediaPlaceholder(kind: string, name: string): HTMLElement {
+  const note = document.createElement('span');
+  note.className = 'missing-media';
+  note.setAttribute('role', 'note');
+  note.textContent =
+    `${kind} not on this device: ${name}. Images, audio and fonts do not sync — ` +
+    'they stay on the device that imported them. To bring this file here, ' +
+    'export the deck from that device and import the package on this one.';
+  return note;
 }
 
 const installedFontFaces = new Set<string>();
@@ -651,7 +671,7 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
-    void installFontFaces([props.css, props.html]);
+    void installFontFaces([props.css, props.html]).catch(() => undefined);
     let cancelled = false;
     // LaTeX (#41): typesets \(...\)/\[...\] in the sanitized DOM;
     // a no-op (and no KaTeX download) when the card has no math. The
@@ -755,20 +775,73 @@ export function CardView(props: {
     // Light mode is the surface imported templates were designed for,
     // so it is not guarded.
     if (dark) guardCardContrast(card, el);
-    const media = root.querySelectorAll<HTMLImageElement | HTMLAudioElement | HTMLSourceElement>('img[src], audio[src], source[src]');
+    const media = root.querySelectorAll<
+      HTMLImageElement | HTMLAudioElement | HTMLVideoElement | HTMLSourceElement
+    >('img[src], audio[src], video[src], source[src]');
     let firstAudio: HTMLAudioElement | null = null;
+    // A template may hide media on purpose (spoiler/hint images,
+    // day/night variants). Replacing a hidden element with a visible
+    // placeholder would reveal what the template withheld, so hidden
+    // media stays hidden. Only ancestors inside the card count: the
+    // study screen hides the whole back face outside the shadow root,
+    // and its media still needs the placeholder when flipped to.
+    const hiddenInCard = (el: Element): boolean => {
+      for (let node: Element | null = el; node && node !== card; node = node.parentElement) {
+        if ((node as HTMLElement).hidden) return true;
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden') return true;
+      }
+      return false;
+    };
     media.forEach((m) => {
-      const src = m.getAttribute('src') ?? '';
-      if (/^(https?:|data:|blob:)/i.test(src)) return;
+      const src = (m.getAttribute('src') ?? '').trim();
+      if (!src || /^(https?:|data:|blob:|\/\/)/i.test(src)) return;
       let name = src;
       try {
         name = decodeURIComponent(src);
       } catch {
         // Bare % in an imported filename; try the raw name.
       }
-      void mediaUrl(name).then((url) => {
-        if (!cancelled && url) m.setAttribute('src', url);
-      });
+      const settle = (url: string | undefined) => {
+        if (cancelled) return;
+        if (url) {
+          m.setAttribute('src', url);
+          return;
+        }
+        // Not stored here (#327): explain instead of leaving a broken
+        // image or dead audio control. The occlusion image already
+        // gets its own explanation from setupImageOcclusion. A
+        // <source> is replaced through its player/picture element,
+        // once, and only when no sibling source can play instead.
+        if (m.closest('#image-occlusion-container')) return;
+        const target =
+          m instanceof HTMLSourceElement ? m.parentElement : m;
+        if (!target || !target.isConnected || hiddenInCard(target)) return;
+        if (m instanceof HTMLSourceElement) {
+          const siblings = [...target.querySelectorAll('source[src]')].filter((o) => o !== m);
+          const fallback = siblings.some((o) => {
+            const other = (o.getAttribute('src') ?? '').trim();
+            if (/^(https?:|data:|blob:|\/\/)/i.test(other)) return true;
+            try {
+              return col.mediaNames.has(decodeURIComponent(other));
+            } catch {
+              return col.mediaNames.has(other);
+            }
+          });
+          if (fallback) return;
+        }
+        const kind =
+          target instanceof HTMLImageElement || target instanceof HTMLPictureElement
+            ? 'Image'
+            : target instanceof HTMLVideoElement
+              ? 'Video'
+              : 'Audio';
+        target.replaceWith(missingMediaPlaceholder(kind, name));
+      };
+      // A storage read failure lands in the same placeholder as a
+      // genuinely absent file; either way the file cannot play here,
+      // and the rejection must not go unhandled.
+      void mediaUrl(name).then(settle, () => settle(undefined));
       if (m instanceof HTMLAudioElement && !firstAudio) firstAudio = m;
     });
     if (props.autoplay && firstAudio) {
@@ -776,7 +849,10 @@ export function CardView(props: {
       // play() returns a promise in browsers but undefined in jsdom;
       // either way a failure to play must never throw here.
       setTimeout(() => {
-        if (cancelled) return;
+        // A missing recording has been replaced by its placeholder by
+        // now; playing the detached element would fetch the raw file
+        // name relative to the page for nothing.
+        if (cancelled || !a.isConnected) return;
         const p = a.play();
         if (p && typeof p.catch === 'function') p.catch(() => undefined);
       }, 50);

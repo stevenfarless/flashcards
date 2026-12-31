@@ -669,6 +669,8 @@ describe('Listen button', () => {
 
   it('shows for recorded audio on a non-Spanish deck, and hides otherwise', async () => {
     const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
     mount(deck.id);
     await tick();
     await tick();
@@ -679,6 +681,65 @@ describe('Listen button', () => {
     await tick();
     await tick();
     expect(root.querySelector('.listen-btn')).toBeNull();
+  });
+
+  it('does not speak Spanish TTS when a non-Spanish recording is missing (#327)', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    // No putMedia: the recording stayed on the importing device, so
+    // the card shows the placeholder and Listen must explain, not
+    // read the front aloud in a Spanish voice.
+    const deck = seedDeck('Anatomy', ['Front? [sound:missing-recording.mp3]']);
+    mount(deck.id);
+    await tick();
+    await tick();
+    const btn = root.querySelector('.card-front .listen-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    btn.click();
+    await tick();
+    expect(speak).not.toHaveBeenCalled();
+    expect(toasts.join(' ')).toContain('not on this device');
+  });
+
+  it('does not claim an answer-only recording is missing from the front (#327)', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    const deck = col.getOrCreateDeck('Anatomy answers');
+    col.addNote(NT_BASIC, ['Front?', 'Back [sound:answer-only.mp3]'], [], deck.id);
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('answer-only.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
+    mount(deck.id);
+    await tick();
+    await tick();
+    const btn = root.querySelector('.card-front .listen-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    btn.click();
+    await tick();
+    expect(speak).not.toHaveBeenCalled();
+    expect(toasts.join(' ')).toContain('other side of this card');
+    expect(toasts.join(' ')).not.toContain('not on this device');
   });
 
   it('stays reachable on the answer side after flipping (#264)', async () => {
@@ -740,6 +801,10 @@ describe('Listen button', () => {
     HTMLMediaElement.prototype.play = play as typeof origPlay;
     try {
       const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+      // The recording is on this device, as after an import; without
+      // it the card shows the missing-media placeholder (#327).
+      URL.createObjectURL = () => 'blob:mock-audio';
+      await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
       mount(deck.id);
       await tick();
       await tick();
@@ -844,6 +909,8 @@ describe('Listen button', () => {
 
   it('never renders a native audio player on a study card', async () => {
     const deck = seedDeck('Sounds', ['Front? [sound:word.mp3]']);
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
     mount(deck.id);
     await tick();
     await tick();

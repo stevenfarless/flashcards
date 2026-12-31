@@ -737,6 +737,21 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 
 /* ---------- settings (redesign PR 4, spec section 8) ---------- */
 .content.settings { padding: 2px 20px calc(104px + var(--safe-bottom)); }
+
+/* Trust page (#317): plain-language prose. A readable measure on
+   desktop, full width on phone; sections separated by space, not boxes. */
+.content.trust { max-width: 720px; }
+.trust-head { padding: 4px 0 6px; }
+.trust-head h2 { font-size: 28px; font-weight: 800; letter-spacing: -.022em; margin: 0; line-height: 1.15; }
+.trust-head p { font-size: 15px; color: var(--label2); margin: 6px 0 0; line-height: 1.45; }
+.content.trust section { margin-top: 26px; }
+.content.trust h3 { font-size: 19px; font-weight: 700; letter-spacing: -.015em; margin: 0 0 8px; }
+.content.trust p, .content.trust li { font-size: 15.5px; line-height: 1.55; margin: 0 0 10px; }
+.content.trust ul { margin: 0 0 10px; padding-left: 22px; }
+.content.trust li { margin-bottom: 6px; }
+.content.trust a { color: var(--accent); }
+.content.trust a.btn { color: var(--accent-fg); text-decoration: none; min-height: 44px; }
+.trust-note { font-size: 14px; color: var(--fg-muted); }
 .set-group-label { font-size: 12.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--label2); margin: 24px 6px 8px; }
 .set-group-label:first-of-type { margin-top: 6px; }
 /* Rows wrap instead of clipping (#267): the text column keeps a small

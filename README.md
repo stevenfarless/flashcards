@@ -260,8 +260,10 @@ for sign-in.
 Signed out, your collection stays in your browser on your device. Signing
 in syncs decks, notes, cards, review history, and settings through
 Firebase; images, audio and fonts never leave the device that imported them. The
-app has no ads, analytics, or tracking. See
-[docs/privacy.md](docs/privacy.md) for the full description, including
+app has no ads, analytics, or tracking. The app itself explains who runs
+it, where data lives, and how to export everything and leave — see "Who
+runs this and where your data lives" on the sign-in screen or in Settings.
+See [docs/privacy.md](docs/privacy.md) for the full description, including
 export and account deletion.
 
 To run your own copy — static hosting, with optional sign-in and sync

@@ -3,7 +3,10 @@
 This page describes what the deployed Flashcards app
 (https://stevenfarless.github.io/flashcards/) stores and where. It is a
 plain-language description of how the app currently works, based on the
-code in this repository. A self-hosted copy is run by whoever deploys it,
+code in this repository. The deployed copy is operated by Steven Farless
+as a free, open-source app; the app itself carries a summary of this page
+under "Who runs this and where your data lives" on the sign-in screen and
+in Settings. A self-hosted copy is run by whoever deploys it,
 with their own hosting and, if they enable it, their own Firebase project;
 see [self-hosting](self-hosting.md).
 

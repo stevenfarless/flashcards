@@ -14,6 +14,7 @@ import { Browse, SearchHelp } from './Browse';
 import { AddScreen, EditScreen } from './Editor';
 import { ImportScreen } from './Import';
 import { SettingsScreen, ShortcutsHelp } from './Settings';
+import { TrustScreen } from './Trust';
 import { DeckOptions, Presets } from './DeckOptions';
 import { CustomStudy, FilteredDeckEditor } from './Filtered';
 import { NotetypeEditor, NotetypesScreen, TagsScreen } from './Manage';
@@ -382,6 +383,9 @@ export function App() {
     case 'import':
       screen = <ImportScreen />;
       break;
+    case 'trust':
+      screen = <TrustScreen />;
+      break;
     case 'options':
       screen = <DeckOptions key={a} deckId={Number(a)} />;
       break;
@@ -419,7 +423,10 @@ export function App() {
         <h2>Loading…</h2>
       </div>
     );
-  } else if (!inCollection) {
+  } else if (!inCollection && head !== 'trust') {
+    // The trust page (#317) is the one screen reachable signed out
+    // besides sign-in itself: it holds no collection data, and a
+    // cautious user reads it before deciding to create an account.
     screen = <AuthScreen />;
   }
 

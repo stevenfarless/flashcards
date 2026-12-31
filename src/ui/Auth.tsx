@@ -247,6 +247,9 @@ export function AuthScreen() {
           Without an account your decks stay only in this browser. If you signed in before on this
           device, your decks are in that account — sign in to see them.
         </p>
+        <p style="margin:16px 0 0">
+          <a href="#/trust">Who runs this, where your data lives, and how to take it with you</a>
+        </p>
       </div>
     </div>
   );

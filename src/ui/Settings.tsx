@@ -1381,6 +1381,14 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
               onClick={() => void doExportAll()}
               chevron
             />
+            <SetRow
+              icon="info"
+              tile="#8e8e93"
+              title="Who runs this and where your data lives"
+              sub="What syncs, what never leaves this device, and how to export everything and leave."
+              href="#/trust"
+              chevron
+            />
           </div>
 
           <p class="set-group-label">About</p>

@@ -36,8 +36,9 @@ export function TrustScreen() {
           <p>
             Flashcards is run by <strong>Steven Farless</strong> as a free, open-source app. There is no company
             behind it and no paid plan: the app is served by GitHub Pages, and optional sign-in and sync run on a
-            Firebase project on Google&rsquo;s free tier, with no billing attached. The code is public under the
-            GPL-3.0-only license, so anyone can read exactly what it does, or run their own copy.
+            Firebase project on Google&rsquo;s free tier, with no billing attached. The code is public — the
+            project&rsquo;s own code under GPL-3.0-only, retained upstream portions under MIT — so anyone can read
+            exactly what it does, or run their own copy.
           </p>
           <p>
             It is an independent project, not affiliated with or endorsed by Ankitects, and it does not sync with

@@ -95,6 +95,9 @@ export default defineConfig({
         // woff2: KaTeX fonts (#41), precached so math renders offline.
         // The woff/ttf fallbacks in KaTeX's CSS are not precached.
         globPatterns: ['**/*.{js,css,html,svg,png,wasm,md,txt,woff2}', 'LICENSE', 'LICENSE-MIT'],
+        // Link-preview image and the Pages 404 page are for scrapers and
+        // cold links, not the installed app; keep them out of the precache.
+        globIgnores: ['og-image.png', '404.html'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },

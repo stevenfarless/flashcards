@@ -218,7 +218,17 @@ export function DeckList() {
                 <small>Write a front and a back</small>
               </button>
             </div>
-            <button class="text-btn onboarding-dismiss" onClick={() => dismissOnboarding(col)}>
+            <button
+              class="text-btn onboarding-dismiss"
+              onClick={() => {
+                dismissOnboarding(col);
+                // The panel unmounts; move focus to the summary action
+                // instead of dropping keyboard/screen-reader focus to body.
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLElement>('.summary .primary-btn')?.focus(),
+                );
+              }}
+            >
               Not now
             </button>
           </section>

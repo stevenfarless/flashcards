@@ -40,7 +40,7 @@ export const SAMPLE_CARDS: readonly (readonly [string, string])[] = [
   ['Which planet is closest to the Sun?', 'Mercury'],
   ['What is 15% of 200?', '30'],
   [
-    'You have graded every sample card. What next?',
+    'When you finish the sample deck, what next?',
     'Import a deck you already have, download a free shared deck from the Import screen, or create your own cards. Delete this sample deck whenever you like — it will not come back.',
   ],
 ];

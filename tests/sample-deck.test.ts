@@ -15,7 +15,7 @@ import {
   dismissOnboarding,
   shouldShowOnboarding,
 } from '../src/core/sampleDeck';
-import { col } from '../src/ui/state';
+import { col, useAddCardSheet } from '../src/ui/state';
 import { DeckList } from '../src/ui/DeckList';
 
 // First-run onboarding (#315): a removable built-in sample deck plus
@@ -72,6 +72,15 @@ describe('addSampleDeck', () => {
     expect(second.id).toBe(first.id);
     expect(c.cards.size).toBe(SAMPLE_CARDS.length);
     expect([...c.decks.values()].filter((d) => d.name === SAMPLE_DECK_NAME)).toHaveLength(1);
+  });
+
+  it('fills a pre-existing empty deck of the same name instead of duplicating it', async () => {
+    const c = await freshCollection();
+    const mine = c.getOrCreateDeck('sample deck');
+    const deck = addSampleDeck(c);
+    expect(deck.id).toBe(mine.id);
+    expect(c.cards.size).toBe(SAMPLE_CARDS.length);
+    expect([...c.decks.values()].filter((d) => d.name.toLowerCase() === 'sample deck')).toHaveLength(1);
   });
 
   it('does not reappear after the sample deck is removed', async () => {
@@ -161,6 +170,31 @@ describe('Decks screen onboarding panel', () => {
     expect(root.querySelector('.summary')).not.toBeNull();
     expect(root.querySelector('.no-cards')).not.toBeNull();
     expect(col.settings.onboardingDismissed).toBe(true);
+    // Focus moves to the summary action, not dropped to the body.
+    expect(document.activeElement?.textContent).toContain('All caught up');
+  });
+
+  it('Import a deck goes to the Import screen', async () => {
+    render(h(DeckList, {}), root);
+    await tick();
+    buttonWith('Import a deck')!.click();
+    await tick();
+    expect(location.hash).toBe('#/import');
+  });
+
+  it('Create your own cards opens the add-card sheet', async () => {
+    // App renders the sheet from the add-card bus; probe the bus the
+    // same way App does.
+    function Probe() {
+      const [sheet] = useAddCardSheet();
+      return h('div', { class: 'sheet-probe' }, sheet ? 'open' : 'closed');
+    }
+    render(h('div', null, h(DeckList, {}), h(Probe, {})), root);
+    await tick();
+    expect(root.querySelector('.sheet-probe')?.textContent).toBe('closed');
+    buttonWith('Create your own cards')!.click();
+    await tick();
+    expect(root.querySelector('.sheet-probe')?.textContent).toBe('open');
   });
 
   it('does not show once the user has a card of their own', async () => {

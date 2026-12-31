@@ -9,7 +9,7 @@ scheduling and no account required.**
 No account needed: choose "Continue without an account" and your cards
 stay on your device. Signing in is optional and syncs your decks and
 review history between devices. No subscription, no ads. The app installs
-as a PWA on an iPhone and runs in the browser on desktop.
+as a PWA on iPhone and Android and runs in the browser on desktop.
 
 | Decks | Study |
 |---|---|
@@ -19,8 +19,8 @@ as a PWA on an iPhone and runs in the browser on desktop.
 
 **Best for**
 
-- Studying Anki decks on an iPhone without paying for an app, or in a
-  desktop browser with nothing to install.
+- Studying Anki decks on an iPhone without paying for an app, or on
+  Android or in a desktop browser with nothing to install.
 - Starting out: simple defaults, a short guided tour, and starter decks
   linked from the import screen.
 - Keeping your cards on your own device, with optional sign-in sync and
@@ -59,12 +59,44 @@ License v3.0 only (GPL-3.0-only). See [License](#license) below.
 
 ![Study screen on desktop](docs/screenshots/study-desktop.png)
 
+## Look and feel
+
+Anki's scheduling and deck format are the standard this app is built to
+match, and it gets full credit for both below. The interface is where
+this app goes its own way. Anki was built first as a desktop tool with
+deep options, and its screens reflect that. This app was designed to
+feel like a modern phone app instead.
+Whether it looks better is a matter of taste, and the screenshots above
+let you judge. The choices behind it are concrete:
+
+- Four tabs with plain labels: Decks, Browse, Stats, Settings. The
+  deeper options wait behind one Advanced switch in Settings instead of
+  crowding every screen.
+- The study screen is mostly card. Counts sit small at the top, the
+  card flips and swipes to grade, and Again / Hard / Good / Easy are
+  large buttons at the bottom with the next interval on each. Vertical
+  space belongs to the card, not to toolbars.
+- Phone and desktop each get their own layout. Tab bar, large titles,
+  and grouped lists on the phone; a sidebar with search and a deck grid
+  on desktop. Neither is a scaled copy of the other, and neither is the
+  reduced version.
+- Dark mode follows your system, or you can pin light or dark in
+  Settings. Card text is contrast-checked so imported decks stay
+  readable on the dark card surface.
+- Small animations throughout: screens slide in, the card flips in 3D,
+  a graded card flies off, progress bars and rings fill smoothly. They
+  respect the reduced-motion setting on your device.
+
+None of that changes what the app is: an Anki-compatible study tool.
+It just means daily reviewing feels like the other apps on your phone:
+open it, tap Study, grade cards, done.
+
 ## What it is
 
 Anki's scheduling is the best there is, and its deck format is the standard
 everybody shares. This app exists for the cases where price or convenience
 gets in the way, such as studying on an iPhone, where the official app
-costs $25.
+costs $25, or in any modern browser with nothing to install.
 
 It keeps the parts that make Anki great: the deck format and the
 scheduling. Your
@@ -74,10 +106,6 @@ SM-2 is there if you prefer the older one. Your cards live on your device in
 IndexedDB, and you can export a full backup any time. If you sign in, your
 decks and review history also sync through Firestore so a second device sees
 the same collection. Images, audio and fonts stay on the device that imported them.
-
-The interface follows the device. Large titles and grouped lists on the
-phone, a sidebar and deck grid on desktop, a study card you flip and swipe
-to grade, and a Listen button for audio. Dark mode follows your system.
 
 ## Simple by default, advanced when you want it
 
@@ -196,6 +224,14 @@ The collection is stored locally in IndexedDB, in a per-account database when si
 On iPhone, Safari's Intelligent Tracking Prevention can remove script-writable website data, including IndexedDB and service-worker data, after seven days of Safari use without interaction with the site. A Home Screen web app is exempt from that specific seven-day cleanup rule. Its storage is isolated from Safari's browser context, so install the app first and then use its Home Screen icon consistently.
 
 See [iOS Safari storage and backup guidance](docs/ios-storage.md) for the installation steps, storage behavior, and backup precautions.
+
+On Android the app is a standard installable PWA: open it in Chrome and
+use the "Install app" row in Settings when Chrome offers the install
+prompt, or Chrome's own install menu item. It has not yet been through
+an acceptance pass on a real Android phone, so treat Android as
+expected to work rather than proven; reports from Android users are
+welcome. The same real-device acceptance pass is still pending on
+iPhone.
 
 ## Sync
 

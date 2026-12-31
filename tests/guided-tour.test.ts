@@ -23,7 +23,7 @@ describe('guided tour steps', () => {
 
   it('discloses in onboarding that images and audio do not sync (#327)', () => {
     const body = TOUR_STEPS.map((s) => s.body).join(' ');
-    expect(body).toContain('images and audio stay on the device that imported them');
+    expect(body).toContain('images, audio and fonts stay on the device that imported them');
   });
 
   it('shows the question for steps 1, 2 and 7 and the answer for steps 3-6', () => {

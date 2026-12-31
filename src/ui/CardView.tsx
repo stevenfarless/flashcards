@@ -671,7 +671,7 @@ export function CardView(props: {
     card.className = `card ${dark ? 'nightMode night_mode' : ''} ${props.className ?? ''}`;
     card.innerHTML = sanitize(props.html, { audioControls: props.audioControls });
     root.appendChild(card);
-    void installFontFaces([props.css, props.html]);
+    void installFontFaces([props.css, props.html]).catch(() => undefined);
     let cancelled = false;
     // LaTeX (#41): typesets \(...\)/\[...\] in the sanitized DOM;
     // a no-op (and no KaTeX download) when the card has no math. The

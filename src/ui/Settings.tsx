@@ -1156,7 +1156,7 @@ function SyncGroup() {
         />
         <SetRow icon="refresh" tile="#0a84ff" title="Sync now" onClick={() => void syncClient.sync()} />
       </div>
-      <p class="group-footer">Reviews, scheduling, flags, deck options, settings and card content sync to your account through Firestore. Images and audio stay on this device.</p>
+      <p class="group-footer">Reviews, scheduling, flags, deck options, settings and card content sync to your account through Firestore. Images, audio and fonts stay on this device.</p>
     </>
   );
 }

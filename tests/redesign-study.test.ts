@@ -712,6 +712,36 @@ describe('Listen button', () => {
     expect(toasts.join(' ')).toContain('not on this device');
   });
 
+  it('does not claim an answer-only recording is missing from the front (#327)', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    const deck = col.getOrCreateDeck('Anatomy answers');
+    col.addNote(NT_BASIC, ['Front?', 'Back [sound:answer-only.mp3]'], [], deck.id);
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('answer-only.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
+    mount(deck.id);
+    await tick();
+    await tick();
+    const btn = root.querySelector('.card-front .listen-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    btn.click();
+    await tick();
+    expect(speak).not.toHaveBeenCalled();
+    expect(toasts.join(' ')).toContain('other side of this card');
+    expect(toasts.join(' ')).not.toContain('not on this device');
+  });
+
   it('stays reachable on the answer side after flipping (#264)', async () => {
     const speak = vi.fn();
     class FakeUtterance {

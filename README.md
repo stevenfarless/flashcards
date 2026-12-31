@@ -1,11 +1,42 @@
 # Flashcards
 
-A free, open-source spaced repetition app. It installs as a PWA on an
-iPhone and runs in the browser on desktop. It reads your Anki decks and
-schedules reviews with FSRS. Your cards are stored on the device; signing
-in is optional and syncs them between devices. No subscription, no ads.
+**Study your Anki decks on your phone or desktop for free, with FSRS
+scheduling and no account required.**
 
-Live at **https://stevenfarless.github.io/flashcards/**.
+**[Open the app](https://stevenfarless.github.io/flashcards/)** ·
+**[Import an Anki deck](https://stevenfarless.github.io/flashcards/#/import)**
+
+No account needed: choose "Continue without an account" and your cards
+stay on your device. Signing in is optional and syncs your decks and
+review history between devices. No subscription, no ads. The app installs
+as a PWA on an iPhone and runs in the browser on desktop.
+
+| Decks | Study |
+|---|---|
+| ![Decks screen on a phone](docs/screenshots/decks-phone.png) | ![Study screen on a phone](docs/screenshots/study-phone.png) |
+
+## Best for / Not for
+
+**Best for**
+
+- Studying Anki decks on an iPhone without paying for an app, or in a
+  desktop browser with nothing to install.
+- Starting out: simple defaults, a short guided tour, and starter decks
+  linked from the import screen.
+- Keeping your cards on your own device, with optional sign-in sync and
+  a full backup export any time.
+
+**Not for**
+
+- AnkiWeb sync. It is not implemented. Sync here goes through this app's
+  own optional account and covers text and data only.
+- Anki add-ons. None of them run in this app.
+- Decks that depend on heavy template JavaScript. Card scripts are
+  stripped for safety, so those decks may not render or behave the way
+  they do in Anki.
+- Media that follows you between devices. Images, audio and fonts stay
+  on the device that imported them; to move them, export the deck or a
+  full backup and import that package on the other device.
 
 Anki is a trademark of Ankitects Pty Ltd. This is an independent project and
 is not affiliated with or endorsed by Ankitects.
@@ -20,10 +51,6 @@ License v3.0 only (GPL-3.0-only). See [License](#license) below.
 
 ## Screenshots
 
-| Decks | Study |
-|---|---|
-| ![Decks screen on a phone](docs/screenshots/decks-phone.png) | ![Study screen on a phone](docs/screenshots/study-phone.png) |
-
 | Browse | Stats |
 |---|---|
 | ![Browse screen on a phone](docs/screenshots/browse-phone.png) | ![Stats screen on a phone](docs/screenshots/stats-phone.png) |
@@ -35,11 +62,12 @@ License v3.0 only (GPL-3.0-only). See [License](#license) below.
 ## What it is
 
 Anki's scheduling is the best there is, and its deck format is the standard
-everybody shares. The part that shows its age is everything around it: the
-phone experience is a desktop site squeezed into a narrow screen, and the
-iPhone app costs $25.
+everybody shares. This app exists for the cases where price or convenience
+gets in the way, such as studying on an iPhone, where the official app
+costs $25.
 
-This app keeps the parts that make Anki great and rebuilds the rest. Your
+It keeps the parts that make Anki great: the deck format and the
+scheduling. Your
 `.apkg` files import as-is, with your scheduling state, review history, and
 media. Reviews run on FSRS-6, the same algorithm Anki uses by default, and
 SM-2 is there if you prefer the older one. Your cards live on your device in

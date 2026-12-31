@@ -491,6 +491,12 @@ export interface Settings {
   /** First-use tutorial has been shown (or skipped). */
   tutorialSeen: boolean;
   /**
+   * First-run onboarding panel (#315) is done: the sample deck was added
+   * or the panel was dismissed. Once true it never shows again, even if
+   * the collection is emptied later.
+   */
+  onboardingDismissed: boolean;
+  /**
    * Speak each card as it appears (speech synthesis, Spanish cards only).
    * Off by default; the Listen button on the card speaks on demand.
    */

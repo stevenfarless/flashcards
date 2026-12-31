@@ -113,6 +113,7 @@ export const DEFAULT_SETTINGS: Settings = {
   swipe: { left: 'again', right: 'good', up: 'easy', down: 'hard' },
   newIgnoresReviewLimit: false,
   tutorialSeen: false,
+  onboardingDismissed: false,
   simpleMode: true,
   autoplayAudio: false,
 };

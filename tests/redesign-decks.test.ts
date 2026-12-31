@@ -281,6 +281,9 @@ describe('Decks screen (rendered)', () => {
   });
 
   it('keeps Import / Add a note reachable when there are no cards at all', async () => {
+    // After first-run onboarding is dismissed (#315), the plain empty
+    // state is what an empty collection shows.
+    col.saveSettings({ onboardingDismissed: true });
     render(h(DeckList, {}), root);
     await tick();
     expect(root.querySelector('.due-num')?.textContent).toBe('0');
@@ -348,6 +351,7 @@ describe('Decks screen (rendered)', () => {
   });
 
   it('Study now is "All caught up" and disabled with nothing due', async () => {
+    col.saveSettings({ onboardingDismissed: true });
     seedDeck('Spanish', 0);
     render(h(DeckList, {}), root);
     await tick();

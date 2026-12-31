@@ -170,8 +170,12 @@ describe('Decks screen onboarding panel', () => {
     expect(root.querySelector('.summary')).not.toBeNull();
     expect(root.querySelector('.no-cards')).not.toBeNull();
     expect(col.settings.onboardingDismissed).toBe(true);
-    // Focus moves to the summary action, not dropped to the body.
-    expect(document.activeElement?.textContent).toContain('All caught up');
+    // Focus moves to the empty state's Import button, not dropped to
+    // the body. Assert an enabled target: jsdom lets a disabled button
+    // take focus, real browsers do not.
+    const focused = document.activeElement as HTMLButtonElement;
+    expect(focused.textContent).toContain('Import');
+    expect(focused.disabled).toBe(false);
   });
 
   it('Import a deck goes to the Import screen', async () => {

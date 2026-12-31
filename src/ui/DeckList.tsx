@@ -222,10 +222,12 @@ export function DeckList() {
               class="text-btn onboarding-dismiss"
               onClick={() => {
                 dismissOnboarding(col);
-                // The panel unmounts; move focus to the summary action
-                // instead of dropping keyboard/screen-reader focus to body.
+                // The panel unmounts; move focus to the empty state's
+                // Import button instead of dropping keyboard/screen-reader
+                // focus to body. (The summary button is disabled here —
+                // nothing is due — and disabled buttons cannot take focus.)
                 requestAnimationFrame(() =>
-                  document.querySelector<HTMLElement>('.summary .primary-btn')?.focus(),
+                  document.querySelector<HTMLElement>('.no-cards .btn.primary')?.focus(),
                 );
               }}
             >

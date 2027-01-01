@@ -26,6 +26,16 @@ describe('DeviceMetaStore', () => {
     await store.close();
   });
 
+  it('tracks the startup-mode choice, defaulting to none (#341)', async () => {
+    const store = new DeviceMetaStore(`flashcards-meta-test-${Date.now()}-${Math.random()}`);
+    expect(await store.getStartupMode()).toBeNull();
+    await store.setStartupMode('local');
+    expect(await store.getStartupMode()).toBe('local');
+    await store.setStartupMode('auth');
+    expect(await store.getStartupMode()).toBe('auth');
+    await store.close();
+  });
+
   it('tracks the legacy-migration marker', async () => {
     const store = new DeviceMetaStore(`flashcards-meta-test-${Date.now()}-${Math.random()}`);
     expect(await store.getLegacyMigratedTo()).toBeNull();

@@ -1,12 +1,16 @@
 /**
  * Device-level metadata (issue #33, FIREBASE_SYNC_DESIGN.md §12): the list
- * of accounts known on this device and the legacy-migration marker. This
- * lives in its own tiny IndexedDB database (`anki-web-meta`), separate from
+ * of accounts known on this device, the legacy-migration marker, and the
+ * startup-mode choice (#341). This lives in its own tiny IndexedDB
+ * database (`anki-web-meta`), separate from
  * every account's collection database, so it survives sign-out and is never
  * wiped by an account-scoped erase.
  */
 import { openDB, type IDBPDatabase } from 'idb';
 import { DEVICE_META_DB_NAME } from './accounts';
+
+/** Which screen a signed-out launch opens: the local collection or sign-in. */
+export type StartupMode = 'local' | 'auth';
 
 export interface KnownAccount {
   uid: string;
@@ -22,6 +26,14 @@ export interface DeviceMetaLike {
   removeAccount(uid: string): Promise<void>;
   getLegacyMigratedTo(): Promise<string | null>;
   setLegacyMigratedTo(uid: string): Promise<void>;
+  /**
+   * The last explicit startup choice on this device (#341): 'local'
+   * after "Continue without an account", 'auth' after signing in,
+   * signing out, or asking for the sign-in screen. Null when no
+   * choice has been recorded yet (a device from before this existed).
+   */
+  getStartupMode(): Promise<StartupMode | null>;
+  setStartupMode(mode: StartupMode): Promise<void>;
 }
 
 interface KvRow {
@@ -78,6 +90,15 @@ export class DeviceMetaStore implements DeviceMetaLike {
 
   async setLegacyMigratedTo(uid: string): Promise<void> {
     await this.set('legacyMigratedTo', uid);
+  }
+
+  async getStartupMode(): Promise<StartupMode | null> {
+    const mode = await this.get<string>('startupMode');
+    return mode === 'local' || mode === 'auth' ? mode : null;
+  }
+
+  async setStartupMode(mode: StartupMode): Promise<void> {
+    await this.set('startupMode', mode);
   }
 
   async close(): Promise<void> {

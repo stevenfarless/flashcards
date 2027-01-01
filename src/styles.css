@@ -533,6 +533,33 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 .grade-btn.hard { color: var(--orange); background: var(--orange-tint); }
 .grade-btn.good { color: var(--green); background: var(--green-tint); }
 .grade-btn.easy { color: var(--teal); background: var(--teal-tint); }
+/* Practice recording (#345 part 1): one slim row between the card and
+   the grade buttons, so the card keeps the screen and grading keeps
+   its size. Buttons are full touch height; the note wraps under them
+   on a narrow phone instead of squeezing the labels. */
+.practice-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  margin-bottom: 10px; min-height: 44px;
+}
+.practice-btn {
+  min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; flex: none;
+  background: var(--field); color: var(--ink);
+  font-size: 15px; font-weight: 650; letter-spacing: -.01em;
+  transition: transform .16s; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.practice-btn:active:not(:disabled) { transform: scale(.97); }
+.practice-btn:disabled { opacity: .45; cursor: default; }
+.practice-btn.quiet { background: none; color: var(--ink2); padding: 0 10px; }
+.practice-btn.icon-only { padding: 0 12px; }
+.practice-btn.recording { background: var(--red-tint); color: var(--red); }
+.practice-dot {
+  width: 11px; height: 11px; border-radius: 50%; background: var(--red); flex: none;
+  animation: practicePulse 1.2s ease-in-out infinite;
+}
+@keyframes practicePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.practice-stop { width: 11px; height: 11px; border-radius: 3px; background: currentColor; flex: none; }
+.practice-note { font-size: 13px; font-weight: 600; color: var(--ink2); flex: 1 1 150px; min-width: 0; }
 .key-hints { display: none; }
 /* Highlight rule: a focus ring or tap highlight appears only on something
    the user can actually tap. Non-interactive text, labels and counts are

@@ -12,6 +12,7 @@ import { actionSheet, choose, confirm, Icon, prompt, ToastView } from './compone
 import { NoteEditor } from './Editor';
 import { CardInfo } from './CardInfo';
 import { GuidedTour, TOUR_STEPS } from './GuidedTour';
+import { PracticeRecord, PracticeRecorder } from './PracticeRecord';
 
 const RATING_NAMES: Record<Rating, string> = { 1: 'Again', 2: 'Hard', 3: 'Good', 4: 'Easy' };
 const RATING_CLASS: Record<Rating, string> = { 1: 'again', 2: 'hard', 3: 'good', 4: 'easy' };
@@ -127,6 +128,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // Tracked so reveal/advance/replay can drop it instead of letting a
   // late `ended` speak the wrong side's text or stack listeners.
   const pendingTtsRef = useRef<{ audio: HTMLAudioElement; go: () => void } | null>(null);
+  // Practice recording (#345 part 1): one recorder for the screen.
+  // The clip is never saved; advance(), undo, and unmount discard it.
+  const practice = useMemo(() => new PracticeRecorder(), []);
+  useEffect(() => () => practice.discard(), [practice]);
   const cancelPendingTts = useCallback(() => {
     const pending = pendingTtsRef.current;
     if (!pending) return;
@@ -135,13 +140,14 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     pendingTtsRef.current = null;
   }, []);
   const advance = useCallback(() => {
+    practice.discard();
     cancelSpeech();
     cancelPendingTts();
     setTyped('');
     setNext(col.nextCard(session));
     setShowAnswer(false);
     shownAt.current = Date.now();
-  }, [session, cancelPendingTts]);
+  }, [session, cancelPendingTts, practice]);
 
   // Re-check when waiting for learning cards.
   useEffect(() => {
@@ -247,6 +253,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
 
   /** Recorded audio on the visible face wins; otherwise speak the front. */
   const listen = useCallback(() => {
+    practice.stopPlayback();
     const hosts = cardRef.current?.querySelectorAll('.card-host');
     const host = hosts?.[showRef.current ? 1 : 0] as HTMLElement | undefined;
     const audio = host?.shadowRoot?.querySelector('audio');
@@ -271,7 +278,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       return;
     }
     speak();
-  }, [speak, hasSound, isSpanish, rendered]);
+  }, [speak, hasSound, isSpanish, rendered, practice]);
 
   /**
    * Speaks template TTS for a face, sequenced after any recorded audio
@@ -359,6 +366,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   const gradeStack = useRef<{ intent: string; answered: number; recalled: number }[]>([]);
 
   const answer = (rating: Rating) => {
+    practice.discard();
     const card = cur();
     if (!card || !showRef.current) return;
     // A re-fired answer for the same tap is a duplicate of the grade
@@ -389,6 +397,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   };
 
   const undo = () => {
+    practice.discard();
     const entry = col.undo();
     if (!entry) return toast('Nothing to undo');
     toast(`Undid ${entry.label}`);
@@ -494,9 +503,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       if (f !== null) col.setFlag([card.id], f);
     },
     setFlag: (f: number) => card && col.setFlag([card.id], card.flag === f ? 0 : f),
-    edit: () => card && setOverlay({ kind: 'edit', card }),
-    info: () => card && setOverlay({ kind: 'info', card }),
+    edit: () => { practice.discard(); if (card) setOverlay({ kind: 'edit', card }); },
+    info: () => { practice.discard(); if (card) setOverlay({ kind: 'info', card }); },
     replay: () => {
+      practice.stopPlayback();
       const face = showRef.current ? 1 : 0;
       replayAudio(cardRef.current, face);
       const specs = showRef.current ? [...questionTts, ...answerTts] : questionTts;
@@ -581,6 +591,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   }, []);
   const gradeWithFly = (rating: Rating, dir: 'left' | 'right') => {
     if (exitingRef.current) return;
+    practice.discard();
     exitingRef.current = true;
     setExiting(dir);
     setTimeout(() => {
@@ -786,6 +797,17 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       ? `transform: translateX(${drag.dx}px) rotate(${drag.dx / 22}deg); transition: none;`
       : undefined;
 
+  // Recording starts from silence: card audio, template speech, and
+  // the Listen voice all stop so the clip holds only the user.
+  const silenceForRecording = () => {
+    cancelSpeech();
+    cancelPendingTts();
+    setSpeaking(false);
+    cardRef.current?.querySelectorAll('.card-host').forEach((host) => {
+      host.shadowRoot?.querySelectorAll('audio').forEach((a) => a.pause());
+    });
+  };
+
   // The pronunciation button sits in flow on both faces, below the
   // scrolling card content, so it stays reachable after flipping
   // without scrolling the answer and can never slide under the grade
@@ -961,6 +983,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
           </div>
           {toastEl}
           <div class="study-bottom">
+            {tourStep === null && <PracticeRecord recorder={practice} onRecordStart={silenceForRecording} />}
             {!showAnswer ? (
               <button class="primary-btn show-answer" data-tour="showAnswer" onClick={reveal}>
                 Show answer

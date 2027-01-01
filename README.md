@@ -183,6 +183,10 @@ you like and it will not come back.
   voices): a speaker button on the card speaks the field with the device's
   built-in voices, offline where the platform provides them. With "Play audio
   automatically" on, it also speaks when the side is shown.
+- Practice recording while studying: tap Record, say the word, tap Stop, then
+  Play mine to compare with the card audio or speech. The clip is kept in
+  memory for that card only and is never saved; grading or leaving the card
+  throws it away. Browsers that cannot record do not show the button.
 
 **Browse and edit**
 - Browser with Anki search syntax: `deck:`, `tag:`, `is:due|new|learn|review|suspended|buried|marked|leech`,

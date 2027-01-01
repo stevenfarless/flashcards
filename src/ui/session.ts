@@ -1392,7 +1392,20 @@ export class AccountSession {
       ) {
         return true;
       }
-      if (rows.decks.some((row) => (row as { id?: unknown }).id !== DEFAULT_DECK_ID)) return true;
+      // A renamed or described Default deck is guest-made too:
+      // renameDeck preserves the built-in id.
+      if (
+        rows.decks.some((row) => {
+          const deck = row as { id?: unknown; name?: unknown; description?: unknown };
+          return (
+            deck.id !== DEFAULT_DECK_ID ||
+            deck.name !== 'Default' ||
+            (typeof deck.description === 'string' && deck.description !== '')
+          );
+        })
+      ) {
+        return true;
+      }
       if (rows.configs.some((row) => (row as { id?: unknown }).id !== DEFAULT_CONFIG_ID)) return true;
       const builtinIds = new Set(builtinNotetypes(0).map((nt) => nt.id));
       if (rows.notetypes.some((row) => !builtinIds.has(Number((row as { id?: unknown }).id)))) {

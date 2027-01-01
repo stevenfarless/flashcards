@@ -472,6 +472,20 @@ describe('AccountSession', () => {
     expect(h.session.status).toBe('signed-out');
   });
 
+  it('a renamed Default deck still marks a returning guest (#341)', async () => {
+    const h = makeHarness();
+    const legacyPersistence = new MemoryPersistence();
+    h.stores.set(LEGACY_DB_NAME, legacyPersistence);
+    const legacy = new Collection(legacyPersistence);
+    await legacy.load();
+    legacy.renameDeck(1, 'My deck');
+    await legacy.flush();
+
+    await h.session.init();
+    expect(h.session.status).toBe('local');
+    expect(h.session.col.sortedDecks().map((d) => d.name)).toContain('My deck');
+  });
+
   it('relaunch restores a signed-in account to its decks (#341)', async () => {
     const h = makeHarness();
     await h.session.init();

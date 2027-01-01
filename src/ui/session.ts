@@ -18,6 +18,11 @@
  *   Nothing is ever deleted by sign-in or sign-out.
  * - A sign-out whose flush fails aborts instead of discarding unflushed
  *   changes: the old collection stays current and the caller reports it.
+ * - Startup remembers the last explicit choice (#341): a guest who chose
+ *   "Continue without an account" relaunches into their decks, while a
+ *   device that last signed in, signed out, or asked for the sign-in
+ *   screen relaunches there. Devices with no recorded choice adopt an
+ *   existing local collection with real content as a returning guest.
  * - Account deletion (deleteAccount, issue #35) is the only operation
  *   that deletes an account's database or its Firestore subtree. It is
  *   staged: re-authenticate first (before anything destructive, #249),
@@ -36,10 +41,10 @@
  * current account's objects. Tests construct their own AccountSession with
  * injected fakes and use its own accessors instead.
  */
-import { Collection } from '../core/collection';
+import { Collection, DEFAULT_CONFIG_ID, DEFAULT_DECK_ID } from '../core/collection';
 import { IdbPersistence, MemoryPersistence, STORES, type Persistence, type StoreName } from '../core/db';
 import { LEGACY_DB_NAME, accountDbName, deleteIndexedDatabase, isValidEmail, passwordError } from '../core/accounts';
-import { deviceMeta, type DeviceMetaLike } from '../core/deviceMeta';
+import { deviceMeta, type DeviceMetaLike, type StartupMode } from '../core/deviceMeta';
 import {
   createAuthProvider,
   friendlyAuthError,
@@ -66,6 +71,7 @@ import {
   type PendingLinkIntent,
   type PendingLinkStore,
 } from '../core/pendingLink';
+import { builtinNotetypes } from '../core/notetypes';
 import { isStandaloneIos } from './install';
 import { LocalSyncClient, type SyncClientLike } from '../sync/client';
 import { FirestoreSyncClient } from '../sync/firestoreTransport';
@@ -352,17 +358,22 @@ export class AccountSession {
     const hasLinkIntent = this.pendingLinkStore.load() !== null;
     if (user) {
       await this.runTransition(() => this.openAccountInner(user));
+    } else if (!redirectError && !hasIntent && !hasLinkIntent) {
+      // Returning guest (#341): no session is active, but this device
+      // last chose local-only mode — or, on a device with no recorded
+      // choice, a local collection with real content already exists.
+      // Land on those decks instead of a sign-in wall. A redirect
+      // error or a pending deletion/link intent keeps the sign-in
+      // screen, where that outcome is explained.
+      const startupLocal = await this.startupLocalChoice();
+      if (startupLocal !== undefined) {
+        await this.runTransition(() => this.openLocalInner(startupLocal ?? undefined));
+        await this.rememberStartupMode('local');
+      } else {
+        await this.openSignedOut(redirectError);
+      }
     } else {
-      await this.runTransition(async () => {
-        await this.teardownCurrent();
-        const placeholder = await this.freshPlaceholder();
-        this.replace({
-          status: 'signed-out',
-          user: null,
-          col: placeholder,
-          authError: hasIntent || hasLinkIntent ? null : redirectError,
-        });
-      });
+      await this.openSignedOut(hasIntent || hasLinkIntent ? null : redirectError);
     }
     // If this load is the return from a deletion re-authentication
     // redirect, decide whether deletion may resume. This only ever
@@ -1001,6 +1012,9 @@ export class AccountSession {
       }
       const placeholder = await this.freshPlaceholder();
       this.replace({ status: 'signed-out', user: null, col: placeholder, authError: null });
+      // Explicit sign-out relaunches to the sign-in screen (#341),
+      // even when a guest collection also exists on the device.
+      await this.rememberStartupMode('auth');
     });
   }
 
@@ -1278,16 +1292,17 @@ export class AccountSession {
       }
       const placeholder = await this.freshPlaceholder();
       this.replace({ status: 'signed-out', user: null, col: placeholder, authError: null });
+      await this.rememberStartupMode('auth');
     });
     if (localError) throw localError;
     return { deletedDocs };
   }
 
-  /** Opens the legacy local-only collection. */
+  /** Opens the legacy local-only collection and remembers the choice (#341). */
   async continueLocally(): Promise<void> {
     await this.runTransition(async () => {
-      if (this.current.status === 'local') return;
-      await this.openLocalInner();
+      if (this.current.status !== 'local') await this.openLocalInner();
+      await this.rememberStartupMode('local');
     });
   }
 
@@ -1299,7 +1314,113 @@ export class AccountSession {
       await this.teardownCurrent();
       const placeholder = await this.freshPlaceholder();
       this.replace({ status: 'signed-out', user: null, col: placeholder, authError: null });
+      // Asking for the sign-in screen is the last explicit choice:
+      // a relaunch before signing in returns here, not to the decks.
+      await this.rememberStartupMode('auth');
     });
+  }
+
+  /**
+   * Records the startup choice best-effort: a device-meta write
+   * failure must never block opening a collection or signing out.
+   * The next launch simply decides again (an existing guest
+   * collection is re-adopted by startupLocalChoice).
+   */
+  private async rememberStartupMode(mode: StartupMode): Promise<void> {
+    try {
+      await this.meta.setStartupMode(mode);
+    } catch {
+      // Best effort only; see above.
+    }
+  }
+
+  /** Shows the sign-in screen over a fresh placeholder collection. */
+  private async openSignedOut(authError: string | null): Promise<void> {
+    await this.runTransition(async () => {
+      await this.teardownCurrent();
+      const placeholder = await this.freshPlaceholder();
+      this.replace({ status: 'signed-out', user: null, col: placeholder, authError });
+    });
+  }
+
+  /**
+   * Whether a signed-out launch opens the local collection (#341),
+   * and on which persistence: undefined keeps the sign-in screen,
+   * null opens local-only mode on a fresh persistence, and a
+   * persistence is the peeked legacy database to adopt as-is. The
+   * recorded choice wins. With no recorded choice — a device from
+   * before the choice existed — an existing local collection with
+   * real content marks a returning guest; a genuinely new device
+   * (empty or defaults-only local database) gets the sign-in screen
+   * as before, and onboarding after continuing.
+   */
+  private async startupLocalChoice(): Promise<Persistence | null | undefined> {
+    let mode: StartupMode | null = null;
+    try {
+      mode = await this.meta.getStartupMode();
+    } catch {
+      mode = null;
+    }
+    if (mode === 'local') return null;
+    if (mode === 'auth') return undefined;
+    const persistence = this.createPersistence(LEGACY_DB_NAME);
+    if (await this.legacyHasGuestCollection(persistence)) return persistence;
+    await persistence.close?.().catch(() => {});
+    return undefined;
+  }
+
+  /**
+   * Peeks at the legacy local-only database without opening a
+   * Collection on it (loading one would queue default rows and
+   * migrations into a brand-new device's database). Real content
+   * is anything a guest could have made: cards, notes, review
+   * history or events, a deck or config beyond the built-in
+   * Default, a custom note type, media, or a dismissed first-run
+   * panel. Built-in defaults alone are not a guest collection.
+   * An unreadable database reads as no collection: the sign-in
+   * screen still offers "Continue without an account".
+   */
+  private async legacyHasGuestCollection(persistence: Persistence): Promise<boolean> {
+    try {
+      const rows = await persistence.loadAll();
+      if (
+        rows.cards.length > 0 ||
+        rows.notes.length > 0 ||
+        rows.revlog.length > 0 ||
+        rows.events.length > 0 ||
+        rows.media.length > 0
+      ) {
+        return true;
+      }
+      // A renamed or described Default deck is guest-made too:
+      // renameDeck preserves the built-in id.
+      if (
+        rows.decks.some((row) => {
+          const deck = row as { id?: unknown; name?: unknown; description?: unknown };
+          return (
+            deck.id !== DEFAULT_DECK_ID ||
+            deck.name !== 'Default' ||
+            (typeof deck.description === 'string' && deck.description !== '')
+          );
+        })
+      ) {
+        return true;
+      }
+      if (rows.configs.some((row) => (row as { id?: unknown }).id !== DEFAULT_CONFIG_ID)) return true;
+      const builtinIds = new Set(builtinNotetypes(0).map((nt) => nt.id));
+      if (rows.notetypes.some((row) => !builtinIds.has(Number((row as { id?: unknown }).id)))) {
+        return true;
+      }
+      const settings = (rows.meta as { key?: unknown; value?: unknown }[]).find(
+        (m) => m.key === 'settings',
+      )?.value as { onboardingDismissed?: unknown } | undefined;
+      if (settings?.onboardingDismissed === true) return true;
+      const mediaNames = (persistence as { mediaNames?: () => Promise<string[]> }).mediaNames;
+      if (mediaNames && (await mediaNames.call(persistence)).length > 0) return true;
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   private requireProvider(): AuthProvider {
@@ -1321,13 +1442,14 @@ export class AccountSession {
         await this.teardownCurrent();
         const placeholder = await this.freshPlaceholder();
         this.replace({ status: 'signed-out', user: null, col: placeholder, authError: null });
+        await this.rememberStartupMode('auth');
       }
     });
   }
 
-  private async openLocalInner(): Promise<void> {
+  private async openLocalInner(persistence?: Persistence): Promise<void> {
     await this.teardownCurrent();
-    const col = new Collection(this.createPersistence(LEGACY_DB_NAME));
+    const col = new Collection(persistence ?? this.createPersistence(LEGACY_DB_NAME));
     await col.load();
     this.replace({ status: 'local', user: null, col, authError: null });
   }
@@ -1349,6 +1471,7 @@ export class AccountSession {
         this.current = { ...this.current, user };
         this.emit();
       }
+      await this.rememberStartupMode('auth');
       return;
     }
     await this.teardownCurrent();
@@ -1358,6 +1481,10 @@ export class AccountSession {
     await col.load();
     await this.meta.recordAccount(user.uid, user.email);
     this.replace({ status: 'signed-in', user, col, authError: null });
+    // A signed-in device relaunches to the account; if the session
+    // later disappears, the sign-in screen (not the guest decks) is
+    // where the account's data is reached again (#341).
+    await this.rememberStartupMode('auth');
   }
 
   /**

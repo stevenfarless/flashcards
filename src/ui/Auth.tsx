@@ -1,6 +1,7 @@
 /**
- * Sign-in screen (issue #33). Shown when Firebase Auth is configured and
- * no account is signed in. Email/password and Google (redirect flow) are
+ * Sign-in screen (issue #33). Shown when Firebase Auth is configured, no
+ * account is signed in, and the device's startup choice is not local-only
+ * mode (#341). Email/password and Google (redirect flow) are
  * offered, plus "Continue without an account" for local-only mode.
  *
  * "Forgot password?" (#276) switches the same screen to a reset mode:

@@ -35,7 +35,7 @@ import {
   type PendingDeletionStore,
 } from '../src/core/pendingDeletion';
 import { isStandaloneIosEnv } from '../src/ui/install';
-import type { DeviceMetaLike, KnownAccount } from '../src/core/deviceMeta';
+import type { DeviceMetaLike, KnownAccount, StartupMode } from '../src/core/deviceMeta';
 import { Collection } from '../src/core/collection';
 import { MemoryPersistence, type Persistence } from '../src/core/db';
 import { NT_BASIC } from '../src/core/notetypes';
@@ -246,6 +246,7 @@ describe('FirestoreSyncClient.deleteAccountData', () => {
 class MemoryDeviceMeta implements DeviceMetaLike {
   private accounts: KnownAccount[] = [];
   private migratedTo: string | null = null;
+  startupMode: StartupMode | null = null;
   async getKnownAccounts() {
     return [...this.accounts];
   }
@@ -261,6 +262,12 @@ class MemoryDeviceMeta implements DeviceMetaLike {
   }
   async setLegacyMigratedTo(uid: string) {
     this.migratedTo = uid;
+  }
+  async getStartupMode() {
+    return this.startupMode;
+  }
+  async setStartupMode(mode: StartupMode) {
+    this.startupMode = mode;
   }
 }
 

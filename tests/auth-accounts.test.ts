@@ -2,18 +2,20 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { accountDbName, isValidEmail, LEGACY_DB_NAME, passwordError } from '../src/core/accounts';
 import { friendlyAuthError, NO_REDIRECT, type AuthProvider, type AuthUser } from '../src/core/auth';
-import type { DeviceMetaLike, KnownAccount } from '../src/core/deviceMeta';
+import type { DeviceMetaLike, KnownAccount, StartupMode } from '../src/core/deviceMeta';
 import { Collection } from '../src/core/collection';
 import { IdbPersistence, MemoryPersistence, type Persistence, type StoreName } from '../src/core/db';
 import { AccountSession } from '../src/ui/session';
 import { FirestoreSyncClient } from '../src/sync/firestoreTransport';
 import type { FirestoreBackend } from '../src/sync/firestoreBackend';
 import { NT_BASIC } from '../src/core/notetypes';
+import { shouldShowOnboarding } from '../src/core/sampleDeck';
 
 /** In-memory stand-in for the device-level meta store. */
 class MemoryDeviceMeta implements DeviceMetaLike {
   private accounts: KnownAccount[] = [];
   private migratedTo: string | null = null;
+  startupMode: StartupMode | null = null;
   async getKnownAccounts() {
     return [...this.accounts];
   }
@@ -29,6 +31,12 @@ class MemoryDeviceMeta implements DeviceMetaLike {
   }
   async setLegacyMigratedTo(uid: string) {
     this.migratedTo = uid;
+  }
+  async getStartupMode() {
+    return this.startupMode;
+  }
+  async setStartupMode(mode: StartupMode) {
+    this.startupMode = mode;
   }
 }
 
@@ -270,18 +278,14 @@ describe('AccountSession', () => {
     // that drops blobs. Regression test for the first-sign-in media loss.
     const auth = new FakeAuthProvider();
     const meta = new MemoryDeviceMeta();
-    const stores = new Map<string, Persistence>();
     const session = new AccountSession({
       authProvider: auth,
       deviceMetaStore: meta,
-      createPersistence: (name) => {
-        let p = stores.get(name);
-        if (!p) {
-          p = new IdbPersistence(name);
-          stores.set(name, p);
-        }
-        return p;
-      },
+      // Fresh persistence per open, as in production: the session
+      // closes a database on teardown (#341 startup opens the guest
+      // collection before sign-up), and a closed IdbPersistence must
+      // never be handed back out. Rows still share by database name.
+      createPersistence: (name) => new IdbPersistence(name),
     });
     // Pre-auth local data, including a media blob, in the legacy database.
     const legacyPersistence = new IdbPersistence(LEGACY_DB_NAME);
@@ -388,6 +392,171 @@ describe('AccountSession', () => {
     await session.showAuthScreen();
     expect(session.status).toBe('local');
     expect(session.col.sortedDecks().map((d) => d.name)).toContain('Local-deck');
+  });
+
+  // Startup route (#341): a returning guest lands on their decks, a
+  // new device on the sign-in screen, a signed-in device on its
+  // account. A "relaunch" is a fresh AccountSession over the same
+  // auth provider, device meta, and databases.
+  function relaunch(h: Harness): AccountSession {
+    return new AccountSession({
+      authProvider: h.auth,
+      deviceMetaStore: h.meta,
+      createPersistence: (name) => {
+        let p = h.stores.get(name);
+        if (!p) {
+          p = new MemoryPersistence();
+          h.stores.set(name, p);
+        }
+        return p;
+      },
+    });
+  }
+
+  async function seedGuestDeck(h: Harness, deckName: string) {
+    const legacyPersistence = new MemoryPersistence();
+    h.stores.set(LEGACY_DB_NAME, legacyPersistence);
+    const legacy = new Collection(legacyPersistence);
+    await legacy.load();
+    await addDeckWithNote(legacy, deckName);
+  }
+
+  it('relaunch lands a returning guest on their decks, not the sign-in screen (#341)', async () => {
+    const h = makeHarness();
+    await seedGuestDeck(h, 'Guest-deck');
+    // A previously signed-in account is known on this device, as in
+    // the report, and no startup choice was ever recorded.
+    await h.meta.recordAccount('uid-old', 'old@example.com');
+    expect(h.meta.startupMode).toBeNull();
+
+    await h.session.init();
+    expect(h.session.status).toBe('local');
+    expect(h.session.col.sortedDecks().map((d) => d.name)).toContain('Guest-deck');
+    expect(h.meta.startupMode).toBe('local');
+
+    const again = relaunch(h);
+    await again.init();
+    expect(again.status).toBe('local');
+    expect(again.col.sortedDecks().map((d) => d.name)).toContain('Guest-deck');
+  });
+
+  it('a genuinely new device still gets the sign-in screen, then onboarding (#341)', async () => {
+    const h = makeHarness();
+    await h.session.init();
+    expect(h.session.status).toBe('signed-out');
+
+    await h.session.continueLocally();
+    expect(h.session.status).toBe('local');
+    expect(shouldShowOnboarding(h.session.col)).toBe(true);
+    expect(h.meta.startupMode).toBe('local');
+
+    // The recorded guest choice survives relaunch even while the
+    // collection is still empty, and onboarding still shows.
+    const again = relaunch(h);
+    await again.init();
+    expect(again.status).toBe('local');
+    expect(shouldShowOnboarding(again.col)).toBe(true);
+  });
+
+  it('a defaults-only local database is not a returning guest (#341)', async () => {
+    const h = makeHarness();
+    // Opening the local collection once persists only built-in
+    // defaults (Default deck/config, built-in note types).
+    const legacyPersistence = new MemoryPersistence();
+    h.stores.set(LEGACY_DB_NAME, legacyPersistence);
+    const legacy = new Collection(legacyPersistence);
+    await legacy.load();
+    await legacy.flush();
+
+    await h.session.init();
+    expect(h.session.status).toBe('signed-out');
+  });
+
+  it('a renamed Default deck still marks a returning guest (#341)', async () => {
+    const h = makeHarness();
+    const legacyPersistence = new MemoryPersistence();
+    h.stores.set(LEGACY_DB_NAME, legacyPersistence);
+    const legacy = new Collection(legacyPersistence);
+    await legacy.load();
+    legacy.renameDeck(1, 'My deck');
+    await legacy.flush();
+
+    await h.session.init();
+    expect(h.session.status).toBe('local');
+    expect(h.session.col.sortedDecks().map((d) => d.name)).toContain('My deck');
+  });
+
+  it('relaunch restores a signed-in account to its decks (#341)', async () => {
+    const h = makeHarness();
+    await h.session.init();
+    await h.session.signUpWithEmail('a@example.com', 'secret1');
+    await addDeckWithNote(h.session.col, 'A-deck');
+    expect(h.meta.startupMode).toBe('auth');
+
+    const again = relaunch(h);
+    await again.init();
+    expect(again.status).toBe('signed-in');
+    expect(again.col.sortedDecks().map((d) => d.name)).toContain('A-deck');
+  });
+
+  it('explicit sign-out relaunches to the sign-in screen, guest data intact (#341)', async () => {
+    const h = makeHarness();
+    await seedGuestDeck(h, 'Guest-deck');
+    await h.session.init();
+    expect(h.session.status).toBe('local');
+
+    await h.session.signUpWithEmail('a@example.com', 'secret1');
+    await h.session.signOut();
+    expect(h.session.status).toBe('signed-out');
+    expect(h.meta.startupMode).toBe('auth');
+
+    const again = relaunch(h);
+    await again.init();
+    expect(again.status).toBe('signed-out');
+    expect(again.col.sortedDecks().map((d) => d.name)).toEqual(['Default']);
+
+    // The guest collection was never deleted: continuing as a guest
+    // brings it back, and the next relaunch stays with the guest.
+    await again.continueLocally();
+    expect(again.status).toBe('local');
+    expect(again.col.sortedDecks().map((d) => d.name)).toContain('Guest-deck');
+    const third = relaunch(h);
+    await third.init();
+    expect(third.status).toBe('local');
+    expect(third.col.sortedDecks().map((d) => d.name)).toContain('Guest-deck');
+  });
+
+  it('asking for the sign-in screen relaunches there until a choice is made (#341)', async () => {
+    const h = makeHarness();
+    await seedGuestDeck(h, 'Guest-deck');
+    await h.session.init();
+    expect(h.session.status).toBe('local');
+
+    await h.session.showAuthScreen();
+    expect(h.session.status).toBe('signed-out');
+    expect(h.meta.startupMode).toBe('auth');
+
+    const again = relaunch(h);
+    await again.init();
+    expect(again.status).toBe('signed-out');
+
+    await again.continueLocally();
+    expect(again.status).toBe('local');
+    expect(again.col.sortedDecks().map((d) => d.name)).toContain('Guest-deck');
+  });
+
+  it('a failed sign-in redirect still lands on the sign-in screen with its error (#341)', async () => {
+    const h = makeHarness();
+    await seedGuestDeck(h, 'Guest-deck');
+    h.auth.checkRedirect = async () => ({
+      error: 'Google sign-in failed.',
+      errorCode: 'auth/unknown',
+      operationType: null,
+      uid: null,
+    });
+    await h.session.init();
+    expect(h.session.status).toBe('signed-out');
+    expect(h.session.snapshot.authError).toBe('Google sign-in failed.');
   });
 
   it('requests a password reset for the trimmed address (#276)', async () => {

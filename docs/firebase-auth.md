@@ -144,7 +144,15 @@ the config.
   must sign out on each device. A true session manager stays out of
   scope unless a backend is ever adopted.
 - **Local-only mode:** "Continue without an account" uses the legacy
-  `anki-web` database, exactly as before Auth existed.
+  `anki-web` database, exactly as before Auth existed. The choice is
+  remembered on the device (in `anki-web-meta`): a guest relaunches
+  straight into their decks instead of the sign-in screen (#341), and
+  a local collection with real content from before the choice existed
+  is adopted the same way. Signing in, signing out, or asking for the
+  sign-in screen from Settings records the opposite choice, so those
+  devices relaunch to the sign-in screen; a genuinely new device
+  (empty local database) also starts there, with first-run onboarding
+  after continuing without an account.
 - **Known accounts:** the device remembers which accounts have signed in
   (email + UID, in the device-level `anki-web-meta` database) so the
   sign-in screen can offer them for quick re-entry.

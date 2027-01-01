@@ -56,7 +56,7 @@ import {
   type RedirectOutcome,
 } from '../src/core/auth';
 import { MemoryPersistence, type Persistence } from '../src/core/db';
-import type { DeviceMetaLike, KnownAccount } from '../src/core/deviceMeta';
+import type { DeviceMetaLike, KnownAccount, StartupMode } from '../src/core/deviceMeta';
 import {
   createPendingLinkIntent,
   evaluatePendingLink,
@@ -70,6 +70,7 @@ import { AccountSession } from '../src/ui/session';
 class MemoryDeviceMeta implements DeviceMetaLike {
   private accounts: KnownAccount[] = [];
   private migratedTo: string | null = null;
+  startupMode: StartupMode | null = null;
   async getKnownAccounts() {
     return [...this.accounts];
   }
@@ -85,6 +86,12 @@ class MemoryDeviceMeta implements DeviceMetaLike {
   }
   async setLegacyMigratedTo(uid: string) {
     this.migratedTo = uid;
+  }
+  async getStartupMode() {
+    return this.startupMode;
+  }
+  async setStartupMode(mode: StartupMode) {
+    this.startupMode = mode;
   }
 }
 

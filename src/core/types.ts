@@ -497,8 +497,9 @@ export interface Settings {
    */
   onboardingDismissed: boolean;
   /**
-   * Speak each card as it appears (speech synthesis, Spanish cards only).
-   * Off by default; the Listen button on the card speaks on demand.
+   * Play each card's audio as it appears: recorded audio, template
+   * text-to-speech, and spoken Spanish. Off by default; the Listen
+   * button on the card plays on demand either way.
    */
   autoplayAudio: boolean;
   /**

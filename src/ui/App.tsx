@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useReducer, useState } from 'preact/hooks';
 import { useRoute, useToast, applyTheme, col, navigate, toast, useAddCardSheet, useCol, useSession } from './state';
 import { Icon, Sheet, ToastView } from './components';
 import { session } from './session';
@@ -8,7 +8,8 @@ import type { PendingLinkAction } from '../core/pendingLink';
 import { AuthScreen } from './Auth';
 import { DeckList } from './DeckList';
 import { DeckDetail } from './DeckDetail';
-import { deckColor } from './deckUtil';
+import { deckColor, totalDue } from './deckUtil';
+import type { DeckNode } from '../core/collection';
 import { Study } from './Study';
 import { Browse, SearchHelp } from './Browse';
 import { AddScreen, EditScreen } from './Editor';
@@ -31,27 +32,13 @@ const TABS = [
 
 // Deck colours live in deckUtil now (shared with the deck tiles).
 
-/** Total cards due today across all real decks (filtered decks excluded).
- * Roots aggregate their subdecks, so summing roots counts every card once:
- * summing every deck double-counted nested decks (a parent's counts
- * already include its children). */
-function totalDue(): number {
-  let n = 0;
-  for (const node of col.deckTree()) {
-    if (node.deck.dyn) continue;
-    n += node.counts.new + node.counts.learn + node.counts.review;
-  }
-  return n;
-}
-
 /** Opens Browse and puts the cursor in its search field. */
 function focusBrowseSearch() {
   navigate('browse');
   setTimeout(() => document.getElementById('browse-search')?.focus(), 60);
 }
 
-function Sidebar({ head, due }: { head: string | undefined; due: number }) {
-  const roots = col.deckTree();
+function Sidebar({ head, due, roots }: { head: string | undefined; due: number; roots: DeckNode[] }) {
   // The search shortcut is Cmd+K on Mac, Ctrl+K everywhere else.
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '');
   return (
@@ -307,6 +294,14 @@ export function App() {
   // the sign-in screen: no deck UI, so the previous account's data can
   // never leak into view (issue #33).
   const inCollection = snap.status === 'local' || snap.status === 'signed-in';
+  // One deck-tree snapshot per render, shared by the tab/sidebar badge,
+  // the sidebar deck rows and the Decks summary (#342). The learning
+  // count grows as intraday cards come due, with no collection change
+  // to trigger a render, so surfaces that each snapshot at their own
+  // moment can disagree on screen at the same time.
+  const tree = inCollection ? col.deckTree() : [];
+  const due = totalDue(tree);
+  const [, refreshCounts] = useReducer((x: number, _: void) => x + 1, 0);
   // Bumped to replay the guided tour from Settings; Study starts it when
   // it mounts (or is already showing the deck).
   const [tourNonce, setTourNonce] = useState(0);
@@ -328,11 +323,24 @@ export function App() {
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const on = () => applyTheme();
     mq.addEventListener('change', on);
-    // Day rollover while the app stays open.
-    const t = setInterval(() => col.checkDayRollover(), 60_000);
+    // Day rollover while the app stays open, and due counts that move
+    // with the clock alone: intraday learning cards enter the count as
+    // they come due (#342), so re-render on a timer and on return to
+    // the foreground (timers are suspended while backgrounded) instead
+    // of waiting for the next collection change.
+    const refresh = () => {
+      col.checkDayRollover();
+      refreshCounts();
+    };
+    const t = setInterval(refresh, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       mq.removeEventListener('change', on);
       clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 
@@ -354,7 +362,7 @@ export function App() {
   let screen;
   switch (head ?? '') {
     case '':
-      screen = <DeckList />;
+      screen = <DeckList tree={tree} />;
       break;
     case 'deck':
       screen = <DeckDetail key={a} deckId={Number(a)} />;
@@ -411,7 +419,7 @@ export function App() {
       screen = a === 'shortcuts' ? <ShortcutsHelp /> : <SearchHelp />;
       break;
     default:
-      screen = <DeckList />;
+      screen = <DeckList tree={tree} />;
   }
   void b;
   // The switch above builds (but does not mount) the deck UI vnode; the
@@ -430,11 +438,10 @@ export function App() {
     screen = <AuthScreen />;
   }
 
-  const due = totalDue();
   const hideTabs = !inCollection || head === 'study' || head === 'add' || head === 'edit';
   return (
     <div class="app">
-      {inCollection && <Sidebar head={head} due={due} />}
+      {inCollection && <Sidebar head={head} due={due} roots={tree} />}
       <div class="main">
         {screen}
         {!hideTabs && (

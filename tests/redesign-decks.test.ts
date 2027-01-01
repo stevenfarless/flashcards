@@ -12,7 +12,10 @@ import { NT_BASIC } from '../src/core/notetypes';
 import { col } from '../src/ui/state';
 import { DeckList } from '../src/ui/DeckList';
 import { DeckDetail } from '../src/ui/DeckDetail';
-import { deckProgress, goalPercent, retentionForDeck, studiedToday } from '../src/ui/deckUtil';
+import { App } from '../src/ui/App';
+import { initSession } from '../src/ui/session';
+import { CardState } from '../src/core/types';
+import { deckProgress, goalPercent, retentionForDeck, studiedToday, totalDue } from '../src/ui/deckUtil';
 
 // Redesign PR 2 (Decks + deck detail + deck menu): spec sections 2, 4, 9,
 // 10 and the audit mapping in 12 for #112, #113, #114, #116 (Decks parts).
@@ -27,6 +30,21 @@ const util = read('src/ui/deckUtil.ts');
 // Preact schedules effects on requestAnimationFrame; a plain microtask tick
 // is not enough for them to flush in jsdom.
 const tick = () => new Promise<void>((r) => setTimeout(r, 50));
+
+// jsdom does not provide matchMedia; App calls it in an effect (real
+// browsers always have it). Same stub as redesign-pr4.test.ts.
+if (typeof window.matchMedia !== 'function') {
+  (window as unknown as { matchMedia: typeof window.matchMedia }).matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+}
 
 const T0 = new Date(2026, 9, 29, 12, 0, 0).getTime();
 const DAY = 24 * 60 * 60 * 1000;
@@ -214,7 +232,7 @@ describe('Decks screen (rendered)', () => {
   it('shows the summary totals, labelled breakdown and goal ring', async () => {
     seedDeck('Spanish', 3);
     seedDeck('French', 2);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(root.querySelector('.due-num')?.textContent).toBe('5');
     expect(root.querySelector('.due-label')?.textContent).toBe('cards due today');
@@ -234,7 +252,7 @@ describe('Decks screen (rendered)', () => {
   it('lists decks with labelled counts and due pills', async () => {
     seedDeck('Spanish', 3);
     seedDeck('French', 2);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     const spanish = rowNamed('Spanish')!;
     expect(spanish.querySelector('.deck-sub')?.textContent).toContain('3 new');
@@ -248,7 +266,7 @@ describe('Decks screen (rendered)', () => {
     seedDeck('Anatomy: upper limb and thorax', 1);
     seedDeck('Anatomy: upper limb and abdomen', 1);
     seedDeck('Step 1 style (renal, IBD, thyroid)', 1);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     for (const name of ['Anatomy: upper limb and thorax', 'Anatomy: upper limb and abdomen', 'Step 1 style (renal, IBD, thyroid)']) {
       const row = rowNamed(name)!;
@@ -261,7 +279,7 @@ describe('Decks screen (rendered)', () => {
   it('lists an empty deck with "No cards yet" and an "Add cards" pill (#114)', async () => {
     seedDeck('Spanish', 1);
     col.getOrCreateDeck('Empty');
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     const empty = rowNamed('Empty')!;
     expect(empty.querySelector('.deck-sub')?.textContent).toBe('No cards yet');
@@ -270,7 +288,7 @@ describe('Decks screen (rendered)', () => {
 
   it('shows a new deck immediately at 0 cards', async () => {
     seedDeck('Spanish', 1);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(rowNamed('German')).toBeUndefined();
     col.getOrCreateDeck('German');
@@ -284,7 +302,7 @@ describe('Decks screen (rendered)', () => {
     // After first-run onboarding is dismissed (#315), the plain empty
     // state is what an empty collection shows.
     col.saveSettings({ onboardingDismissed: true });
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(root.querySelector('.due-num')?.textContent).toBe('0');
     expect(rowNamed('Default')?.querySelector('.deck-sub')?.textContent).toBe('No cards yet');
@@ -296,7 +314,7 @@ describe('Decks screen (rendered)', () => {
   it('counts nested-deck cards once in the summary total', async () => {
     const child = col.getOrCreateDeck('Lang::Words');
     for (let i = 0; i < 3; i++) col.addNote(NT_BASIC, [`q${i}`, `a${i}`], [], child.id);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(root.querySelector('.due-num')?.textContent).toBe('3');
   });
@@ -305,7 +323,7 @@ describe('Decks screen (rendered)', () => {
     const subs = ['A', 'B', 'C', 'D'].map((n) => seedDeck(`Hebrew::${n}`, 30));
     const parent = col.deckByName('Hebrew')!;
     col.saveConfig({ ...col.configFor(parent.id), newPerDay: 20 });
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(root.querySelector('.due-num')?.textContent).toBe('20');
     expect(rowNamed('Hebrew')?.querySelector('.due-pill')?.textContent).toBe('20 due');
@@ -335,7 +353,7 @@ describe('Decks screen (rendered)', () => {
 
   it('opens the deck detail when a row is tapped', async () => {
     const deck = seedDeck('Spanish', 2);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     (rowNamed('Spanish') as HTMLElement).click();
     expect(location.hash).toBe(`#/deck/${deck.id}`);
@@ -344,7 +362,7 @@ describe('Decks screen (rendered)', () => {
   it('Study now picks the deck with the most due', async () => {
     const spanish = seedDeck('Spanish', 3);
     seedDeck('French', 2);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     (root.querySelector('.summary .primary-btn') as HTMLButtonElement).click();
     expect(location.hash).toBe(`#/study/${spanish.id}`);
@@ -353,7 +371,7 @@ describe('Decks screen (rendered)', () => {
   it('Study now is "All caught up" and disabled with nothing due', async () => {
     col.saveSettings({ onboardingDismissed: true });
     seedDeck('Spanish', 0);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     const btn = root.querySelector('.summary .primary-btn') as HTMLButtonElement;
     expect(btn.textContent).toContain('All caught up');
@@ -677,10 +695,49 @@ describe('App wiring for the Decks slice', () => {
   it('counts nested-deck cards once in the tab badge total', () => {
     // A parent's counts already include its children, so summing every deck
     // double-counted nested decks (verified: 6 for 3 cards before the fix).
-    expect(app).toContain('for (const node of col.deckTree())');
-    const start = app.indexOf('function totalDue()');
-    const end = app.indexOf('\n}\n', start);
-    expect(app.slice(start, end)).not.toContain('sortedDecks');
+    // The badge total is totalDue over the shared tree snapshot (#342).
+    expect(util).toContain('export function totalDue(tree: DeckNode[])');
+    expect(app).toContain('const due = totalDue(tree)');
+    expect(app).toContain('<DeckList tree={tree} />');
+    const start = util.indexOf('export function totalDue');
+    const end = util.indexOf('\n}\n', start);
+    expect(util.slice(start, end)).not.toContain('sortedDecks');
+  });
+
+  it('badge and summary move together as learning cards come due (#342)', async () => {
+    // 1 new card plus 2 intraday learning cards due in 10 minutes.
+    // With learn-ahead off they are not counted yet; once due, both
+    // surfaces must show 3. Before the fix each surface snapshotted
+    // counts at its own moment (and nothing refreshed on the clock
+    // alone), so the badge could read 28 while the summary read 30.
+    // App gates on the session; open the local collection first, then
+    // seed into it (init replaces the placeholder collection).
+    await initSession();
+    await col.wipe();
+    col.clock = () => now;
+    seedDeck('Spanish', 3);
+    const cards = [...col.cards.values()];
+    col.bulk('setup', (api) => {
+      for (const c of cards.slice(1)) {
+        api.putCard({ ...c, state: CardState.Learning, step: 0, due: now + 10 * 60_000 });
+      }
+    });
+    expect(totalDue(col.deckTree())).toBe(1);
+    render(h(App, {}), root);
+    await tick();
+    expect(root.querySelector('.tab-badge')?.textContent).toBe('1');
+    expect(root.querySelector('.due-num')?.textContent).toBe('1');
+    // Time passes with no collection change (app backgrounded, then
+    // brought back to the foreground after the cards came due).
+    now += 11 * 60_000;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await tick();
+    expect(root.querySelector('.tab-badge')?.textContent).toBe('3');
+    expect(root.querySelector('.due-num')?.textContent).toBe('3');
+    const brk = root.querySelector('.due-break')?.textContent ?? '';
+    expect(brk).toContain('1 new');
+    expect(brk).toContain('2 learning');
   });
 
   it('shares one deck-colour definition with the tiles', () => {

@@ -20,7 +20,7 @@ describe('quota note on the deck list (issue #35)', () => {
     const container = document.createElement('div');
     try {
       setSyncStatus({ state: 'quota', message: 'Sync paused — the shared free quota is used up for today.' });
-      render(h(DeckList, null), container);
+      render(h(DeckList, { tree: undefined }), container);
       await tick();
       expect(container.textContent).toContain('shared free quota is used up for today');
       expect(container.textContent).toContain('Your reviews are saved on this device and will sync tomorrow');
@@ -31,7 +31,7 @@ describe('quota note on the deck list (issue #35)', () => {
       // mounted with until the client notifies a change.
       render(null, container);
       setSyncStatus({ state: 'idle', lastSync: Date.now() });
-      render(h(DeckList, null), container);
+      render(h(DeckList, { tree: undefined }), container);
       await tick();
       expect(container.textContent).not.toContain('shared free quota is used up for today');
       expect(container.textContent).toContain('Back up from Settings');

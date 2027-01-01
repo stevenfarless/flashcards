@@ -20,6 +20,24 @@ export const deckColor = (deck: { id: number; color?: string }) =>
 /** Cards due today in a counts object (new + learning + review). */
 export const dueOfCounts = (c: Counts): number => c.new + c.learn + c.review;
 
+/**
+ * Total cards due today across all real decks (filtered decks excluded),
+ * from one deck-tree snapshot. Roots aggregate their subdecks, so summing
+ * roots counts every card once. The tab badge and the Decks summary must
+ * both read this from the same snapshot (#342): the learning count is
+ * time-dependent (intraday cards enter it as they come due), so two
+ * snapshots taken at different moments can legitimately differ, and
+ * showing both at once reads as a bug.
+ */
+export function totalDue(tree: DeckNode[]): number {
+  let n = 0;
+  for (const node of tree) {
+    if (node.deck.dyn) continue;
+    n += dueOfCounts(node.counts);
+  }
+  return n;
+}
+
 /** Finds a deck node anywhere in the deck tree (roots nest children). */
 export function findDeckNode(nodes: DeckNode[], deckId: number): DeckNode | undefined {
   for (const n of nodes) {

@@ -5,7 +5,7 @@ import { useSyncStatus } from './sync';
 import { Icon, NavBar } from './components';
 import { DeckPromptSheet } from './sheets';
 import type { DeckNode } from '../core/collection';
-import { deckColor, deckProgress, dueOfCounts, goalPercent, studiedToday } from './deckUtil';
+import { deckColor, deckProgress, dueOfCounts, goalPercent, studiedToday, totalDue } from './deckUtil';
 
 // Redesign PR 2 — Decks screen (spec sections 2, 10, 12).
 //
@@ -146,23 +146,24 @@ function DeckRows({ nodes, depth }: { nodes: DeckNode[]; depth: number }) {
   );
 }
 
-export function DeckList() {
+export function DeckList({ tree: providedTree }: { tree?: DeckNode[] }) {
   useCol();
   const sync = useSyncStatus();
   const [deckPrompt, setDeckPrompt] = useState(false);
-  const tree = col.deckTree();
+  // App passes its per-render snapshot so the summary and the tab badge
+  // always show the same count (#342); standalone renders snapshot here.
+  const tree = providedTree ?? col.deckTree();
   const empty = col.cards.size === 0;
   const onboarding = shouldShowOnboarding(col);
   // Roots aggregate their subdecks, so summing roots counts every card
   // once. Filtered decks are excluded, as in the tab badge.
-  let totalDue = 0;
+  const total = totalDue(tree);
   const sums = { new: 0, learn: 0, review: 0 };
   let best: DeckNode | undefined;
   let bestDue = -1;
   for (const n of tree) {
     if (n.deck.dyn) continue;
     const due = dueOfCounts(n.counts);
-    totalDue += due;
     sums.new += n.counts.new;
     sums.learn += n.counts.learn;
     sums.review += n.counts.review;
@@ -172,7 +173,7 @@ export function DeckList() {
     }
   }
   const studied = studiedToday();
-  const pct = goalPercent(studied, totalDue);
+  const pct = goalPercent(studied, total);
   const dateLine = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
   return (
@@ -238,7 +239,7 @@ export function DeckList() {
         <div class="summary">
           <div class="summary-top">
             <div>
-              <div class="due-num">{totalDue}</div>
+              <div class="due-num">{total}</div>
               <div class="due-label">cards due today</div>
               <div class="due-break">
                 <DotCount n={sums.new} kind="new" label="new" />
@@ -268,13 +269,13 @@ export function DeckList() {
           </div>
           <button
             class="primary-btn"
-            disabled={totalDue === 0}
+            disabled={total === 0}
             onClick={() => {
               if (best && bestDue > 0) navigate(`study/${best.deck.id}`);
             }}
           >
             <Icon name="play" />
-            {totalDue === 0 ? 'All caught up' : 'Study now'}
+            {total === 0 ? 'All caught up' : 'Study now'}
           </button>
         </div>
         )}

@@ -140,7 +140,7 @@ describe('Decks screen onboarding panel', () => {
   }
 
   it('offers Study sample / Import / Create instead of the empty summary', async () => {
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(root.querySelector('.onboarding')).not.toBeNull();
     expect(root.querySelector('.summary')).toBeNull();
@@ -151,7 +151,7 @@ describe('Decks screen onboarding panel', () => {
   });
 
   it('Study the sample deck goes straight to a card to grade', async () => {
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     buttonWith('Study the sample deck')!.click();
     await tick();
@@ -162,7 +162,7 @@ describe('Decks screen onboarding panel', () => {
   });
 
   it('Not now dismisses the panel and brings back the plain empty state', async () => {
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     buttonWith('Not now')!.click();
     await tick();
@@ -179,7 +179,7 @@ describe('Decks screen onboarding panel', () => {
   });
 
   it('Import a deck goes to the Import screen', async () => {
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     buttonWith('Import a deck')!.click();
     await tick();
@@ -193,7 +193,7 @@ describe('Decks screen onboarding panel', () => {
       const [sheet] = useAddCardSheet();
       return h('div', { class: 'sheet-probe' }, sheet ? 'open' : 'closed');
     }
-    render(h('div', null, h(DeckList, {}), h(Probe, {})), root);
+    render(h('div', null, h(DeckList, { tree: undefined }), h(Probe, {})), root);
     await tick();
     expect(root.querySelector('.sheet-probe')?.textContent).toBe('closed');
     buttonWith('Create your own cards')!.click();
@@ -204,7 +204,7 @@ describe('Decks screen onboarding panel', () => {
   it('does not show once the user has a card of their own', async () => {
     const deck = col.getOrCreateDeck('Spanish');
     col.addNote(NT_BASIC, ['hola', 'hello'], [], deck.id);
-    render(h(DeckList, {}), root);
+    render(h(DeckList, { tree: undefined }), root);
     await tick();
     expect(root.querySelector('.onboarding')).toBeNull();
     expect(root.querySelector('.summary')).not.toBeNull();

@@ -32,6 +32,8 @@ class FakeStream {
 class FakeMediaRecorder {
   static instances: FakeMediaRecorder[] = [];
   static supported: (mime: string) => boolean = () => true;
+  /** Real MediaRecorder.stop() is async; the fake can be too. */
+  static asyncStop = false;
   static isTypeSupported(mime: string) {
     return FakeMediaRecorder.supported(mime);
   }
@@ -52,8 +54,12 @@ class FakeMediaRecorder {
   }
   stop() {
     this.state = 'inactive';
-    this.ondataavailable?.({ data: new Blob(['voice'], { type: this.mimeType }) });
-    this.onstop?.();
+    const emit = () => {
+      this.ondataavailable?.({ data: new Blob(['voice'], { type: this.mimeType }) });
+      this.onstop?.();
+    };
+    if (FakeMediaRecorder.asyncStop) setTimeout(emit, 0);
+    else emit();
   }
 }
 
@@ -87,6 +93,7 @@ function button(label: string): HTMLButtonElement {
 beforeEach(() => {
   FakeMediaRecorder.instances = [];
   FakeMediaRecorder.supported = () => true;
+  FakeMediaRecorder.asyncStop = false;
   FakeAudio.instances = [];
   getUserMedia = vi.fn(async () => new FakeStream());
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -193,6 +200,50 @@ describe('practice recorder', () => {
     expect(FakeMediaRecorder.instances[0].stream.tracks[0].stopped).toBe(true);
   });
 
+  it('a discarded recorder\'s late stop event cannot kill the next recording', async () => {
+    FakeMediaRecorder.asyncStop = true;
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    recorder.discard();
+    // Tracks stop synchronously on discard, not when onstop fires.
+    expect(FakeMediaRecorder.instances[0].stream.tracks[0].stopped).toBe(true);
+    await recorder.start();
+    expect(recorder.state.status).toBe('recording');
+    await tick(); // the first recorder's stop event arrives now
+    expect(recorder.state.status).toBe('recording');
+    expect(FakeMediaRecorder.instances[1].stream.tracks[0].stopped).toBe(false);
+    recorder.stopRecording();
+    await tick();
+    expect(recorder.state.status).toBe('recorded');
+  });
+
+  it('a double Stop finishes once, with the clip intact', async () => {
+    FakeMediaRecorder.asyncStop = true;
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    recorder.stopRecording();
+    recorder.stopRecording();
+    await tick();
+    expect(recorder.state.status).toBe('recorded');
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('a denied Record again keeps the previous clip', async () => {
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    recorder.stopRecording();
+    expect(recorder.state.status).toBe('recorded');
+    getUserMedia.mockRejectedValueOnce(
+      Object.assign(new Error('denied'), { name: 'NotAllowedError' }),
+    );
+    await recorder.start();
+    expect(recorder.state.status).toBe('recorded');
+    expect(recorder.state.message).toContain('Microphone access is blocked');
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    recorder.play();
+    expect(FakeAudio.instances[0].src).toBe('blob:practice-1');
+  });
+
   it('reports unsupported where MediaRecorder or getUserMedia is missing', () => {
     expect(PracticeRecorder.supported()).toBe(true);
     vi.stubGlobal('MediaRecorder', undefined);
@@ -281,8 +332,12 @@ describe('practice recording on the study screen', () => {
     await tick();
     expect(FakeAudio.instances[0].play).toHaveBeenCalledTimes(1);
 
-    // Flipping to compare with the answer keeps the clip.
+    // Flipping stops playback so answer audio never overlaps it, but
+    // keeps the clip for Play mine on the answer side.
     button('Show answer').click();
+    await tick();
+    expect(FakeAudio.instances[0].pause).toHaveBeenCalled();
+    button('Play mine').click();
     await tick();
     expect(button('Stop')).toBeTruthy();
 
@@ -295,6 +350,33 @@ describe('practice recording on the study screen', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:practice-1');
     expect(button('Record')).toBeTruthy();
     expect(root.textContent).not.toContain('Play mine');
+  });
+
+  it('flipping ends a recording and keeps the clip', async () => {
+    const deck = seedDeck();
+    render(h(Study, { deckId: deck.id }), root);
+    await tick();
+    await tick();
+    button('Record').click();
+    await tick();
+    expect(root.textContent).toContain('Recording');
+    button('Show answer').click();
+    await tick();
+    expect(FakeMediaRecorder.instances[0].stream.tracks[0].stopped).toBe(true);
+    expect(button('Play mine')).toBeTruthy();
+  });
+
+  it('opening the More actions sheet discards a live recording', async () => {
+    const deck = seedDeck();
+    render(h(Study, { deckId: deck.id }), root);
+    await tick();
+    await tick();
+    button('Record').click();
+    await tick();
+    root.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
+    await tick();
+    expect(FakeMediaRecorder.instances[0].stream.tracks[0].stopped).toBe(true);
+    expect(createObjectURL).not.toHaveBeenCalled();
   });
 
   it('releases the microphone when the study screen closes mid-recording', async () => {

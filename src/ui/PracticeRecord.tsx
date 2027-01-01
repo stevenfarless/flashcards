@@ -67,6 +67,14 @@ export class PracticeRecorder {
   private generation = 0;
   /** True while a stop is a discard, so onstop keeps nothing. */
   private discarding = false;
+  /** True between stop() and onstop, so a double Stop is a no-op. */
+  private stopping = false;
+
+  /** Recording, waiting on permission, or playing the clip back. */
+  get busy(): boolean {
+    const st = this.state.status;
+    return st === 'requesting' || st === 'recording' || st === 'playing';
+  }
 
   static supported(): boolean {
     return (
@@ -91,7 +99,11 @@ export class PracticeRecorder {
   async start(): Promise<void> {
     if (this.state.status === 'requesting' || this.state.status === 'recording') return;
     this.stopPlayback();
-    this.clearClip();
+    // The old clip is only thrown away once the new recording is
+    // actually running, so a denied Record again keeps it.
+    const prevSeconds = this.state.seconds;
+    const fail = (message: string) =>
+      this.set({ status: this.clipUrl ? 'recorded' : 'error', seconds: prevSeconds, message });
     const gen = ++this.generation;
     this.set({ status: 'requesting', seconds: 0, message: null });
     let stream: MediaStream;
@@ -99,7 +111,7 @@ export class PracticeRecorder {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
       if (gen !== this.generation) return;
-      this.set({ status: 'error', seconds: 0, message: errorMessage(err) });
+      fail(errorMessage(err));
       return;
     }
     if (gen !== this.generation) {
@@ -108,25 +120,38 @@ export class PracticeRecorder {
       return;
     }
     this.stream = stream;
-    const mimeType = MIME_CANDIDATES.find(
-      (m) => typeof MediaRecorder.isTypeSupported !== 'function' || MediaRecorder.isTypeSupported(m),
-    );
+    // Without isTypeSupported there is no way to know, so pass no
+    // mime type and let the browser use its own default.
+    const mimeType =
+      typeof MediaRecorder.isTypeSupported === 'function'
+        ? MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m))
+        : undefined;
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     } catch {
       this.releaseStream();
-      this.set({ status: 'error', seconds: 0, message: 'Recording could not start in this browser.' });
+      fail('Recording could not start in this browser.');
       return;
     }
     this.recorder = recorder;
+    this.stopping = false;
     this.chunks = [];
     this.discarding = false;
+    // Handlers check identity: a discarded recorder's stop event can
+    // arrive after a new recording has started on the next card, and
+    // it must not finish or kill that new recording.
     recorder.ondataavailable = (e) => {
+      if (this.recorder !== recorder) return;
       if (e.data && e.data.size > 0) this.chunks.push(e.data);
     };
-    recorder.onstop = () => this.finishRecording();
+    recorder.onstop = () => {
+      if (this.recorder !== recorder) return;
+      this.finishRecording();
+    };
     recorder.onerror = () => {
+      if (this.recorder !== recorder) return;
+      this.stopping = false;
       this.releaseStream();
       this.recorder = null;
       this.clearTimer();
@@ -139,9 +164,10 @@ export class PracticeRecorder {
     } catch {
       this.releaseStream();
       this.recorder = null;
-      this.set({ status: 'error', seconds: 0, message: 'Recording could not start in this browser.' });
+      fail('Recording could not start in this browser.');
       return;
     }
+    this.clearClip();
     this.startedAt = Date.now();
     this.set({ status: 'recording', seconds: 0, message: null });
     this.timer = setInterval(() => {
@@ -155,7 +181,8 @@ export class PracticeRecorder {
   }
 
   stopRecording(): void {
-    if (this.state.status !== 'recording' || !this.recorder) return;
+    if (this.state.status !== 'recording' || !this.recorder || this.stopping) return;
+    this.stopping = true;
     this.clearTimer();
     try {
       this.recorder.stop();
@@ -165,6 +192,7 @@ export class PracticeRecorder {
   }
 
   private finishRecording() {
+    this.stopping = false;
     this.clearTimer();
     const seconds = Math.min(
       MAX_PRACTICE_SECONDS,
@@ -233,18 +261,22 @@ export class PracticeRecorder {
       this.audio.removeAttribute('src');
     }
     this.clearClip();
-    if (this.recorder && this.state.status === 'recording') {
+    const recorder = this.recorder;
+    // Null first: the old recorder's late stop event then fails the
+    // identity check in its handlers instead of touching whatever
+    // recording comes next.
+    this.recorder = null;
+    this.stopping = false;
+    if (recorder && this.state.status === 'recording') {
       this.discarding = true;
       try {
-        this.recorder.stop();
+        recorder.stop();
       } catch {
-        this.recorder = null;
-        this.releaseStream();
+        // Already inactive; the tracks below still release the mic.
       }
-    } else {
-      this.recorder = null;
-      this.releaseStream();
     }
+    // Release the microphone now, not whenever onstop happens to fire.
+    this.releaseStream();
     this.chunks = [];
     if (this.state.status !== 'idle') this.set(IDLE);
   }
@@ -303,11 +335,16 @@ export function PracticeRecord({
             <Icon name="mic" size={19} />
             Record
           </button>
-          <span class="practice-note">{message ?? 'Say it out loud, then compare. Nothing is saved.'}</span>
+          <span class="practice-note" role={message ? 'alert' : undefined}>
+            {message ?? 'Say it out loud, then compare. Nothing is saved.'}
+          </span>
         </>
       ) : status === 'requesting' ? (
         <>
-          <button type="button" class="practice-btn" disabled>
+          {/* aria-disabled, not disabled: disabling the focused button
+              would drop keyboard focus while permission is pending.
+              start() itself ignores taps in this state. */}
+          <button type="button" class="practice-btn" aria-disabled="true" onClick={start}>
             <Icon name="mic" size={19} />
             Record
           </button>
@@ -321,9 +358,9 @@ export function PracticeRecord({
             <span class="practice-dot" aria-hidden="true" />
             Stop
           </button>
-          <span class="practice-note" role="status">
-            Recording {formatSeconds(seconds)} — nothing is saved.
-          </span>
+          {/* No live region here: the note changes every second and
+              would chatter at a screen reader. */}
+          <span class="practice-note">Recording {formatSeconds(seconds)} — nothing is saved.</span>
         </>
       ) : (
         <>

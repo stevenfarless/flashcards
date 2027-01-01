@@ -305,7 +305,8 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
         // Only speak if this face is still the one showing. The
         // isConnected check covers leaving the study screen, where
         // effect cleanups may not have run yet when `ended` fires.
-        if (audio.isConnected && cur()?.id === cardId && showRef.current === (face === 1)) speakTts(specs);
+        if (audio.isConnected && cur()?.id === cardId && showRef.current === (face === 1) && !practice.busy)
+          speakTts(specs);
       };
       pendingTtsRef.current = { audio, go };
       audio.addEventListener('ended', go);
@@ -313,7 +314,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     },
     // cur/questionTts are read fresh through refs and the current render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rendered, cancelPendingTts],
+    [rendered, cancelPendingTts, practice],
   );
 
   // Autoplay the spoken word, only when the Settings switch is on, the
@@ -322,7 +323,9 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   useEffect(() => {
     if (tourStep !== null || !col.settings.autoplayAudio || !isSpanish || hasSound || !frontText) return;
     if (rendered && rendered.questionTts.length) return;
-    const t = setTimeout(() => speak(), 450);
+    const t = setTimeout(() => {
+      if (!practice.busy) speak();
+    }, 450);
     return () => {
       clearTimeout(t);
       try {
@@ -331,7 +334,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
         // No synthesis on this platform; nothing to stop.
       }
     };
-  }, [card?.id, tourStep, isSpanish, hasSound, frontText, speak]);
+  }, [card?.id, tourStep, isSpanish, hasSound, frontText, speak, practice]);
   // Template text-to-speech ({{tts …:Field}}) speaks when its side is
   // shown, under the same Settings switch as the Spanish autoplay
   // above. Answer-side tags speak on reveal; a question tag carried in
@@ -344,7 +347,9 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     const specs = (showAnswer ? rendered.answerTts : rendered.questionTts).map((i) => rendered.tts[i]);
     if (!specs.length) return;
     const face = showAnswer ? 1 : 0;
-    const t = setTimeout(() => speakAfterAudio(specs, face as 0 | 1), 450);
+    const t = setTimeout(() => {
+      if (!practice.busy) speakAfterAudio(specs, face as 0 | 1);
+    }, 450);
     return () => clearTimeout(t);
     // ttsAutoplayKey names the card, side, and tags; rendered/showAnswer
     // are read through it so typing in a type-answer box (which
@@ -366,12 +371,12 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   const gradeStack = useRef<{ intent: string; answered: number; recalled: number }[]>([]);
 
   const answer = (rating: Rating) => {
-    practice.discard();
     const card = cur();
     if (!card || !showRef.current) return;
     // A re-fired answer for the same tap is a duplicate of the grade
     // already recorded, not a second grade.
     if (gradeStack.current[gradeStack.current.length - 1]?.intent === intentRef.current) return;
+    practice.discard();
     gradeStack.current.push({ intent: intentRef.current, answered: session.answered, recalled: session.recalled });
     buzz(rating === 1 ? 18 : 10);
     const note = col.notes.get(card.noteId);
@@ -397,6 +402,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   };
 
   const undo = () => {
+    if (!col.undoLabel) return toast('Nothing to undo');
     practice.discard();
     const entry = col.undo();
     if (!entry) return toast('Nothing to undo');
@@ -464,6 +470,12 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     onTourActiveChange?.(tourStep !== null);
   }, [tourStep, onTourActiveChange]);
 
+  // The practice row hides while the tour runs; never leave a live
+  // microphone or a playing clip behind it with no visible control.
+  useEffect(() => {
+    if (tourStep !== null) practice.discard();
+  }, [tourStep, practice]);
+
   const actions = {
     bury: () => {
       if (!card) return;
@@ -496,6 +508,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     },
     flag: async () => {
       if (!card) return;
+      practice.discard();
       const f = await choose(
         'Flag card',
         FLAG_NAMES.map((name, value) => ({ label: `${value ? '● ' : ''}${name}`, value })),
@@ -514,6 +527,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     },
     deleteNote: async () => {
       if (!card) return;
+      practice.discard();
       const count = col.cardsOfNote(card.noteId).length;
       const message = `The note and its ${count} card${count === 1 ? '' : 's'} will be permanently deleted.`;
       if (!(await confirm('Delete note?', message, 'Delete', true))) return;
@@ -531,6 +545,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     },
     setDue: async () => {
       if (!card) return;
+      practice.discard();
       const v = await prompt('Set due date', '1', { message: 'Days from today (0 = today)', type: 'number' });
       if (v === null || !Number.isFinite(Number(v))) return;
       col.setDueDate([card.id], Math.max(0, Math.round(Number(v))));
@@ -541,6 +556,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
 
   const reveal = () => {
     if (!showRef.current) {
+      // Flipping ends a recording (the clip is kept for Play mine) and
+      // stops playback, so answer-side audio or speech never plays
+      // into the microphone or over the clip.
+      practice.stopPlayback();
+      practice.stopRecording();
       cancelSpeech();
       cancelPendingTts();
       buzz(6);
@@ -746,7 +766,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     (e.currentTarget as HTMLElement).blur?.();
   };
 
-  const menu = () =>
+  const menu = () => {
+    // A sheet over a live microphone or a playing clip would hide the
+    // only control that stops it, so opening any modal discards first.
+    practice.discard();
     actionSheet(undefined, [
       { label: 'Edit note', run: actions.edit, hidden: !card },
       { label: 'Card info', run: actions.info, hidden: !card },
@@ -762,6 +785,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       { label: 'Deck options', run: () => navigate(`options/${card?.odid ?? deckId}`) },
       { label: 'Delete note', run: () => void actions.deleteNote(), destructive: true, hidden: !card },
     ]);
+  };
 
   const countEl = (
     <div class="study-counts" data-tour="counts" aria-label="Remaining new, learning and review cards">
@@ -950,6 +974,8 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     // so the word plays once for the real study session.
                     // The Listen button and replay menu play regardless.
                     autoplay={tourStep === null && col.settings.autoplayAudio}
+                    autoplayGate={() => !practice.busy}
+                    onTtsTap={() => practice.stopPlayback()}
                     typeAnswer={
                       rendered.typeAnswer
                         ? {
@@ -975,6 +1001,8 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     // only with the Settings switch on (#343), and never
                     // while the tour drives the face.
                     autoplay={tourStep === null && showAnswer && col.settings.autoplayAudio}
+                    autoplayGate={() => !practice.busy}
+                    onTtsTap={() => practice.stopPlayback()}
                   />
                   {listenButton('back')}
                 </div>

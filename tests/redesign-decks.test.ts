@@ -727,9 +727,19 @@ describe('App wiring for the Decks slice', () => {
     await tick();
     expect(root.querySelector('.tab-badge')?.textContent).toBe('1');
     expect(root.querySelector('.due-num')?.textContent).toBe('1');
-    // Time passes with no collection change (app backgrounded, then
-    // brought back to the foreground after the cards came due).
+    // Time passes with no collection change. A DeckList-only
+    // re-render (here its own New deck sheet state; in the reported
+    // clip, a sync-status change) must not move the summary away
+    // from the badge: both read App's snapshot, so both still read 1
+    // even though a fresh count would already be 3.
     now += 11 * 60_000;
+    const newDeck = [...root.querySelectorAll('button')].find((b) => b.textContent?.includes('New deck'));
+    newDeck!.click();
+    await tick();
+    expect(root.querySelector('.tab-badge')?.textContent).toBe('1');
+    expect(root.querySelector('.due-num')?.textContent).toBe('1');
+    // Returning to the foreground refreshes the shared snapshot, and
+    // both surfaces move to 3 together.
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
     await tick();

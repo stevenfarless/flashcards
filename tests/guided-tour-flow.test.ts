@@ -294,6 +294,9 @@ describe('Study tour integration', () => {
   });
 
   it('does not autoplay card audio while the tour jumps across the front/back boundary, and resumes after the tour ends', async () => {
+    // Recorded autoplay also needs the Settings switch on (#343);
+    // this test is about the tour gate, so turn it on.
+    col.saveSettings({ autoplayAudio: true });
     const deck = col.getOrCreateDeck('Tour Audio Test');
     col.addNote(NT_BASIC, ['Front? [sound:word.mp3]', 'Back!'], [], deck.id);
     // The recording is on this device, as after an import; without it

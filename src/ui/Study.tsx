@@ -919,13 +919,15 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     css={nt.css}
                     className={`card${card.ord + 1}`}
                     audioControls={false}
-                    // No autoplay while the tour runs: the tour drives the card
-                    // face from its step, so a dot tap across the front/back
-                    // boundary would otherwise replay the card audio on every
-                    // flip. Autoplay resumes when the tour ends (it is an
-                    // effect dep in CardView), so the word plays once for the
-                    // real study session.
-                    autoplay={tourStep === null}
+                    // Recorded audio autoplays only when the Settings
+                    // switch is on (#343), and never while the tour runs:
+                    // the tour drives the card face from its step, so a dot
+                    // tap across the front/back boundary would otherwise
+                    // replay the card audio on every flip. Autoplay resumes
+                    // when the tour ends (it is an effect dep in CardView),
+                    // so the word plays once for the real study session.
+                    // The Listen button and replay menu play regardless.
+                    autoplay={tourStep === null && col.settings.autoplayAudio}
                     typeAnswer={
                       rendered.typeAnswer
                         ? {
@@ -948,8 +950,9 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     className={`card${card.ord + 1}`}
                     audioControls={false}
                     // The answer's audio plays when the card is revealed,
-                    // and never while the tour drives the face.
-                    autoplay={tourStep === null && showAnswer}
+                    // only with the Settings switch on (#343), and never
+                    // while the tour drives the face.
+                    autoplay={tourStep === null && showAnswer && col.settings.autoplayAudio}
                   />
                   {listenButton('back')}
                 </div>

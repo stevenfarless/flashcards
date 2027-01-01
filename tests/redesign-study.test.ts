@@ -966,6 +966,67 @@ describe('Listen button', () => {
     await wait(600);
     expect(speak).not.toHaveBeenCalled();
   });
+
+  // Recorded audio follows the same Settings switch as speech (#343):
+  // it used to autoplay on both faces regardless of the setting, which
+  // defaults off. The answer face carries the front via {{FrontSide}},
+  // so one recording exercises both faces' autoplay props.
+  async function seedRecordedDeck(name: string) {
+    const deck = col.getOrCreateDeck(name);
+    col.addNote(NT_BASIC, ['Front? [sound:word.mp3]', 'Back!'], [], deck.id);
+    // The recording is on this device, as after an import; without it
+    // the card shows the missing-media placeholder (#327).
+    URL.createObjectURL = () => 'blob:mock-audio';
+    await col.putMedia('word.mp3', new Blob(['audio'], { type: 'audio/mpeg' }));
+    return deck;
+  }
+
+  it('does not autoplay recorded audio on either face when the Settings switch is off (#343)', async () => {
+    col.saveSettings({ autoplayAudio: false });
+    const deck = await seedRecordedDeck('RecordedOff');
+    // jsdom has no media playback; count play() calls instead.
+    // CardView autoplays 50ms after its effect runs, so wait past that.
+    const play = vi.spyOn(window.HTMLAudioElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+    try {
+      mount(deck.id);
+      await tick();
+      await tick();
+      await wait(150);
+      expect(play).not.toHaveBeenCalled();
+      await reveal();
+      await wait(150);
+      expect(play).not.toHaveBeenCalled();
+      // Manual playback is not gated by the switch: the visible Listen
+      // button still plays the recording.
+      const listen = [...root.querySelectorAll('.listen-btn')].find(
+        (b) => b.getAttribute('aria-hidden') !== 'true',
+      ) as HTMLButtonElement | undefined;
+      expect(listen, 'visible Listen button').toBeDefined();
+      listen!.click();
+      await tick();
+      expect(play).toHaveBeenCalledTimes(1);
+    } finally {
+      play.mockRestore();
+    }
+  });
+
+  it('autoplays recorded audio on both faces when the Settings switch is on (#343)', async () => {
+    col.saveSettings({ autoplayAudio: true });
+    const deck = await seedRecordedDeck('RecordedOn');
+    const play = vi.spyOn(window.HTMLAudioElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+    try {
+      mount(deck.id);
+      await tick();
+      await tick();
+      await wait(150);
+      expect(play).toHaveBeenCalledTimes(1);
+      await reveal();
+      await wait(150);
+      expect(play).toHaveBeenCalledTimes(2);
+    } finally {
+      play.mockRestore();
+    }
+  });
 });
 
 describe('Study delete note (#222)', () => {

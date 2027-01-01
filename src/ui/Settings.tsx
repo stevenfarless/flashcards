@@ -1351,7 +1351,7 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
                   icon="speaker"
                   tile="#30b0c7"
                   label="Play audio automatically"
-                  sub="Speak each card as it appears."
+                  sub="Play each card's audio as it appears."
                   checked={s.autoplayAudio ?? false}
                   onChange={(autoplayAudio) => set({ autoplayAudio })}
                 />

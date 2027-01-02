@@ -13,14 +13,19 @@ import { describe, expect, it } from 'vitest';
 // text and attributes, and CSS content all count as user-visible.
 // Comments are the only exemption. There is no allowlist.
 //
-// Known limits: an apostrophe in JSX text starts a string state that
-// ends at the next quote or newline, so a comment later on that same
-// line would not be stripped. That fails safe (it can only flag, not
-// hide, an em dash on that line).
+// JSX text is tracked separately from code, so comment markers in
+// visible copy (a URL, for example) do not blank the rest of the line.
+// Known limit: JSX detection is heuristic. A generic arrow function
+// written as <T,>(...) would be read as a tag. No such code exists in
+// src/ui, and the scan below would flag its em dashes rather than hide
+// them, so the failure mode is a false alarm, not a silent pass.
 
 type SourceKind = 'code' | 'css' | 'html';
 
-const EM_DASH = /—|\\u2014|&mdash;|&#8212;|&#x2014;/i;
+const EM_DASH = /—|\\u2014|\\u\{0*2014\}|&mdash;|&#8212;|&#x2014;/i;
+// CSS escapes are hexadecimal code points: \2014 and \002014 both
+// render an em dash in a content string.
+const EM_DASH_CSS = /—|\\0*2014(?![0-9a-fA-F])|&mdash;|&#8212;|&#x2014;/i;
 
 function blank(text: string): string {
   return text.replace(/[^\n]/g, ' ');
@@ -31,14 +36,16 @@ function stripHtmlComments(source: string): string {
 }
 
 interface Frame {
-  kind: 'code' | 'template';
+  kind: 'code' | 'template' | 'jsxTag' | 'jsxText';
   braces: number;
-  templateExpr: boolean;
+  // A code frame opened by ${ or a JSX {expression}: a } at depth 0
+  // closes it and returns to the frame below.
+  expr: boolean;
 }
 
 function stripCodeComments(source: string, kind: 'code' | 'css'): string {
   const out: string[] = [];
-  const frames: Frame[] = [{ kind: 'code', braces: 0, templateExpr: false }];
+  const frames: Frame[] = [{ kind: 'code', braces: 0, expr: false }];
   let i = 0;
   // Last significant code character and word, for regex detection.
   let prevChar = '';
@@ -66,7 +73,7 @@ function stripCodeComments(source: string, kind: 'code' | 'css'): string {
         continue;
       }
       if (ch === '$' && next === '{') {
-        frames.push({ kind: 'code', braces: 0, templateExpr: true });
+        frames.push({ kind: 'code', braces: 0, expr: true });
         out.push(ch, next);
         prevChar = '{';
         prevWord = '';
@@ -78,8 +85,100 @@ function stripCodeComments(source: string, kind: 'code' | 'css'): string {
       continue;
     }
 
+
+    if (frame.kind === 'jsxText') {
+      // Visible copy. Comment markers here are copy, not comments.
+      if (ch === '{') {
+        frames.push({ kind: 'code', braces: 0, expr: true });
+        out.push(ch);
+        prevChar = '{';
+        prevWord = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '<' && next === '/') {
+        // Closing tag: consume it and return to the parent frame.
+        const end = source.indexOf('>', i);
+        const stop = end === -1 ? source.length : end + 1;
+        out.push(source.slice(i, stop));
+        frames.pop();
+        prevChar = '>';
+        prevWord = '';
+        i = stop;
+        continue;
+      }
+      if (ch === '<' && (/[A-Za-z]/.test(next) || next === '>')) {
+        frames.push({ kind: 'jsxTag', braces: 0, expr: false });
+        out.push(ch);
+        i += 1;
+        continue;
+      }
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    if (frame.kind === 'jsxTag') {
+      if (ch === "'" || ch === '"') {
+        // Attribute value: copy, scanned like any string.
+        let j = i + 1;
+        while (j < source.length && source[j] !== ch) {
+          if (source[j] === '\\') j += 1;
+          j += 1;
+        }
+        const stop = j < source.length ? j + 1 : j;
+        out.push(source.slice(i, stop));
+        i = stop;
+        continue;
+      }
+      if (ch === '{') {
+        frames.push({ kind: 'code', braces: 0, expr: true });
+        out.push(ch);
+        prevChar = '{';
+        prevWord = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '/' && next === '>') {
+        frames.pop();
+        out.push(ch, next);
+        prevChar = '>';
+        prevWord = '';
+        i += 2;
+        continue;
+      }
+      if (ch === '>') {
+        frames.pop();
+        frames.push({ kind: 'jsxText', braces: 0, expr: false });
+        out.push(ch);
+        i += 1;
+        continue;
+      }
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
     // Code frame.
-    if (ch === '/' && next === '*' ) {
+
+    if (
+      kind === 'code' &&
+      ch === '<' &&
+      (/[A-Za-z]/.test(next) || next === '>') &&
+      (prevChar === '' ||
+        '(,=:[{;?!&|>'.includes(prevChar) ||
+        ['return', 'case', 'yield', 'await', 'else', 'do'].includes(prevWord))
+    ) {
+      // A tag where an expression can start. After a value, < is a
+      // comparison or a generic argument list, not JSX.
+      frames.push({ kind: 'jsxTag', braces: 0, expr: false });
+      out.push(ch);
+      prevChar = '<';
+      prevWord = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
       const end = source.indexOf('*/', i + 2);
       const stop = end === -1 ? source.length : end + 2;
       out.push(blank(source.slice(i, stop)));
@@ -109,7 +208,7 @@ function stripCodeComments(source: string, kind: 'code' | 'css'): string {
       continue;
     }
     if (kind === 'code' && ch === '`') {
-      frames.push({ kind: 'template', braces: 0, templateExpr: false });
+      frames.push({ kind: 'template', braces: 0, expr: false });
       out.push(ch);
       i += 1;
       continue;
@@ -143,7 +242,7 @@ function stripCodeComments(source: string, kind: 'code' | 'css'): string {
     }
     if (ch === '{') frame.braces += 1;
     if (ch === '}') {
-      if (frame.templateExpr && frame.braces === 0) {
+      if (frame.expr && frame.braces === 0) {
         frames.pop();
         out.push(ch);
         prevChar = '}';
@@ -171,7 +270,7 @@ export function emDashLines(source: string, kind: SourceKind): number[] {
   const stripped = kind === 'html' ? stripHtmlComments(source) : stripCodeComments(source, kind);
   const lines: number[] = [];
   stripped.split('\n').forEach((line, index) => {
-    if (EM_DASH.test(line)) lines.push(index + 1);
+    if ((kind === 'css' ? EM_DASH_CSS : EM_DASH).test(line)) lines.push(index + 1);
   });
   return lines;
 }
@@ -203,6 +302,17 @@ describe('copy gate: no em dashes in user-visible copy (#356)', () => {
     // so copy after them on the line is still scanned.
     expect(emDashLines("const u = 'https://example.com'; const s = 'a — b';", 'code')).toEqual([1]);
     expect(emDashLines("const r = /a\\/\\/b/; const s = 'a — b';", 'code')).toEqual([1]);
+    // Comment markers in JSX text are visible copy, not comments.
+    expect(emDashLines('const el = <p>See https://example.com — details</p>;', 'code')).toEqual([1]);
+    expect(emDashLines('const el = <p>Use // or /* here — details</p>;', 'code')).toEqual([1]);
+    expect(emDashLines('const el = <p title="a — b">x</p>;', 'code')).toEqual([1]);
+    // Comments inside JSX expressions stay exempt, nested tags included.
+    expect(emDashLines('const el = <p>{/* note — exempt */}<b>x</b></p>;', 'code')).toEqual([]);
+    expect(emDashLines('const el = <p>It is fine</p>; // trailing — exempt', 'code')).toEqual([]);
+    // Escaped forms that render an em dash.
+    expect(emDashLines("const s = 'copy \\u{2014} flagged';", 'code')).toEqual([1]);
+    expect(emDashLines('a::after { content: "\\2014"; }', 'css')).toEqual([1]);
+    expect(emDashLines('a::after { content: "\\002014"; }', 'css')).toEqual([1]);
   });
 
   it('src/ui and index.html contain no em dash outside comments', () => {

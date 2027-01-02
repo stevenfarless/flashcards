@@ -35,8 +35,8 @@ export function CardInfo(props: { cardId: number; onClose?: () => void }) {
   const rows: [string, string][] = [
     ['Sort field', stripHtml(note.fields[nt?.sortField ?? 0] ?? '').slice(0, 120)],
     ['Added', fmtDate(note.id)],
-    ['First review', rated.length ? fmtDate(rated[0].id) : '—'],
-    ['Latest review', rated.length ? fmtDate(rated[rated.length - 1].id) : '—'],
+    ['First review', rated.length ? fmtDate(rated[0].id) : '–'],
+    ['Latest review', rated.length ? fmtDate(rated[rated.length - 1].id) : '–'],
     [
       'Due',
       card.suspended
@@ -48,8 +48,8 @@ export function CardInfo(props: { cardId: number; onClose?: () => void }) {
             : fmtDateTime(card.odue ?? card.due),
     ],
     ['State', STATE_NAMES[card.state] + (card.buried ? ' (buried)' : '')],
-    ['Interval', card.state === CardState.New ? '—' : formatDays(card.ivl)],
-    ['Ease', card.ease ? `${Math.round(card.ease * 100)}%` : '—'],
+    ['Interval', card.state === CardState.New ? '–' : formatDays(card.ivl)],
+    ['Ease', card.ease ? `${Math.round(card.ease * 100)}%` : '–'],
   ];
   if (card.stability !== undefined) rows.push(['Stability', formatDays(card.stability)]);
   if (card.difficulty !== undefined) rows.push(['Difficulty', `${Math.round(((card.difficulty - 1) / 9) * 100)}%`]);
@@ -61,13 +61,13 @@ export function CardInfo(props: { cardId: number; onClose?: () => void }) {
   rows.push(
     ['Reviews', String(card.reps)],
     ['Lapses', String(card.lapses)],
-    ['Average time', rated.length ? `${(totalTime / rated.length / 1000).toFixed(1)}s` : '—'],
+    ['Average time', rated.length ? `${(totalTime / rated.length / 1000).toFixed(1)}s` : '–'],
     ['Total time', formatInterval(totalTime / 1000)],
     ['Flag', FLAG_NAMES[card.flag]],
     ['Card type', nt?.kind === 'cloze' ? `Cloze ${card.ord + 1}` : nt?.templates[card.ord]?.name ?? ''],
     ['Note type', nt?.name ?? ''],
     ['Deck', home ? `${deck?.name} (from ${home.name})` : deck?.name ?? ''],
-    ['Tags', note.tags.join(' ') || '—'],
+    ['Tags', note.tags.join(' ') || '–'],
     ['Card ID', String(card.id)],
     ['Note ID', String(note.id)],
   );
@@ -119,13 +119,13 @@ export function CardInfo(props: { cardId: number; onClose?: () => void }) {
                     <td style={{ color: ['var(--fg-muted)', 'var(--again)', 'var(--hard)', 'var(--good)', 'var(--easy)'][rv.ease] }}>
                       {EASE_NAMES[rv.ease]}
                     </td>
-                    <td>{rv.ivl === 0 ? '—' : rv.ivl < 0 ? formatInterval(-rv.ivl) : formatDays(rv.ivl)}</td>
+                    <td>{rv.ivl === 0 ? '–' : rv.ivl < 0 ? formatInterval(-rv.ivl) : formatDays(rv.ivl)}</td>
                     <td>
                       {col.settings.scheduler === 'fsrs' && rv.stability !== undefined
                         ? `${rv.stability.toFixed(1)}d / ${Math.round((((rv.difficulty ?? 1) - 1) / 9) * 100)}%`
                         : rv.factor
                           ? `${Math.round(rv.factor / 10)}%`
-                          : '—'}
+                          : '–'}
                     </td>
                     <td>{(rv.time / 1000).toFixed(1)}s</td>
                   </tr>

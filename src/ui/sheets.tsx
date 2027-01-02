@@ -136,7 +136,7 @@ export function CardSheet(props: { noteId?: number; deckId?: number; onClose: ()
           else navigate(`add?deck=${deckId}`);
         }}
       >
-        More options — note type, tags, formatting
+        More options: note type, tags, formatting
       </button>
     </Sheet>
   );

@@ -206,8 +206,8 @@ export function DeckList({ tree: providedTree }: { tree?: DeckNode[] }) {
               Study the sample deck
             </button>
             <p class="onboarding-sub">
-              {SAMPLE_CARDS.length} short cards. It is a normal deck — delete it whenever you like, and it will
-              not come back.
+              {SAMPLE_CARDS.length} short cards. It is a normal deck. Delete it whenever you like. It will not
+              come back.
             </p>
             <div class="onboarding-choices">
               <button class="secondary-btn onboarding-choice" onClick={() => navigate('import')}>

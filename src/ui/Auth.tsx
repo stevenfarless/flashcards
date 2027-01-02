@@ -80,7 +80,7 @@ export function AuthScreen() {
         // account exists or that an email definitely arrived.
         setNotice(
           `If an account exists for ${email.trim()}, a password reset email is on its way. ` +
-            'Check your inbox, and your spam folder if it does not arrive in a few minutes.',
+            'Check your inbox. Check spam if it does not arrive in a few minutes.',
         );
       } catch (err) {
         setError(friendlyAuthError(err));
@@ -125,20 +125,18 @@ export function AuthScreen() {
       <div class="content">
         {mode === 'reset' ? (
           <p class="muted" style="font-size:15px;line-height:1.5">
-            Enter the email address for your account and we will send a link to choose a new password. If
-            you usually sign in with Google, you do not need a password — go back and use Continue with
-            Google.
+            Enter your account email. We will send a link to choose a new password. If you sign in with
+            Google, go back and use Continue with Google instead.
           </p>
         ) : (
           <>
             <section aria-label="Get started">
               <h2 style="font-size:27px;font-weight:800;letter-spacing:-.02em;line-height:1.15;margin:4px 0 8px">
-                Study your Anki decks for free. No account needed.
+                Study your Anki decks for free.
               </h2>
               <p class="muted" style="font-size:15px;line-height:1.5;margin:0 0 16px">
-                Flashcards is a free, open-source spaced-repetition app with FSRS scheduling. Import a deck
-                you already have, create your own cards, or try the sample deck — right away, on this
-                device.
+                Free and open source, with FSRS scheduling. Import a deck, make your own cards, or try the
+                sample deck.
               </p>
               <button
                 type="button"
@@ -149,21 +147,21 @@ export function AuthScreen() {
                 Get started
               </button>
               <p class="hint-text" style="margin-top:10px">
-                Without an account your decks stay only in this browser. If you signed in before on this
-                device, your decks are in that account — sign in below to see them.
+                No account needed. Decks stay in this browser. Signed in here before? Sign in below to see
+                those decks.
               </p>
               <p style="margin:14px 0 0">
-                <a href="#/trust">Who runs this, where your data lives, and how to take it with you</a>
+                <a href="#/trust">Who runs this and where your data lives</a>
               </p>
             </section>
             <h3 style="font-size:20px;font-weight:700;letter-spacing:-.015em;margin:28px 0 6px">
               {mode === 'signup' ? 'Create an account to sync' : 'Sign in to sync'}
             </h3>
             <p class="muted" style="font-size:15px;line-height:1.5;margin:0">
-              Optional. {mode === 'signup' ? 'Create an account' : 'Sign in'} and your decks and progress
-              follow you between devices. Decks, cards and review history sync; images, audio and fonts do
-              not — they stay on the device that imported them. To move media to another device, export
-              the deck there and import the package here.
+              {mode === 'signup' ? 'Creating an account is optional.' : 'Signing in is optional.'} It syncs
+              decks, cards, and review history between devices. Images, audio and fonts do not sync. They
+              stay on the importing device. To move them, export the deck from that device and import it on
+              the other.
             </p>
           </>
         )}
@@ -279,7 +277,7 @@ export function AuthScreen() {
         )}
         {mode === 'reset' && (
           <p style="margin:16px 0 0">
-            <a href="#/trust">Who runs this, where your data lives, and how to take it with you</a>
+            <a href="#/trust">Who runs this and where your data lives</a>
           </p>
         )}
       </div>

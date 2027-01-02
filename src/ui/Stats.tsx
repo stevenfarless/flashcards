@@ -543,7 +543,7 @@ export function Stats() {
             icon="target"
             tint="var(--green-tint)"
             color="var(--green)"
-            value={retention30 === undefined ? '—' : `${Math.round(retention30 * 100)}%`}
+            value={retention30 === undefined ? '–' : `${Math.round(retention30 * 100)}%`}
             label="Retention, 30 days"
           />
           <StatTile

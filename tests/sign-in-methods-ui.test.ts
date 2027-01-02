@@ -95,7 +95,7 @@ describe('Settings sign-in methods (#280)', () => {
     expect(root.textContent).not.toContain('Remove');
     rowButton('Add Google sign-in')!.click();
     await tick();
-    expect(root.textContent).toContain('same decks, same sync');
+    expect(root.textContent).toContain('with the same decks and sync');
     expect(root.querySelector('.sheet input')?.getAttribute('autocomplete')).toBe(
       'current-password',
     );

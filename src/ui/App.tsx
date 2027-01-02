@@ -235,7 +235,7 @@ export function PendingLinkPrompt(props: { action: PendingLinkAction; email: str
       <form class="dialog-body" onSubmit={submit}>
         <p class="muted" style="margin-top:0;line-height:1.5">
           {adding
-            ? `Google confirmed it's you. Nothing has changed yet. Enter the password you want for ${props.email ?? 'your email address'} to finish — it was not stored while you were away. Afterwards you can sign in with Google or with email and password; both open the same collection.`
+            ? `Google confirmed it's you. Nothing has changed yet. Enter the password you want for ${props.email ?? 'your email address'} to finish. It was not stored while you were away. Afterwards you can sign in with Google or with email and password. Both open the same collection.`
             : `Google confirmed it's you. Nothing has changed yet.\n\nRemove password sign-in${props.email ? ` for ${props.email}` : ''}? You will sign in with Google only. Your decks and sync do not change.`}
         </p>
         {adding && field('New password', next, setNext, true)}

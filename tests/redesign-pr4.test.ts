@@ -294,7 +294,7 @@ describe('Stats tiles, chart and forecast (real data only)', () => {
     expect(tiles.length).toBe(5);
     const byLabel = (label: string) => tiles.find((t) => t.querySelector('span')?.textContent === label);
     expect(byLabel('Current streak')?.querySelector('b')?.textContent).toBe('0 days');
-    expect(byLabel('Retention, 30 days')?.querySelector('b')?.textContent).toBe('—');
+    expect(byLabel('Retention, 30 days')?.querySelector('b')?.textContent).toBe('–');
     expect(byLabel('Days studied this week')?.querySelector('b')?.textContent).toBe('0 days');
     expect(byLabel('Reviews today')?.querySelector('b')?.textContent).toBe('0');
     expect(byLabel('Study time today')?.querySelector('b')?.textContent).toBe('0s');
@@ -470,8 +470,8 @@ describe('Settings screen', () => {
       'Your data',
       'About',
       'Review',
-      'Tap zones — question side',
-      'Tap zones — answer side',
+      'Tap zones: question side',
+      'Tap zones: answer side',
       'Swipe gestures',
       'Collection',
       'Legal',

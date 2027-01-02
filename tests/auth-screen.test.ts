@@ -236,7 +236,7 @@ describe('AuthScreen', () => {
       // Sign-in stays findable with its benefit stated, and the trust
       // link is on the first screen, not buried under the form.
       expect(root.textContent).toContain('Sign in to sync');
-      expect(root.textContent).toContain('your decks and progress follow you');
+      expect(root.textContent).toContain('syncs decks, cards, and review history');
       const trust = root.querySelector('a[href="#/trust"]')!;
       expect(trust).toBeTruthy();
       expect(
@@ -258,8 +258,8 @@ describe('AuthScreen', () => {
     document.body.appendChild(root);
     render(h(AuthScreen, null), root);
     await tick();
-    expect(root.textContent).toContain('images, audio and fonts do not');
-    expect(root.textContent).toContain('stay on the device that imported them');
+    expect(root.textContent).toContain('Images, audio and fonts do not sync');
+    expect(root.textContent).toContain('They stay on the importing device');
     expect(root.textContent).toContain('export the deck');
     render(null, root);
     root.remove();

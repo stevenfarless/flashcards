@@ -100,13 +100,13 @@ export function applyUpdate(h: UpdateHandles = handles) {
 export function updateStatusText(status: UpdateCheckStatus): string {
   switch (status) {
     case 'ready':
-      return 'Update ready — apply it to restart with the new version.';
+      return 'Update ready. Apply it to restart with the new version.';
     case 'available':
-      return 'Update found — still downloading. Check again shortly.';
+      return 'Update found. It is still downloading. Check again shortly.';
     case 'up-to-date':
       return 'You\u2019re up to date.';
     case 'offline':
-      return 'Couldn\u2019t check — you appear to be offline.';
+      return 'Couldn\u2019t check. You appear to be offline.';
     case 'unsupported':
       return 'App updates aren\u2019t available in this browser.';
   }

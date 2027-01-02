@@ -404,7 +404,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       .catch(() =>
         toast(
           isQuotaError(col.lastFlushError)
-            ? 'Storage is full — the review is kept but not saved. Free device space or delete unused decks or media and it will save on the next change.'
+            ? 'Storage is full. The review is kept but not saved. Free device space or delete unused decks or media. It will save on the next change.'
             : 'Review could not be saved. It may be lost if the app closes.',
         ),
       );

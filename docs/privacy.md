@@ -24,7 +24,7 @@ Effective December 29, 2026.
 
 ## Using the app without an account
 
-Choosing "Continue without an account" (local-only mode) keeps everything
+Choosing "Get started" (local-only mode) keeps everything
 on the device. The collection — decks, notes, note types, cards, review
 history, settings, and imported images, audio and fonts — is stored in the
 browser's IndexedDB database for this site. Studying, importing, and

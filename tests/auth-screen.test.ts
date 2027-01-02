@@ -212,6 +212,47 @@ describe('AuthScreen', () => {
     }
   });
 
+  it('makes Get started the primary action and sign-in the opt-in below it (#352)', async () => {
+    const continueLocally = vi.spyOn(session, 'continueLocally').mockResolvedValue(undefined);
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    try {
+      render(h(AuthScreen, null), root);
+      await tick();
+      const buttons = [...root.querySelectorAll('button')];
+      const byText = (text: string) => buttons.find((b) => b.textContent?.trim() === text);
+      const getStarted = byText('Get started')!;
+      const signIn = byText('Sign in')!;
+      expect(getStarted).toBeTruthy();
+      // The guest path is the one primary-styled button, ahead of the
+      // sign-in form in reading order; the sign-in submit is secondary.
+      expect(getStarted.className).toContain('primary-btn');
+      expect(signIn.className).not.toContain('primary');
+      expect(
+        getStarted.compareDocumentPosition(root.querySelector('input[type="email"]')!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(byText('Continue without an account')).toBeUndefined();
+      // Sign-in stays findable with its benefit stated, and the trust
+      // link is on the first screen, not buried under the form.
+      expect(root.textContent).toContain('Sign in to sync');
+      expect(root.textContent).toContain('your decks and progress follow you');
+      const trust = root.querySelector('a[href="#/trust"]')!;
+      expect(trust).toBeTruthy();
+      expect(
+        trust.compareDocumentPosition(root.querySelector('form')!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      getStarted.click();
+      await tick();
+      expect(continueLocally).toHaveBeenCalledTimes(1);
+    } finally {
+      continueLocally.mockRestore();
+      render(null, root);
+      root.remove();
+    }
+  });
+
   it('discloses at sign-in that images and audio do not sync (#327)', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);

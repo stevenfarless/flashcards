@@ -1,8 +1,9 @@
 /**
- * Sign-in screen (issue #33). Shown when Firebase Auth is configured, no
- * account is signed in, and the device's startup choice is not local-only
- * mode (#341). Email/password and Google (redirect flow) are
- * offered, plus "Continue without an account" for local-only mode.
+ * First screen (issues #33, #352). Shown when Firebase Auth is configured,
+ * no account is signed in, and the device's startup choice is not
+ * local-only mode (#341). "Get started" (local-only mode, no account) is
+ * the primary action; signing in to sync is the clearly labelled opt-in
+ * below it, via email/password or Google (redirect flow).
  *
  * "Forgot password?" (#276) switches the same screen to a reset mode:
  * the email field (prefilled with whatever was typed) and a send button,
@@ -120,17 +121,51 @@ export function AuthScreen() {
   const knownWithEmail = known.filter((a) => a.email);
   return (
     <div class="screen">
-      <NavBar title={mode === 'reset' ? 'Reset password' : 'Sign in'} add={false} />
+      <NavBar title={mode === 'reset' ? 'Reset password' : 'Welcome'} add={false} />
       <div class="content">
-        <p class="muted" style="font-size:15px;line-height:1.5">
-          {mode === 'reset'
-            ? 'Enter the email address for your account and we will send a link to choose a new password. ' +
-              'If you usually sign in with Google, you do not need a password — go back and use Continue with Google.'
-            : 'Sign in to keep your collection under your account and sync it between devices. ' +
-              'Decks, cards and review history sync; images, audio and fonts do not — they stay on the ' +
-              'device that imported them. To move media to another device, export the deck there ' +
-              'and import the package here.'}
-        </p>
+        {mode === 'reset' ? (
+          <p class="muted" style="font-size:15px;line-height:1.5">
+            Enter the email address for your account and we will send a link to choose a new password. If
+            you usually sign in with Google, you do not need a password — go back and use Continue with
+            Google.
+          </p>
+        ) : (
+          <>
+            <section aria-label="Get started">
+              <h2 style="font-size:27px;font-weight:800;letter-spacing:-.02em;line-height:1.15;margin:4px 0 8px">
+                Study your Anki decks for free. No account needed.
+              </h2>
+              <p class="muted" style="font-size:15px;line-height:1.5;margin:0 0 16px">
+                Flashcards is a free, open-source spaced-repetition app with FSRS scheduling. Import a deck
+                you already have, create your own cards, or try the sample deck — right away, on this
+                device.
+              </p>
+              <button
+                type="button"
+                class="primary-btn"
+                disabled={busy}
+                onClick={() => void session.continueLocally()}
+              >
+                Get started
+              </button>
+              <p class="hint-text" style="margin-top:10px">
+                Without an account your decks stay only in this browser. If you signed in before on this
+                device, your decks are in that account — sign in below to see them.
+              </p>
+              <p style="margin:14px 0 0">
+                <a href="#/trust">Who runs this, where your data lives, and how to take it with you</a>
+              </p>
+            </section>
+            <h3 style="font-size:20px;font-weight:700;letter-spacing:-.015em;margin:28px 0 6px">
+              {mode === 'signup' ? 'Create an account to sync' : 'Sign in to sync'}
+            </h3>
+            <p class="muted" style="font-size:15px;line-height:1.5;margin:0">
+              Optional. Sign in and your decks and progress follow you between devices. Decks, cards and
+              review history sync; images, audio and fonts do not — they stay on the device that imported
+              them. To move media to another device, export the deck there and import the package here.
+            </p>
+          </>
+        )}
         <form
           onSubmit={submit}
           style="display:flex;flex-direction:column;gap:12px;margin:16px 0"
@@ -186,7 +221,7 @@ export function AuthScreen() {
               {notice}
             </p>
           )}
-          <button type="submit" class="btn primary block" disabled={busy}>
+          <button type="submit" class={mode === 'reset' ? 'btn primary block' : 'btn block'} disabled={busy}>
             {busy
               ? 'Please wait…'
               : mode === 'reset'
@@ -241,16 +276,6 @@ export function AuthScreen() {
             </div>
           </>
         )}
-        <button type="button" class="text-btn" disabled={busy} onClick={() => void session.continueLocally()}>
-          Continue without an account
-        </button>
-        <p class="hint-text">
-          Without an account your decks stay only in this browser. If you signed in before on this
-          device, your decks are in that account — sign in to see them.
-        </p>
-        <p style="margin:16px 0 0">
-          <a href="#/trust">Who runs this, where your data lives, and how to take it with you</a>
-        </p>
       </div>
     </div>
   );

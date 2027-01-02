@@ -6,7 +6,7 @@ import type { NextCard, StudySession } from '../core/collection';
 import { renderCard, TYPEANS_SLOT } from '../core/template';
 import { compareTypeAnswer } from '../core/typeanswer';
 import { formatInterval, dayStart } from '../core/time';
-import { CardView, audiosOnFace, playAudioSequence, replayAudio, whenAudioSequenceDone } from './CardView';
+import { CardView, audiosOnFace, playAudioSequence, replayAudio, stopAudioSequence, whenAudioSequenceDone } from './CardView';
 import { cancelSpeech, speakTts } from './tts';
 import { actionSheet, choose, confirm, Icon, prompt, ToastView } from './components';
 import { NoteEditor } from './Editor';
@@ -842,8 +842,15 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // holds only the user and Play mine never overlaps the card.
   const silenceForRecording = () => {
     cancelSpeech();
+    // Pending speech is dropped before the queue stops, so the
+    // queue-done signal cannot start it into the recording (#350).
     cancelPendingTts();
     setSpeaking(false);
+    // Supersede the queue itself, not just its current clip: pausing
+    // a clip whose play() is still pending rejects that promise,
+    // and the queue must not answer by starting the next clip while
+    // the microphone is live.
+    stopAudioSequence();
     cardRef.current?.querySelectorAll('.card-host').forEach((host) => {
       host.shadowRoot?.querySelectorAll('audio').forEach((a) => a.pause());
     });

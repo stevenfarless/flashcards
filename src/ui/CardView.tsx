@@ -646,6 +646,19 @@ export function whenAudioSequenceDone(listener: () => void): () => void {
   return () => sequenceDoneListeners.delete(listener);
 }
 
+/**
+ * Stops the current audio queue outright (#350): the sequence is
+ * superseded, so a clip paused from outside — silencing card audio
+ * to record, say — cannot advance the queue when its pending play()
+ * rejects, and a late `ended` cannot start the next clip either.
+ * Queue-done listeners fire, as for a superseding queue.
+ */
+export function stopAudioSequence(): void {
+  audioSequence++;
+  if (sequencePlaying && !sequencePlaying.paused) sequencePlaying.pause();
+  finishAudioSequence();
+}
+
 export function playAudioSequence(audios: HTMLAudioElement[]): void {
   const sequence = ++audioSequence;
   // Silence the old queue before starting the new one: pausing only
@@ -671,6 +684,10 @@ export function playAudioSequence(audios: HTMLAudioElement[]): void {
       advanced = true;
       audio.removeEventListener('ended', advance);
       audio.removeEventListener('error', advance);
+      // A superseded queue never advances — not on `ended`, not on
+      // the rejection an external pause causes (#350) — and never
+      // clears the tracking of the queue that replaced it.
+      if (sequence !== audioSequence) return;
       if (sequencePlaying === audio) sequencePlaying = null;
       playAt(index + 1);
     };

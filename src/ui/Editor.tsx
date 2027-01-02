@@ -139,8 +139,29 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   // lingering as orphaned media the user believes they threw away.
   const attachedRef = useRef<string[]>([]);
   const [, bumpRecord] = useState(0);
+  // Removes this session's attachments that no saved note references.
+  // The reference check is what makes it safe on every exit path —
+  // close/discard, delete-note, and unmount (browser navigation) —
+  // including right after a save, where the saved note's own
+  // reference keeps its recording (#350).
+  const dropUnreferencedAttachments = () => {
+    for (const filename of attachedRef.current) {
+      const referenced = [...col.notes.values()].some((n) => n.fields.some((f) => f.includes(`[sound:${filename}]`)));
+      if (!referenced) col.deleteMedia(filename);
+    }
+    attachedRef.current = [];
+  };
   useEffect(() => recorder.subscribe(() => bumpRecord((x) => x + 1)), [recorder]);
-  useEffect(() => () => recorder.discard(), [recorder]);
+  useEffect(
+    () => () => {
+      recorder.discard();
+      dropUnreferencedAttachments();
+    },
+    // dropUnreferencedAttachments reads only refs and the collection,
+    // so the first render's copy stays correct for the unmount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [recorder],
+  );
   // Field a recording attaches to: the field last tapped into. It
   // starts on the field that already holds audio (an added take goes
   // beside the original), else the first field.
@@ -164,14 +185,6 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
     (existing
       ? JSON.stringify(fields) !== JSON.stringify(existing.fields) || JSON.stringify(tags) !== JSON.stringify(existing.tags)
       : fields.some((f) => f.trim())) || recordStatus !== 'idle' && recordStatus !== 'error';
-
-  const dropUnreferencedAttachments = () => {
-    for (const filename of attachedRef.current) {
-      const referenced = [...col.notes.values()].some((n) => n.fields.some((f) => f.includes(`[sound:${filename}]`)));
-      if (!referenced) col.deleteMedia(filename);
-    }
-    attachedRef.current = [];
-  };
 
   const close = async () => {
     if (dirty && !(await confirm('Discard changes?', undefined, 'Discard', true))) return;
@@ -247,7 +260,14 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
         : `The note and its ${count} card${count === 1 ? '' : 's'} will be permanently deleted.`;
     const message = dirty ? `${base} Unsaved edits will be discarded.` : base;
     if (!(await confirm('Delete note?', message, 'Delete', true))) return;
+    recorder.discard();
     col.deleteNotes([existing.id]);
+    // Same cleanup as the discard path (#350): a recording attached
+    // this session and never saved into a surviving note goes with
+    // the note instead of lingering unreferenced. Runs after the
+    // delete so the deleted note's own fields no longer count as a
+    // reference.
+    dropUnreferencedAttachments();
     toast('Deleted');
     props.onDone();
   };

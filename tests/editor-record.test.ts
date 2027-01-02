@@ -7,7 +7,7 @@ import { h, render } from 'preact';
 import { col } from '../src/ui/state';
 import { NoteEditor } from '../src/ui/Editor';
 import { Study } from '../src/ui/Study';
-import { audiosOnFace, playAudioSequence, whenAudioSequenceDone } from '../src/ui/CardView';
+import { audiosOnFace, playAudioSequence, stopAudioSequence, whenAudioSequenceDone } from '../src/ui/CardView';
 import { PracticeRecorder, recordingExtension } from '../src/ui/PracticeRecord';
 import { appendSoundTag, recordingFilename, soundTagsIn } from '../src/ui/EditorRecord';
 import { NT_BASIC } from '../src/core/notetypes';
@@ -311,6 +311,62 @@ describe('discarded attachments', () => {
     expect(col.mediaNames.has(stored[0])).toBe(false);
     expect(soundTagsIn(col.notes.get(note.id)!.fields[0])).toEqual([]);
   });
+
+  it('removes a recording attached then abandoned by deleting the note (#350)', async () => {
+    const deck = col.getOrCreateDeck('Delete orphans');
+    const note = col.addNote(NT_BASIC, ['hola', 'hello'], [], deck.id);
+    let done = false;
+    render(h(NoteEditor, { noteId: note.id, onDone: () => (done = true) }), root);
+    await tick();
+    await recordAndStop();
+    button('Attach to Front').click();
+    await tick();
+    const stored = [...col.mediaNames].filter((name) => name.startsWith('recording-'));
+    expect(stored).toHaveLength(1);
+    button('Delete note').click();
+    await tick();
+    const confirmDelete = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => (b.textContent ?? '').trim() === 'Delete',
+    );
+    expect(confirmDelete).toBeTruthy();
+    confirmDelete!.click();
+    await tick();
+    expect(done).toBe(true);
+    expect(col.notes.has(note.id)).toBe(false);
+    expect(col.mediaNames.has(stored[0])).toBe(false);
+  });
+
+  it('removes an unsaved attachment on unmount but keeps a saved one (#350)', async () => {
+    const deck = col.getOrCreateDeck('Unmount orphans');
+    const note = col.addNote(NT_BASIC, ['hola', 'hello'], [], deck.id);
+    render(h(NoteEditor, { noteId: note.id, onDone: () => {} }), root);
+    await tick();
+    await recordAndStop();
+    button('Attach to Front').click();
+    await tick();
+    const stored = [...col.mediaNames].filter((name) => name.startsWith('recording-'));
+    expect(stored).toHaveLength(1);
+    // Leaving without saving (browser navigation) drops the orphan.
+    render(null, root);
+    await tick();
+    expect(col.mediaNames.has(stored[0])).toBe(false);
+    expect(soundTagsIn(col.notes.get(note.id)!.fields[0])).toEqual([]);
+
+    // The same exit after saving keeps the recording: the saved
+    // note references it.
+    render(h(NoteEditor, { noteId: note.id, onDone: () => {} }), root);
+    await tick();
+    await recordAndStop();
+    button('Attach to Front').click();
+    await tick();
+    button('Save').click();
+    await tick();
+    const saved = soundTagsIn(col.notes.get(note.id)!.fields[0]);
+    expect(saved).toHaveLength(1);
+    render(null, root);
+    await tick();
+    expect(col.mediaNames.has(saved[0])).toBe(true);
+  });
 });
 
 describe('sequential playback of several recordings', () => {
@@ -377,6 +433,33 @@ describe('sequential playback of several recordings', () => {
     a.dispatchEvent(new window.Event('ended'));
     await tick();
     expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('stopping the queue keeps an externally paused clip from advancing it (#350)', async () => {
+    const a = fakeAudioEl();
+    const b = fakeAudioEl();
+    let rejectPlay!: (e: Error) => void;
+    a.play = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectPlay = reject;
+        }),
+    ) as HTMLAudioElement['play'];
+    const done = vi.fn();
+    whenAudioSequenceDone(done);
+    playAudioSequence([a, b]);
+    expect(a.play).toHaveBeenCalledTimes(1);
+    // Silencing for a recording supersedes the queue, then pausing
+    // the clip rejects its still-pending play() (AbortError). The
+    // rejection must not start the next clip into the live mic.
+    stopAudioSequence();
+    expect(done).toHaveBeenCalledTimes(1);
+    rejectPlay(Object.assign(new Error('interrupted'), { name: 'AbortError' }));
+    await tick();
+    expect(b.play).not.toHaveBeenCalled();
+    // A late `ended` from the stopped clip does not advance either.
+    a.dispatchEvent(new window.Event('ended'));
+    expect(b.play).not.toHaveBeenCalled();
   });
 
   it('template-hidden audio is excluded from a face queue', () => {

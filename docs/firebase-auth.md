@@ -143,7 +143,7 @@ the config.
   (above); Google-only accounts have no equivalent in-app lever and
   must sign out on each device. A true session manager stays out of
   scope unless a backend is ever adopted.
-- **Local-only mode:** "Continue without an account" uses the legacy
+- **Local-only mode:** "Get started" uses the legacy
   `anki-web` database, exactly as before Auth existed. The choice is
   remembered on the device (in `anki-web-meta`): a guest relaunches
   straight into their decks instead of the sign-in screen (#341), and

@@ -6,7 +6,7 @@ scheduling and no account required.**
 **[Open the app](https://stevenfarless.github.io/flashcards/)** ·
 **[Import an Anki deck](https://stevenfarless.github.io/flashcards/#/import)**
 
-No account needed: choose "Continue without an account" and your cards
+No account needed: choose "Get started" and your cards
 stay on your device. Signing in is optional and syncs your decks and
 review history between devices. No subscription, no ads. The app installs
 as a PWA on iPhone and Android and runs in the browser on desktop.

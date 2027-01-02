@@ -64,9 +64,10 @@ export function TrustScreen() {
             work from it, offline included.
           </p>
           <p>
-            <strong>Without an account, that is the only copy.</strong> Choosing &ldquo;Continue without an
-            account&rdquo; keeps everything on the device; your collection is not sent to a server. (Loading the app
-            itself makes the usual web requests to GitHub Pages, and a card that references remote images or audio
+            <strong>Without an account, that is the only copy.</strong> Choosing &ldquo;Get
+            started&rdquo; keeps everything on the device; your collection is not sent to a server.
+            (Loading the app itself makes the usual web requests to GitHub Pages, and a card that
+            references remote images or audio
             contacts that outside server — see the{' '}
             <a href={`${REPO}/blob/main/docs/privacy.md`} target="_blank" rel="noopener">
               full privacy description
@@ -128,7 +129,7 @@ export function TrustScreen() {
             </p>
           ) : (
             <p>
-              To export, sign in or continue without an account, then open Settings → Import / export / backup (or
+              To export, sign in or choose Get started, then open Settings → Import / export / backup (or
               &ldquo;Back up now&rdquo; under &ldquo;Your data&rdquo;). Keep the exported file somewhere other than
               this device: a local-only collection lasts only as long as the browser keeps it.
             </p>

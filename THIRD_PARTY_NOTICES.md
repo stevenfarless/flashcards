@@ -145,7 +145,7 @@ above and the header comment in `src/core/typeanswer.ts`.
 ## Icons
 
 The interface icons are inline SVG path data on a 24x24 grid in the
-`paths` table in [`src/ui/components.tsx`](src/ui/components.tsx) (34
+`paths` table in [`src/ui/components.tsx`](src/ui/components.tsx) (35
 entries), with the `speaker` path duplicated as a literal in
 [`src/ui/CardView.tsx`](src/ui/CardView.tsx) for the text-to-speech
 button. The paths come from two icon sets; in several cases the
@@ -179,7 +179,7 @@ short strokes), `check` (check), `tag` (tag), `list` (list), `clock`
 
 Lucide paths (local name -> Lucide icon), exact or merged into one
 path: `flame` (flame), `refresh` (refresh-cw), `cloud` (cloud),
-`moon` (moon), `bell` (bell).
+`moon` (moon), `bell` (bell), `mic` (mic).
 
 Lucide-derived paths, simplified: `undo` (undo), `edit` (pen-line),
 `sort` (arrow-up-down style opposed arrows).

@@ -32,10 +32,13 @@ const SAVED_MIME_CANDIDATES = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/web
 
 /** File extension for a recorded mime type, for the media filename. */
 export function recordingExtension(mimeType: string): string {
-  if (mimeType.includes('mp4')) return 'm4a';
-  if (mimeType.includes('ogg')) return 'ogg';
-  if (mimeType.includes('mpeg')) return 'mp3';
-  return 'webm';
+  const subtype = mimeType.split(';')[0].split('/')[1]?.trim().toLowerCase() ?? '';
+  if (subtype.includes('mp4') || subtype === 'x-m4a') return 'm4a';
+  if (subtype === 'mpeg') return 'mp3';
+  if (subtype === 'x-caf') return 'caf';
+  // webm, ogg, wav, aac, flac, and anything else keeps its own name;
+  // a saved recording must never be labeled as a format it is not.
+  return subtype.replace(/^x-/, '').replace(/[^a-z0-9]/g, '') || 'webm';
 }
 
 export type PracticeStatus = 'idle' | 'requesting' | 'recording' | 'recorded' | 'playing' | 'error';

@@ -6,7 +6,7 @@ import type { NextCard, StudySession } from '../core/collection';
 import { renderCard, TYPEANS_SLOT } from '../core/template';
 import { compareTypeAnswer } from '../core/typeanswer';
 import { formatInterval, dayStart } from '../core/time';
-import { CardView, playAudioSequence, replayAudio } from './CardView';
+import { CardView, audiosOnFace, playAudioSequence, replayAudio, whenAudioSequenceDone } from './CardView';
 import { cancelSpeech, speakTts } from './tts';
 import { actionSheet, choose, confirm, Icon, prompt, ToastView } from './components';
 import { NoteEditor } from './Editor';
@@ -127,7 +127,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   // Template TTS waiting for a recording to end (see speakAfterAudio).
   // Tracked so reveal/advance/replay can drop it instead of letting a
   // late `ended` speak the wrong side's text or stack listeners.
-  const pendingTtsRef = useRef<{ audio: HTMLAudioElement; go: () => void } | null>(null);
+  const pendingTtsRef = useRef<{ cancel: () => void } | null>(null);
   // Practice recording (#345 part 1): one recorder for the screen.
   // The clip is never saved; advance(), undo, and unmount discard it.
   const practice = useMemo(() => new PracticeRecorder(), []);
@@ -135,8 +135,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
   const cancelPendingTts = useCallback(() => {
     const pending = pendingTtsRef.current;
     if (!pending) return;
-    pending.audio.removeEventListener('ended', pending.go);
-    pending.audio.removeEventListener('error', pending.go);
+    pending.cancel();
     pendingTtsRef.current = null;
   }, []);
   const advance = useCallback(() => {
@@ -269,7 +268,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     practice.stopPlayback();
     const hosts = cardRef.current?.querySelectorAll('.card-host');
     const host = hosts?.[showRef.current ? 1 : 0] as HTMLElement | undefined;
-    const audios = host?.shadowRoot ? [...host.shadowRoot.querySelectorAll('audio')] : [];
+    const audios = audiosOnFace(host);
     if (audios.length) {
       // Every recording on this side, in field order (#345 part 2):
       // an added take plays after the original, not instead of it.
@@ -306,28 +305,27 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       if (!specs.length) return;
       const hosts = cardRef.current?.querySelectorAll('.card-host');
       const host = hosts?.[face] as HTMLElement | undefined;
-      const audios = host?.shadowRoot ? [...host.shadowRoot.querySelectorAll('audio')] : [];
-      // Speech queues after the side's whole audio queue, so it
-      // waits on the last recording, not the first (#345 part 2).
-      const audio = audios[audios.length - 1];
+      const audios = audiosOnFace(host);
       const anyPlaying = audios.some((a) => !a.paused && !a.ended);
       cancelPendingTts();
-      if (!audio || !anyPlaying) {
+      if (!audios.length || !anyPlaying) {
         speakTts(specs);
         return;
       }
       const cardId = cur()?.id;
-      const go = () => {
+      // Speech queues after the side's whole audio queue (#345 part
+      // 2). Waiting on the queue finishing, not one element's
+      // `ended`, covers clips the queue skips (missing media,
+      // rejected play()) where no `ended` ever fires.
+      const cancel = whenAudioSequenceDone(() => {
         cancelPendingTts();
         // Only speak if this face is still the one showing. The
         // isConnected check covers leaving the study screen, where
-        // effect cleanups may not have run yet when `ended` fires.
-        if (audio.isConnected && cur()?.id === cardId && showRef.current === (face === 1) && !practice.busy)
+        // effect cleanups may not have run yet when the queue ends.
+        if (audios[0].isConnected && cur()?.id === cardId && showRef.current === (face === 1) && !practice.busy)
           speakTts(specs);
-      };
-      pendingTtsRef.current = { audio, go };
-      audio.addEventListener('ended', go);
-      audio.addEventListener('error', go);
+      });
+      pendingTtsRef.current = { cancel };
     },
     // cur/questionTts are read fresh through refs and the current render.
     // eslint-disable-next-line react-hooks/exhaustive-deps

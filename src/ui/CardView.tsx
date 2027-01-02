@@ -618,16 +618,48 @@ function setupImageOcclusion(card: HTMLElement, host: HTMLElement): (() => void)
  * part 2): a side can hold several recordings — an original plus an
  * added take — and the plain rule is field order, each starting when
  * the previous ends, as Anki plays a side's audio queue. Starting a
- * new sequence supersedes the old one, so flipping to a side whose
- * audio autoplays stops the previous side's queue from advancing
- * (the clip already playing finishes; nothing new starts over it).
- * A clip that fails to load is skipped, not a dead end for the rest.
+ * new sequence pauses whatever the old one was playing and stops its
+ * queue from advancing, so Listen tapped again, or flipping to a side
+ * whose audio autoplays, never overlaps two clips. A clip that fails
+ * to load is skipped, not a dead end for the rest.
  */
 let audioSequence = 0;
+let sequencePlaying: HTMLAudioElement | null = null;
+const sequenceDoneListeners = new Set<() => void>();
+
+function finishAudioSequence(): void {
+  sequencePlaying = null;
+  const listeners = [...sequenceDoneListeners];
+  sequenceDoneListeners.clear();
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Calls `listener` once the current audio queue finishes — every
+ * clip ended, skipped, or superseded by a new queue. Template speech
+ * waits on this instead of one element's `ended`, which never fires
+ * for a clip the queue skips (missing media, rejected play()).
+ * Returns an unsubscribe function.
+ */
+export function whenAudioSequenceDone(listener: () => void): () => void {
+  sequenceDoneListeners.add(listener);
+  return () => sequenceDoneListeners.delete(listener);
+}
+
 export function playAudioSequence(audios: HTMLAudioElement[]): void {
   const sequence = ++audioSequence;
+  // Silence the old queue before starting the new one: pausing only
+  // the tracked element is not enough if a clip was started outside
+  // a sequence (native controls), so pause the incoming list too.
+  if (sequencePlaying && !sequencePlaying.paused) sequencePlaying.pause();
+  for (const audio of audios) if (!audio.paused) audio.pause();
+  sequencePlaying = null;
   const playAt = (index: number) => {
-    if (sequence !== audioSequence || index >= audios.length) return;
+    if (sequence !== audioSequence) return;
+    if (index >= audios.length) {
+      finishAudioSequence();
+      return;
+    }
     const audio = audios[index];
     if (!audio.isConnected) {
       playAt(index + 1);
@@ -639,15 +671,42 @@ export function playAudioSequence(audios: HTMLAudioElement[]): void {
       advanced = true;
       audio.removeEventListener('ended', advance);
       audio.removeEventListener('error', advance);
+      if (sequencePlaying === audio) sequencePlaying = null;
       playAt(index + 1);
     };
     audio.addEventListener('ended', advance);
     audio.addEventListener('error', advance);
+    sequencePlaying = audio;
     audio.currentTime = 0;
     const p = audio.play();
-    if (p && typeof p.catch === 'function') p.catch(advance);
+    // A rejected play() (autoplay policy, unsupported codec) skips
+    // to the next clip, but only if the element is not in fact
+    // playing: a rejection can also land for a clip that started.
+    if (p && typeof p.catch === 'function')
+      p.catch(() => {
+        if (audio.paused) advance();
+      });
   };
   playAt(0);
+}
+
+/**
+ * Audio elements on a rendered card face that playback should use:
+ * every recording in field order except ones the template hides on
+ * purpose (spoiler or day/night variants). Only hiding inside the
+ * card counts — the study screen hides the whole back face outside
+ * the shadow root, and its audio still plays when flipped to.
+ */
+export function audiosOnFace(host: HTMLElement | undefined): HTMLAudioElement[] {
+  if (!host?.shadowRoot) return [];
+  return [...host.shadowRoot.querySelectorAll('audio')].filter((audio) => {
+    for (let node: Element | null = audio; node; node = node.parentElement) {
+      if ((node as HTMLElement).hidden) return false;
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    return true;
+  });
 }
 
 /** Renders card HTML in a shadow root so note type CSS cannot leak into the app. */
@@ -896,7 +955,7 @@ export function CardView(props: {
       // genuinely absent file; either way the file cannot play here,
       // and the rejection must not go unhandled.
       void mediaUrl(name).then(settle, () => settle(undefined));
-      if (m instanceof HTMLAudioElement) faceAudios.push(m);
+      if (m instanceof HTMLAudioElement && !hiddenInCard(m)) faceAudios.push(m);
     });
     if (props.autoplay && faceAudios.length) {
       const attempt = (retriesLeft: number) => {
@@ -954,7 +1013,7 @@ export function CardView(props: {
 export function replayAudio(container: HTMLElement | null, face = 0): boolean {
   const hosts = container?.querySelectorAll('.card-host');
   const host = hosts?.[face] as HTMLElement | undefined;
-  const audios = host?.shadowRoot ? [...host.shadowRoot.querySelectorAll('audio')] : [];
+  const audios = audiosOnFace(host);
   if (!audios.length) return false;
   playAudioSequence(audios);
   return true;

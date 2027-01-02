@@ -134,6 +134,10 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   const recorderRef = useRef<PracticeRecorder | null>(null);
   if (!recorderRef.current) recorderRef.current = new PracticeRecorder({ saved: true });
   const recorder = recorderRef.current;
+  // Recordings attached in this editor session. If the session ends
+  // in discard, ones no saved note references are removed instead of
+  // lingering as orphaned media the user believes they threw away.
+  const attachedRef = useRef<string[]>([]);
   const [, bumpRecord] = useState(0);
   useEffect(() => recorder.subscribe(() => bumpRecord((x) => x + 1)), [recorder]);
   useEffect(() => () => recorder.discard(), [recorder]);
@@ -161,9 +165,20 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
       ? JSON.stringify(fields) !== JSON.stringify(existing.fields) || JSON.stringify(tags) !== JSON.stringify(existing.tags)
       : fields.some((f) => f.trim())) || recordStatus !== 'idle' && recordStatus !== 'error';
 
+  const dropUnreferencedAttachments = () => {
+    for (const filename of attachedRef.current) {
+      const referenced = [...col.notes.values()].some((n) => n.fields.some((f) => f.includes(`[sound:${filename}]`)));
+      if (!referenced) col.deleteMedia(filename);
+    }
+    attachedRef.current = [];
+  };
+
   const close = async () => {
     if (dirty && !(await confirm('Discard changes?', undefined, 'Discard', true))) return;
     recorder.discard();
+    // Discarding the session discards its attachments too, unless a
+    // note saved earlier in the session already references them.
+    dropUnreferencedAttachments();
     props.onDone();
   };
 
@@ -180,6 +195,7 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   const attachRecording = (clip: Blob) => {
     const filename = recordingFilename(clip.type || 'audio/webm', col.mediaNames);
     void col.putMedia(filename, clip);
+    attachedRef.current.push(filename);
     setFields((f) => {
       const next = [...f];
       next[recordIdx] = appendSoundTag(next[recordIdx] ?? '', filename);
@@ -406,8 +422,8 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
         )}
         {canRecord && recordStatus === 'idle' && (
           <p class="hint-text" style="margin:0 4px 8px">
-            Tap the microphone to record audio for {recordFieldName}; tap another field first to put it there instead.
-            Recordings stay on this device and do not sync — export the deck to move them.
+            The microphone records audio for {recordFieldName} (tap another field first to change that).
+            Recordings stay on this device and do not sync.
           </p>
         )}
 

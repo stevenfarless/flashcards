@@ -7,7 +7,7 @@ import { h, render } from 'preact';
 import { col } from '../src/ui/state';
 import { NoteEditor } from '../src/ui/Editor';
 import { Study } from '../src/ui/Study';
-import { playAudioSequence } from '../src/ui/CardView';
+import { audiosOnFace, playAudioSequence, whenAudioSequenceDone } from '../src/ui/CardView';
 import { PracticeRecorder, recordingExtension } from '../src/ui/PracticeRecord';
 import { appendSoundTag, recordingFilename, soundTagsIn } from '../src/ui/EditorRecord';
 import { NT_BASIC } from '../src/core/notetypes';
@@ -135,6 +135,11 @@ describe('saved recording helpers', () => {
     expect(recordingExtension('audio/mp4')).toBe('m4a');
     expect(recordingExtension('audio/webm;codecs=opus')).toBe('webm');
     expect(recordingExtension('audio/ogg;codecs=opus')).toBe('ogg');
+    // An unrecognized browser default keeps its own name, never a
+    // guessed .webm label on a file that is not webm.
+    expect(recordingExtension('audio/wav')).toBe('wav');
+    expect(recordingExtension('audio/x-caf')).toBe('caf');
+    expect(recordingExtension('audio/aac')).toBe('aac');
     const now = new Date(2027, 0, 1, 21, 30, 5);
     const name = recordingFilename('audio/mp4', new Set(), now);
     expect(name).toMatch(/^recording-20270101-213005-[a-z0-9]{6}\.m4a$/);
@@ -281,6 +286,33 @@ describe('recording in the note editor', () => {
   });
 });
 
+describe('discarded attachments', () => {
+  it('removes a recording attached then discarded with the session', async () => {
+    const deck = col.getOrCreateDeck('Orphans');
+    const note = col.addNote(NT_BASIC, ['hola', 'hello'], [], deck.id);
+    let done = false;
+    render(h(NoteEditor, { noteId: note.id, onDone: () => (done = true) }), root);
+    await tick();
+    await recordAndStop();
+    button('Attach to Front').click();
+    await tick();
+    const stored = [...col.mediaNames].filter((name) => name.startsWith('recording-'));
+    expect(stored).toHaveLength(1);
+    button('Cancel').click();
+    await tick();
+    // Discard-changes confirmation.
+    const discard = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => (b.textContent ?? '').trim() === 'Discard',
+    );
+    expect(discard).toBeTruthy();
+    discard!.click();
+    await tick();
+    expect(done).toBe(true);
+    expect(col.mediaNames.has(stored[0])).toBe(false);
+    expect(soundTagsIn(col.notes.get(note.id)!.fields[0])).toEqual([]);
+  });
+});
+
 describe('sequential playback of several recordings', () => {
   function fakeAudioEl(): HTMLAudioElement {
     const el = document.createElement('audio');
@@ -317,6 +349,45 @@ describe('sequential playback of several recordings', () => {
     a.dispatchEvent(new window.Event('ended'));
     expect(b.play).not.toHaveBeenCalled();
     expect(c.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('restarting pauses the clip already playing instead of overlapping it', () => {
+    const a = fakeAudioEl();
+    const b = fakeAudioEl();
+    playAudioSequence([a, b]);
+    a.dispatchEvent(new window.Event('ended'));
+    expect(b.play).toHaveBeenCalledTimes(1);
+    // b is now the playing clip; Listen tapped again restarts from a
+    // and must silence b first.
+    Object.defineProperty(b, 'paused', { value: false, configurable: true });
+    b.pause = vi.fn() as HTMLAudioElement['pause'];
+    playAudioSequence([a, b]);
+    expect(b.pause).toHaveBeenCalled();
+    expect(a.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('queue-done listeners fire after the last clip, even a skipped one', async () => {
+    const a = fakeAudioEl();
+    const b = fakeAudioEl();
+    b.play = vi.fn(() => Promise.reject(new Error('missing'))) as HTMLAudioElement['play'];
+    const done = vi.fn();
+    whenAudioSequenceDone(done);
+    playAudioSequence([a, b]);
+    expect(done).not.toHaveBeenCalled();
+    a.dispatchEvent(new window.Event('ended'));
+    await tick();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('template-hidden audio is excluded from a face queue', () => {
+    const host = document.createElement('div');
+    root.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML =
+      '<div class="card"><audio src="a.mp3"></audio>' +
+      '<span style="display:none"><audio src="hidden.mp3"></audio></span>' +
+      '<audio src="b.mp3"></audio></div>';
+    expect(audiosOnFace(host).map((a) => a.getAttribute('src'))).toEqual(['a.mp3', 'b.mp3']);
   });
 
   it('Listen plays every recording on the side, original then added take', async () => {

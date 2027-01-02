@@ -440,7 +440,7 @@ export function ChangeEmailDialog(props: { currentEmail: string | null; onClose:
             Open the link in it to finish the change. Until then your account email stays{' '}
             {props.currentEmail ?? 'as it is'} and you sign in with that address; your password
             and decks do not change. If no email arrives in a few minutes, check your spam
-            folder — or that address may already belong to another account.
+            folder, or that address may already belong to another account.
           </p>
           <div class="dialog-actions">
             <button type="button" class="btn primary" onClick={props.onClose}>
@@ -452,7 +452,7 @@ export function ChangeEmailDialog(props: { currentEmail: string | null; onClose:
         <form class="dialog-body" onSubmit={submit}>
           <p class="muted" style="margin-top:0">
             Enter the new address and your current password. A verification link will be sent to
-            the new address, and your email changes only when you open it — until then you keep
+            the new address, and your email changes only when you open it. Until then, you keep
             signing in with {props.currentEmail ?? 'your current address'}.
           </p>
           <label class="field">
@@ -553,7 +553,7 @@ export function LinkGoogleDialog(props: { email: string | null; onClose: () => v
     >
       <form class="dialog-body" onSubmit={submit}>
         <p class="muted" style="margin-top:0">
-          Add Google as another way to sign in to this same account — same decks, same sync.
+          Add Google as another way to sign in to this same account, with the same decks and sync.
           Enter your current password first, then confirm with Google.
           {redirect ? ' You will be taken to Google and brought back here.' : ''}
         </p>
@@ -660,7 +660,7 @@ export function AddPasswordDialog(props: { email: string | null; onClose: () => 
       <form class="dialog-body" onSubmit={submit}>
         <p class="muted" style="margin-top:0">
           Add a password so you can also sign in with {props.email ?? 'your email address'} and
-          this password — same account, same decks. You will confirm with Google first.
+          this password. It is the same account and the same decks. You will confirm with Google first.
           {redirect
             ? ' You will be taken to Google and brought back here, then asked to enter the password again to finish. It is not stored while you are away.'
             : ''}
@@ -1168,7 +1168,7 @@ function UpdateCheckRow() {
   const sub = checking
     ? 'Checking…'
     : ready
-      ? 'Update ready — tap to restart with the new version.'
+      ? 'Update ready. Tap to restart with the new version.'
       : state.phase === 'done'
         ? updateStatusText(state.status)
         : 'Check for a new version now.';
@@ -1468,13 +1468,13 @@ export function SettingsScreen(props: { onShowTutorial: () => void }) {
               </div>
               <p class="group-footer">Daily limits, learning steps and desired retention live in each deck's options preset.</p>
 
-              <p class="set-group-label">Tap zones — question side</p>
+              <p class="set-group-label">Tap zones: question side</p>
               <div class="group">
                 {zone('tapQuestion', 'left', 'Left')}
                 {zone('tapQuestion', 'center', 'Center')}
                 {zone('tapQuestion', 'right', 'Right')}
               </div>
-              <p class="set-group-label">Tap zones — answer side</p>
+              <p class="set-group-label">Tap zones: answer side</p>
               <div class="group">
                 {zone('tapAnswer', 'left', 'Left')}
                 {zone('tapAnswer', 'center', 'Center')}

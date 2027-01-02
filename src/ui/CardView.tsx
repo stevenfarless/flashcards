@@ -121,8 +121,8 @@ export function missingMediaPlaceholder(kind: string, name: string): HTMLElement
   note.className = 'missing-media';
   note.setAttribute('role', 'note');
   note.textContent =
-    `${kind} not on this device: ${name}. Images, audio and fonts do not sync — ` +
-    'they stay on the device that imported them. To bring this file here, ' +
+    `${kind} not on this device: ${name}. Images, audio and fonts do not sync. ` +
+    'They stay on the device that imported them. To bring this file here, ' +
     'export the deck from that device and import the package on this one.';
   return note;
 }

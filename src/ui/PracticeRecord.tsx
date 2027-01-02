@@ -398,7 +398,7 @@ export function PracticeRecord({
           </button>
           {/* No live region here: the note changes every second and
               would chatter at a screen reader. */}
-          <span class="practice-note">Recording {formatSeconds(seconds)} — nothing is saved.</span>
+          <span class="practice-note">Recording {formatSeconds(seconds)}. Nothing is saved.</span>
         </>
       ) : (
         <>

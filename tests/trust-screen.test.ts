@@ -38,18 +38,20 @@ describe('TrustScreen', () => {
     mount(h(TrustScreen, null));
     await tick();
     const text = root.textContent ?? '';
-    // Operator and contact.
-    expect(text).toContain('Steven Farless');
+    // Operator and contact. The operator is not named on this page
+    // (#355); accountability is the contact route below.
+    expect(text).toContain('One person runs it');
+    expect(text).not.toContain('Steven Farless');
     expect(text).toContain('matter-ember-water@duck.com');
     expect(root.querySelector('a[href="mailto:matter-ember-water@duck.com"]')).not.toBeNull();
     // Data locations: device first, Firestore only when signed in.
     expect(text).toContain('IndexedDB');
     expect(text).toContain('Cloud Firestore');
-    expect(text).toContain('Without an account, that is the only copy');
+    expect(text).toContain('Without an account, this is the only copy');
     // Media never syncs.
     expect(text).toContain('Images, audio and fonts never sync');
     // Never collected.
-    expect(text).toContain('no advertising, no analytics, and no tracking');
+    expect(text).toContain('No ads, analytics, tracking, telemetry');
     // Deletion paths, distinguished.
     expect(text).toContain('Erase local data');
     expect(text).toContain('Delete account');

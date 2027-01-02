@@ -130,6 +130,11 @@ For UI changes:
 - Do not claim offline support for a new flow until its network and cache dependencies have been examined and tested.
 - Keep destructive actions clear and reversible where practical.
 
+User-visible copy follows `docs/copy-style.md`: less is more, one fact
+per short sentence, no em dashes or other banned patterns. Read it
+before writing or reviewing copy, and use its checklist for
+copy-changing PRs.
+
 Protect card content and templates. Continue sanitizing untrusted HTML with the existing security approach. Do not enable arbitrary card JavaScript or unsafe HTML execution as a shortcut.
 
 ## 9. Code and documentation standards

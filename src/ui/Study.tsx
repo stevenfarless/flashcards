@@ -251,8 +251,21 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     synth.speak(u);
   }, [frontText]);
 
+  /**
+   * True when card audio or speech must not start because the
+   * microphone is live (or permission is pending and recording is
+   * about to start): it would record the card, not the user.
+   */
+  const micLive = () => {
+    const st = practice.state.status;
+    if (st !== 'recording' && st !== 'requesting') return false;
+    toast('Stop recording first');
+    return true;
+  };
+
   /** Recorded audio on the visible face wins; otherwise speak the front. */
   const listen = useCallback(() => {
+    if (micLive()) return;
     practice.stopPlayback();
     const hosts = cardRef.current?.querySelectorAll('.card-host');
     const host = hosts?.[showRef.current ? 1 : 0] as HTMLElement | undefined;
@@ -519,6 +532,7 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     edit: () => { practice.discard(); if (card) setOverlay({ kind: 'edit', card }); },
     info: () => { practice.discard(); if (card) setOverlay({ kind: 'info', card }); },
     replay: () => {
+      if (micLive()) return;
       practice.stopPlayback();
       const face = showRef.current ? 1 : 0;
       replayAudio(cardRef.current, face);
@@ -821,8 +835,9 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       ? `transform: translateX(${drag.dx}px) rotate(${drag.dx / 22}deg); transition: none;`
       : undefined;
 
-  // Recording starts from silence: card audio, template speech, and
-  // the Listen voice all stop so the clip holds only the user.
+  // Recording and playback both start from silence: card audio,
+  // template speech, and the Listen voice all stop first, so the clip
+  // holds only the user and Play mine never overlaps the card.
   const silenceForRecording = () => {
     cancelSpeech();
     cancelPendingTts();
@@ -975,7 +990,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     // The Listen button and replay menu play regardless.
                     autoplay={tourStep === null && col.settings.autoplayAudio}
                     autoplayGate={() => !practice.busy}
-                    onTtsTap={() => practice.stopPlayback()}
+                    onTtsTap={() => {
+                      if (micLive()) return false;
+                      practice.stopPlayback();
+                    }}
                     typeAnswer={
                       rendered.typeAnswer
                         ? {
@@ -1002,7 +1020,10 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
                     // while the tour drives the face.
                     autoplay={tourStep === null && showAnswer && col.settings.autoplayAudio}
                     autoplayGate={() => !practice.busy}
-                    onTtsTap={() => practice.stopPlayback()}
+                    onTtsTap={() => {
+                      if (micLive()) return false;
+                      practice.stopPlayback();
+                    }}
                   />
                   {listenButton('back')}
                 </div>
@@ -1011,7 +1032,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
           </div>
           {toastEl}
           <div class="study-bottom">
-            {tourStep === null && <PracticeRecord recorder={practice} onRecordStart={silenceForRecording} />}
+            {tourStep === null && <PracticeRecord
+              recorder={practice}
+              onRecordStart={silenceForRecording}
+              onPlayStart={silenceForRecording}
+            />}
             {!showAnswer ? (
               <button class="primary-btn show-answer" data-tour="showAnswer" onClick={reveal}>
                 Show answer

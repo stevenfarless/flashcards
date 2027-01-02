@@ -649,8 +649,12 @@ export function CardView(props: {
    * practice recording that began after the card appeared.
    */
   autoplayGate?: () => boolean;
-  /** Called when a template speaker button is tapped, before speech. */
-  onTtsTap?: () => void;
+  /**
+   * Called when a template speaker button is tapped, before speech.
+   * Returning false vetoes the speech (the study screen does this
+   * while a practice recording is live).
+   */
+  onTtsTap?: () => boolean | void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   // Latest type-answer props for the input's listeners, so typing (which
@@ -748,7 +752,7 @@ export function CardView(props: {
       button.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        onTtsTapRef.current?.();
+        if (onTtsTapRef.current?.() === false) return;
         button.classList.add('speaking');
         const stop = () => {
           button.classList.remove('speaking');
@@ -861,15 +865,23 @@ export function CardView(props: {
       const a = firstAudio as HTMLAudioElement;
       // play() returns a promise in browsers but undefined in jsdom;
       // either way a failure to play must never throw here.
-      setTimeout(() => {
+      const attempt = (retriesLeft: number) => {
         // A missing recording has been replaced by its placeholder by
         // now; playing the detached element would fetch the raw file
         // name relative to the page for nothing.
         if (cancelled || !a.isConnected) return;
-        if (autoplayGateRef.current && !autoplayGateRef.current()) return;
+        if (autoplayGateRef.current && !autoplayGateRef.current()) {
+          // The gate is usually a practice recording in its final
+          // flush after a flip; retry briefly instead of silently
+          // eating this side's audio. A recording still running after
+          // the retries keeps its silence.
+          if (retriesLeft > 0) setTimeout(() => attempt(retriesLeft - 1), 300);
+          return;
+        }
         const p = a.play();
         if (p && typeof p.catch === 'function') p.catch(() => undefined);
-      }, 50);
+      };
+      setTimeout(() => attempt(3), 50);
     }
     return () => {
       cancelled = true;

@@ -296,6 +296,22 @@ describe('practice record row', () => {
     expect(root.textContent).toContain('Recording');
   });
 
+  it('silences card audio before Play mine, not just before Record', async () => {
+    const onPlayStart = vi.fn();
+    const recorder = new PracticeRecorder();
+    render(h(PracticeRecord, { recorder, onPlayStart }), root);
+    await tick();
+    button('Record').click();
+    await tick();
+    button('Stop').click();
+    await tick();
+    expect(onPlayStart).not.toHaveBeenCalled();
+    button('Play mine').click();
+    await tick();
+    expect(onPlayStart).toHaveBeenCalledTimes(1);
+    expect(recorder.state.status).toBe('playing');
+  });
+
   it('renders nothing in a browser that cannot record', async () => {
     vi.stubGlobal('MediaRecorder', undefined);
     render(h(PracticeRecord, { recorder: new PracticeRecorder() }), root);
@@ -377,6 +393,37 @@ describe('practice recording on the study screen', () => {
     await tick();
     expect(FakeMediaRecorder.instances[0].stream.tracks[0].stopped).toBe(true);
     expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('Listen during recording is refused instead of recording the card', async () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      lang = '';
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public text: string) {}
+    }
+    vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    const deck = col.getOrCreateDeck('Spanish practice');
+    const nt = [...col.notetypes.values()][0];
+    col.addNote(nt.id, ['hola', 'hello'], [], deck.id);
+    render(h(Study, { deckId: deck.id }), root);
+    await tick();
+    await tick();
+    button('Record').click();
+    await tick();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Listen to pronunciation"]')!.click();
+    await tick();
+    expect(speak).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Stop recording first');
+    // Once recording stops, Listen works again.
+    button('Stop').click();
+    await tick();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Listen to pronunciation"]')!.click();
+    await tick();
+    expect(speak).toHaveBeenCalledTimes(1);
   });
 
   it('releases the microphone when the study screen closes mid-recording', async () => {

@@ -310,10 +310,13 @@ function formatSeconds(seconds: number): string {
 export function PracticeRecord({
   recorder,
   onRecordStart,
+  onPlayStart,
 }: {
   recorder: PracticeRecorder;
   /** Lets Study silence card audio and speech before recording. */
   onRecordStart?: () => void;
+  /** Lets Study silence card audio and speech before playback. */
+  onPlayStart?: () => void;
 }) {
   const [, bump] = useState(0);
   // Layout effect, not passive: the subscription must be live before
@@ -370,7 +373,14 @@ export function PracticeRecord({
               Stop
             </button>
           ) : (
-            <button type="button" class="practice-btn" onClick={() => recorder.play()}>
+            <button
+              type="button"
+              class="practice-btn"
+              onClick={() => {
+                onPlayStart?.();
+                recorder.play();
+              }}
+            >
               <Icon name="play" size={19} />
               Play mine
             </button>

@@ -40,7 +40,7 @@ export function TrustScreen() {
           </p>
           <p>
             The code is public: GPL-3.0-only for this project, MIT for retained upstream parts. Anyone can
-            read it or run their own copy. It is not affiliated with Ankitects and does not sync with
+            read it or run their own copy. It is not affiliated with or endorsed by Ankitects and does not sync with
             AnkiWeb.
           </p>
           <p>
@@ -62,7 +62,7 @@ export function TrustScreen() {
             source of truth. Study, import, and export work offline.
           </p>
           <p>
-            Without an account, this is the only copy. Nothing is sent to a server. Loading the app makes
+            Without an account, this is the only copy. Your collection is not sent to a server. Loading the app makes
             normal requests to GitHub Pages. Cards with remote media contact that server. See the{' '}
             <a href={`${REPO}/blob/main/docs/privacy.md`} target="_blank" rel="noopener">
               full privacy description
@@ -164,7 +164,7 @@ export function TrustScreen() {
         <section>
           <h3>Run your own copy</h3>
           <p>
-            The app is a static site and runs from any static host, fully signed out. Sync is optional. For
+            The app is a static site and runs from any static host, fully usable signed out. Sync is optional. For
             accounts, use your own Firebase project. The{' '}
             <a href={`${REPO}/blob/main/docs/self-hosting.md`} target="_blank" rel="noopener">
               self-hosting guide

@@ -5213,6 +5213,20 @@ export class Collection {
     void p;
   }
 
+  /**
+   * Removes a stored media file. Only for files nothing references
+   * (the editor cleaning up a recording attached then discarded);
+   * callers must check references first, as other notes may use the
+   * same file.
+   */
+  deleteMedia(name: string) {
+    this.mediaNames.delete(name);
+    this.puts.get('media')?.delete(name);
+    if (!this.dels.has('media')) this.dels.set('media', new Set());
+    this.dels.get('media')!.add(name);
+    this.scheduleFlush();
+  }
+
   async getMedia(name: string): Promise<Blob | undefined> {
     const p = this.persistence as unknown as { getMedia?: (n: string) => Promise<Blob | undefined> };
     await this.flush();

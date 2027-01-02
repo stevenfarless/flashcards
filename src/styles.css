@@ -560,6 +560,9 @@ label.field > span { display: block; font-size: 13px; color: var(--fg-muted); ma
 @keyframes practicePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .practice-stop { width: 11px; height: 11px; border-radius: 3px; background: currentColor; flex: none; }
 .practice-note { font-size: 13px; font-weight: 600; color: var(--ink2); flex: 1 1 150px; min-width: 0; }
+/* Saved recording panel in the note editor (#345 part 2): same row as
+   practice recording, sitting under the editor toolbar. */
+.editor-record { margin: 2px 0 10px; }
 .key-hints { display: none; }
 /* Highlight rule: a focus ring or tap highlight appears only on something
    the user can actually tap. Non-interactive text, labels and counts are

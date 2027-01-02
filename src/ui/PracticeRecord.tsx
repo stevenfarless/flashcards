@@ -2,24 +2,44 @@ import { useLayoutEffect, useState } from 'preact/hooks';
 import { Icon } from './components';
 
 /**
- * Practice recording while studying (issue #345, part 1): record
- * yourself, play it back, compare with the card audio or speech.
- * Nothing is saved. The clip lives in memory as a blob URL for the
- * current card only; grading, leaving the card, or closing the study
- * screen discards it and releases the microphone. Saved recordings in
- * the editor are part 2 of #345 and are not built here.
+ * Voice recording (issue #345). Part 1 is practice recording while
+ * studying: record yourself, play it back, compare with the card
+ * audio or speech, nothing saved. Part 2 reuses the same recorder in
+ * the note editor (EditorRecord.tsx), where the finished clip is
+ * attached to a field as card audio instead of discarded.
  *
- * Platform notes: Chrome records webm/opus, iOS Safari records
- * mp4/aac, so the mime type is picked from what the browser says it
- * supports instead of assumed. Playback uses the same browser that
- * recorded, so no transcoding is needed. Browsers without
+ * Platform notes: mime types differ by browser (webm/opus on Chrome
+ * and Firefox, mp4/aac on iOS Safari; Safari 18.4+ also offers
+ * webm), so the type is picked from what the browser says it
+ * supports instead of assumed. Practice playback happens in the
+ * browser that recorded, so any supported type works there. A saved
+ * recording has to play in Anki and on other devices, so the editor
+ * prefers mp4/aac, which Anki on every platform can play, and only
+ * falls back to webm/opus where mp4 is not offered. Browsers without
  * getUserMedia or MediaRecorder simply do not show the control.
  */
 
 /** A practice clip is a word or a sentence, not a lecture. */
 export const MAX_PRACTICE_SECONDS = 60;
 
+/** A saved clip can be a line of dialogue, so it gets more room. */
+export const MAX_SAVED_SECONDS = 300;
+
 const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+/** Saved recordings prefer mp4/aac: Anki plays it on every platform,
+ *  while webm/opus does not play in AnkiMobile. See the header note. */
+const SAVED_MIME_CANDIDATES = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+
+/** File extension for a recorded mime type, for the media filename. */
+export function recordingExtension(mimeType: string): string {
+  const subtype = mimeType.split(';')[0].split('/')[1]?.trim().toLowerCase() ?? '';
+  if (subtype.includes('mp4') || subtype === 'x-m4a') return 'm4a';
+  if (subtype === 'mpeg') return 'mp3';
+  if (subtype === 'x-caf') return 'caf';
+  // webm, ogg, wav, aac, flac, and anything else keeps its own name;
+  // a saved recording must never be labeled as a format it is not.
+  return subtype.replace(/^x-/, '').replace(/[^a-z0-9]/g, '') || 'webm';
+}
 
 export type PracticeStatus = 'idle' | 'requesting' | 'recording' | 'recorded' | 'playing' | 'error';
 
@@ -33,10 +53,13 @@ export interface PracticeState {
 
 const IDLE: PracticeState = { status: 'idle', seconds: 0, message: null };
 
-function errorMessage(err: unknown): string {
+function errorMessage(err: unknown, saved: boolean): string {
   const name = err instanceof Error ? err.name : '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Microphone access is blocked. Allow microphone access for this site in your browser settings, then tap Record again. Nothing is saved.';
+    return (
+      'Microphone access is blocked. Allow microphone access for this site in your browser settings, then tap Record again.' +
+      (saved ? '' : ' Nothing is saved.')
+    );
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') {
     return 'No microphone was found on this device.';
@@ -55,6 +78,15 @@ function errorMessage(err: unknown): string {
  */
 export class PracticeRecorder {
   state: PracticeState = IDLE;
+  /** The finished clip, for the editor to attach. Null until recorded. */
+  clip: Blob | null = null;
+  private readonly saved: boolean;
+  private readonly maxSeconds: number;
+
+  constructor(opts?: { saved?: boolean }) {
+    this.saved = opts?.saved ?? false;
+    this.maxSeconds = this.saved ? MAX_SAVED_SECONDS : MAX_PRACTICE_SECONDS;
+  }
   private listeners = new Set<() => void>();
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
@@ -111,7 +143,7 @@ export class PracticeRecorder {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
       if (gen !== this.generation) return;
-      fail(errorMessage(err));
+      fail(errorMessage(err, this.saved));
       return;
     }
     if (gen !== this.generation) {
@@ -122,9 +154,10 @@ export class PracticeRecorder {
     this.stream = stream;
     // Without isTypeSupported there is no way to know, so pass no
     // mime type and let the browser use its own default.
+    const candidates = this.saved ? SAVED_MIME_CANDIDATES : MIME_CANDIDATES;
     const mimeType =
       typeof MediaRecorder.isTypeSupported === 'function'
-        ? MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m))
+        ? candidates.find((m) => MediaRecorder.isTypeSupported(m))
         : undefined;
     let recorder: MediaRecorder;
     try {
@@ -172,7 +205,7 @@ export class PracticeRecorder {
     this.set({ status: 'recording', seconds: 0, message: null });
     this.timer = setInterval(() => {
       const seconds = Math.floor((Date.now() - this.startedAt) / 1000);
-      if (seconds >= MAX_PRACTICE_SECONDS) {
+      if (seconds >= this.maxSeconds) {
         this.stopRecording();
         return;
       }
@@ -195,7 +228,7 @@ export class PracticeRecorder {
     this.stopping = false;
     this.clearTimer();
     const seconds = Math.min(
-      MAX_PRACTICE_SECONDS,
+      this.maxSeconds,
       Math.max(this.state.seconds, Math.round((Date.now() - this.startedAt) / 1000)),
     );
     const type = this.recorder?.mimeType || this.chunks[0]?.type || 'audio/webm';
@@ -210,6 +243,7 @@ export class PracticeRecorder {
     }
     const blob = new Blob(this.chunks, { type });
     this.chunks = [];
+    this.clip = blob;
     this.clipUrl = URL.createObjectURL(blob);
     this.set({ status: 'recorded', seconds, message: null });
   }
@@ -284,6 +318,7 @@ export class PracticeRecorder {
   private clearClip() {
     if (this.clipUrl) URL.revokeObjectURL(this.clipUrl);
     this.clipUrl = null;
+    this.clip = null;
   }
 
   private releaseStream() {
@@ -297,7 +332,7 @@ export class PracticeRecorder {
   }
 }
 
-function formatSeconds(seconds: number): string {
+export function formatSeconds(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 

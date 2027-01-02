@@ -28,7 +28,7 @@ export interface DeviceMetaLike {
   setLegacyMigratedTo(uid: string): Promise<void>;
   /**
    * The last explicit startup choice on this device (#341): 'local'
-   * after "Continue without an account", 'auth' after signing in,
+   * after "Get started", 'auth' after signing in,
    * signing out, or asking for the sign-in screen. Null when no
    * choice has been recorded yet (a device from before this existed).
    */

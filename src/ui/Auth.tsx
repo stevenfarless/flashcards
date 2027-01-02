@@ -160,11 +160,17 @@ export function AuthScreen() {
               {mode === 'signup' ? 'Create an account to sync' : 'Sign in to sync'}
             </h3>
             <p class="muted" style="font-size:15px;line-height:1.5;margin:0">
-              Optional. Sign in and your decks and progress follow you between devices. Decks, cards and
-              review history sync; images, audio and fonts do not — they stay on the device that imported
-              them. To move media to another device, export the deck there and import the package here.
+              Optional. {mode === 'signup' ? 'Create an account' : 'Sign in'} and your decks and progress
+              follow you between devices. Decks, cards and review history sync; images, audio and fonts do
+              not — they stay on the device that imported them. To move media to another device, export
+              the deck there and import the package here.
             </p>
           </>
+        )}
+        {error && (
+          <p role="alert" style="color:var(--danger);font-size:14px;line-height:1.5;margin:16px 0 0">
+            {error}
+          </p>
         )}
         <form
           onSubmit={submit}
@@ -210,11 +216,6 @@ export function AuthScreen() {
             >
               Forgot password?
             </button>
-          )}
-          {error && (
-            <p role="alert" style="color:var(--danger);font-size:14px;margin:0">
-              {error}
-            </p>
           )}
           {notice && (
             <p role="status" style="font-size:14px;line-height:1.5;margin:0">
@@ -275,6 +276,11 @@ export function AuthScreen() {
               ))}
             </div>
           </>
+        )}
+        {mode === 'reset' && (
+          <p style="margin:16px 0 0">
+            <a href="#/trust">Who runs this, where your data lives, and how to take it with you</a>
+          </p>
         )}
       </div>
     </div>

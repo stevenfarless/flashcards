@@ -19,7 +19,7 @@
  * - A sign-out whose flush fails aborts instead of discarding unflushed
  *   changes: the old collection stays current and the caller reports it.
  * - Startup remembers the last explicit choice (#341): a guest who chose
- *   "Continue without an account" relaunches into their decks, while a
+ *   "Get started" relaunches into their decks, while a
  *   device that last signed in, signed out, or asked for the sign-in
  *   screen relaunches there. Devices with no recorded choice adopt an
  *   existing local collection with real content as a returning guest.
@@ -1378,7 +1378,7 @@ export class AccountSession {
    * Default, a custom note type, media, or a dismissed first-run
    * panel. Built-in defaults alone are not a guest collection.
    * An unreadable database reads as no collection: the sign-in
-   * screen still offers "Continue without an account".
+   * screen still offers "Get started".
    */
   private async legacyHasGuestCollection(persistence: Persistence): Promise<boolean> {
     try {

@@ -187,6 +187,15 @@ you like and it will not come back.
   Play mine to compare with the card audio or speech. The clip is kept in
   memory for that card only and is never saved; grading or leaving the card
   throws it away. Browsers that cannot record do not show the button.
+- Saved recordings in the note editor: tap the microphone in the editor
+  toolbar to record pronunciation (or a line you just heard) onto a new or
+  existing card, preview the take, and attach it to a field. A field can
+  hold several recordings — an added take plays after the original, in
+  field order, on Listen, autoplay, and replay. Recordings are ordinary
+  card audio: they export with the deck in `.apkg`/`.colpkg`, and like all
+  media they stay on the device that recorded them and do not sync.
+  Recording prefers mp4/aac where the browser offers it, the format Anki
+  plays on every platform.
 
 **Browse and edit**
 - Browser with Anki search syntax: `deck:`, `tag:`, `is:due|new|learn|review|suspended|buried|marked|leech`,

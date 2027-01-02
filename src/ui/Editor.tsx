@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { col, toast, useCol } from './state';
-import { NavBar, choose, confirm } from './components';
+import { Icon, NavBar, choose, confirm } from './components';
 import { cardOrdinals, clozeNumbers, renderCard } from '../core/template';
 import { CardView, sanitize } from './CardView';
 import { DEFAULT_DECK_ID } from '../core/collection';
 import { NT_BASIC } from '../core/notetypes';
 import { imageFieldSrc, imageOcclusionFieldIndexes, isImageOcclusionNotetype, parseOcclusions } from '../core/imageOcclusion';
 import { ImageOcclusionEditor } from './ImageOcclusionEditor';
+import { PracticeRecorder } from './PracticeRecord';
+import { EditorRecord, appendSoundTag, recordingFilename, soundTagsIn } from './EditorRecord';
 
 function FieldEditor(props: {
   name: string;
@@ -126,6 +128,25 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
   const [previewOrdinal, setPreviewOrdinal] = useState<number | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const focused = useRef<HTMLDivElement | null>(null);
+  // Saved recordings (#345 part 2). The recorder lives here so Save
+  // and Close can refuse to silently drop an unattached take, and so
+  // leaving the editor releases the microphone.
+  const recorderRef = useRef<PracticeRecorder | null>(null);
+  if (!recorderRef.current) recorderRef.current = new PracticeRecorder({ saved: true });
+  const recorder = recorderRef.current;
+  const [, bumpRecord] = useState(0);
+  useEffect(() => recorder.subscribe(() => bumpRecord((x) => x + 1)), [recorder]);
+  useEffect(() => () => recorder.discard(), [recorder]);
+  // Field a recording attaches to: the field last tapped into. It
+  // starts on the field that already holds audio (an added take goes
+  // beside the original), else the first field.
+  const [recordField, setRecordField] = useState(() => {
+    if (existing) {
+      const withAudio = existing.fields.findIndex((f) => soundTagsIn(f).length > 0);
+      if (withAudio >= 0) return withAudio;
+    }
+    return 0;
+  });
 
   useEffect(() => {
     if (!existing) setFields((f) => nt.fields.map((_, i) => f[i] ?? ''));
@@ -134,19 +155,47 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
     setPreviewOrdinal(null);
   }, [ntId]);
 
-  const dirty = existing
-    ? JSON.stringify(fields) !== JSON.stringify(existing.fields) || JSON.stringify(tags) !== JSON.stringify(existing.tags)
-    : fields.some((f) => f.trim());
+  const recordStatus = recorder.state.status;
+  const dirty =
+    (existing
+      ? JSON.stringify(fields) !== JSON.stringify(existing.fields) || JSON.stringify(tags) !== JSON.stringify(existing.tags)
+      : fields.some((f) => f.trim())) || recordStatus !== 'idle' && recordStatus !== 'error';
 
   const close = async () => {
     if (dirty && !(await confirm('Discard changes?', undefined, 'Discard', true))) return;
+    recorder.discard();
     props.onDone();
   };
 
   const isIO = isImageOcclusionNotetype(nt);
   const { occlusion: occlusionIdx, image: imageIdx } = imageOcclusionFieldIndexes(nt);
+  // The recording target must be a field the editor actually shows:
+  // never an image-occlusion internals field, never past the end
+  // after a note-type switch.
+  const recordable = nt.fields.map((_, i) => i).filter((i) => !(isIO && (i === occlusionIdx || i === imageIdx)));
+  const recordIdx = recordable.includes(recordField) ? recordField : (recordable[0] ?? 0);
+  const recordFieldName = nt.fields[recordIdx] ?? 'Front';
+  const canRecord = PracticeRecorder.supported();
+
+  const attachRecording = (clip: Blob) => {
+    const filename = recordingFilename(clip.type || 'audio/webm', col.mediaNames);
+    void col.putMedia(filename, clip);
+    setFields((f) => {
+      const next = [...f];
+      next[recordIdx] = appendSoundTag(next[recordIdx] ?? '', filename);
+      return next;
+    });
+    recorder.discard();
+    toast(`Recording added to ${recordFieldName}. It stays on this device and does not sync.`);
+  };
 
   const save = () => {
+    if (recordStatus === 'recording' || recordStatus === 'requesting') {
+      return toast('Stop the recording first, then attach or discard it');
+    }
+    if (recordStatus === 'recorded' || recordStatus === 'playing') {
+      return toast(`Attach the recording to ${recordFieldName} or discard it first`);
+    }
     if (isIO) {
       if (!imageFieldSrc(fields[imageIdx] ?? '')) return toast('Select an image first');
       if (!parseOcclusions(fields[occlusionIdx] ?? '').some((shape) => shape.ordinal > 0)) {
@@ -333,10 +382,34 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
 
         <div class="editor-toolbar">
           {!isIO && formattingButtons}
+          {canRecord && recordStatus === 'idle' && (
+            <button
+              title={`Record audio for the ${recordFieldName} field`}
+              aria-label={`Record audio for the ${recordFieldName} field`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void recorder.start()}
+            >
+              <Icon name="mic" size={16} />
+            </button>
+          )}
           <button style="margin-left:auto" onClick={() => setPreview((p) => !p)}>
             {preview ? 'Hide preview' : 'Preview'}
           </button>
         </div>
+        {canRecord && (
+          <EditorRecord
+            recorder={recorder}
+            fieldName={recordFieldName}
+            existingAudio={soundTagsIn(fields[recordIdx] ?? '').length}
+            onAttach={attachRecording}
+          />
+        )}
+        {canRecord && recordStatus === 'idle' && (
+          <p class="hint-text" style="margin:0 4px 8px">
+            Tap the microphone to record audio for {recordFieldName}; tap another field first to put it there instead.
+            Recordings stay on this device and do not sync — export the deck to move them.
+          </p>
+        )}
 
         <div key={resetKey}>
           {isIO && (
@@ -361,7 +434,10 @@ export function NoteEditor(props: { noteId?: number; deckId?: number; onDone: ()
                 name={name}
                 value={fields[i] ?? ''}
                 autofocus={i === 0 && !existing && !isIO}
-                registerFocus={(el) => (focused.current = el)}
+                registerFocus={(el) => {
+                  focused.current = el;
+                  setRecordField(i);
+                }}
                 onChange={(html) =>
                   setFields((f) => {
                     const next = [...f];

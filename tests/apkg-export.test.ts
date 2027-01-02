@@ -201,6 +201,26 @@ async function openExportedDb(bytes: Uint8Array) {
   return { files, db };
 }
 
+describe('saved recordings export (#345 part 2)', () => {
+  it('includes an editor recording (.m4a) referenced by a sound tag', async () => {
+    const col = await freshCol();
+    const deck = col.getOrCreateDeck('Recordings');
+    col.addNote(NT_BASIC, ['hola [sound:recording-20270101-213005-abc123.m4a]', 'hello'], [], deck.id);
+    await col.putMedia(
+      'recording-20270101-213005-abc123.m4a',
+      new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/mp4' }),
+    );
+    await col.flush();
+    const res = await exportApkg(col, deck.id);
+    expect(res.mediaNames).toEqual(['recording-20270101-213005-abc123.m4a']);
+    const { files } = await openExportedDb(res.bytes);
+    expect(JSON.parse(new TextDecoder().decode(files['media']))).toEqual({
+      '0': 'recording-20270101-213005-abc123.m4a',
+    });
+    expect([...files['0']]).toEqual([1, 2, 3, 4]);
+  });
+});
+
 describe('exportApkg structure', () => {
   it('writes a schema-11 database with the exact tables and columns', async () => {
     const { col, today } = await seedSource();

@@ -6,7 +6,7 @@ import type { NextCard, StudySession } from '../core/collection';
 import { renderCard, TYPEANS_SLOT } from '../core/template';
 import { compareTypeAnswer } from '../core/typeanswer';
 import { formatInterval, dayStart } from '../core/time';
-import { CardView, replayAudio } from './CardView';
+import { CardView, playAudioSequence, replayAudio } from './CardView';
 import { cancelSpeech, speakTts } from './tts';
 import { actionSheet, choose, confirm, Icon, prompt, ToastView } from './components';
 import { NoteEditor } from './Editor';
@@ -269,11 +269,11 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
     practice.stopPlayback();
     const hosts = cardRef.current?.querySelectorAll('.card-host');
     const host = hosts?.[showRef.current ? 1 : 0] as HTMLElement | undefined;
-    const audio = host?.shadowRoot?.querySelector('audio');
-    if (audio) {
-      audio.currentTime = 0;
-      const p = audio.play();
-      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    const audios = host?.shadowRoot ? [...host.shadowRoot.querySelectorAll('audio')] : [];
+    if (audios.length) {
+      // Every recording on this side, in field order (#345 part 2):
+      // an added take plays after the original, not instead of it.
+      playAudioSequence(audios);
       return;
     }
     // No audio element on a card with a recording: either the file is
@@ -306,9 +306,13 @@ export function Study({ deckId, tourNonce = 0, onTourConsumed, onTourActiveChang
       if (!specs.length) return;
       const hosts = cardRef.current?.querySelectorAll('.card-host');
       const host = hosts?.[face] as HTMLElement | undefined;
-      const audio = host?.shadowRoot?.querySelector('audio');
+      const audios = host?.shadowRoot ? [...host.shadowRoot.querySelectorAll('audio')] : [];
+      // Speech queues after the side's whole audio queue, so it
+      // waits on the last recording, not the first (#345 part 2).
+      const audio = audios[audios.length - 1];
+      const anyPlaying = audios.some((a) => !a.paused && !a.ended);
       cancelPendingTts();
-      if (!audio || audio.paused || audio.ended) {
+      if (!audio || !anyPlaying) {
         speakTts(specs);
         return;
       }
